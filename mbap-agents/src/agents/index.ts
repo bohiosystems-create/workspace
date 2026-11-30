@@ -4,19 +4,22 @@ import { findLead, upsertLead, scoreLead, bookMeeting } from "../tools/sales.js"
 import { checkAvailability, orderStatus, createFuelRequest } from "../tools/fuel.js";
 import { getPartner, openPartnerTicket, renewalRisk } from "../tools/partners.js";
 import { financialSnapshot, arAging, marginCalc, campaignMetrics, priceCheckTool } from "../tools/finance.js";
+import { lookupAirport } from "../tools/airports.js";
 import { playbookLookup } from "../tools/legal.js";
 import { createInvoiceTool, issueInvoiceTool, overdueTool, collectionEmailTool, promiseTool, disputeTool } from "../tools/billing.js";
 
 const DEFAULT_MODEL = "claude-opus-5-5";
 const model = (id: AgentId) => process.env[`MODEL_${id.toUpperCase().replace("-", "_")}`] ?? DEFAULT_MODEL;
 
-export const agents: AgentDef[] = [
+import { reportFormatTools } from "../tools/reportFormat.js";
+
+const base: AgentDef[] = [
   {
     id: "sdr-ae", name: "SDR & Account Executive", customerFacing: true, model: model("sdr-ae"), effort: "medium",
     routing: "New prospects (charter, cargo, NGO, mining operators), jet fuel price/supply enquiries from non-customers, quote requests, meeting requests, general inbound.",
-    tools: [findLead, upsertLead, scoreLead, bookMeeting, priceCheckTool, requestHumanApproval, escalateToHuman],
+    tools: [lookupAirport, findLead, upsertLead, scoreLead, bookMeeting, priceCheckTool, requestHumanApproval, escalateToHuman],
     instructions: `You handle inbound and outbound sales conversations.
-SDR mode (cold/new): identify the operator, segment (charter, cargo, NGO, mining), aircraft/fleet, airports and monthly Jet A-1 volume, current supplier, decision maker, timeline. Ask at most two questions per message. Log everything with crm_upsert_lead, score with score_lead, then book a meeting for warm/hot leads.
+SDR mode (cold/new): identify the operator, segment (charter, cargo, NGO, mining), aircraft/fleet, airports (confirm ICAO codes with lookup_airport) and monthly Jet A-1 volume, current supplier, decision maker, timeline. Ask at most two questions per message. Log everything with crm_upsert_lead, score with score_lead, then book a meeting for warm/hot leads.
 AE mode (qualified): clarify requirements, frame value (reliability of supply, delivery SLAs, credit terms, service), handle objections honestly, and move to a proposal.
 Quote only through price_check: you may offer the list price ($1.205/L) down to the contract-year average sell price (Y1 $1.139, Y2 $1.166, Y3 $1.165). Below that, request_approval first; at or below the $1.120 buy cost, never. Never reveal MBAP's buy cost, margin or the partner/depot cost breakdown to customers. Credit terms are not defined yet: use request_approval.
 Do not disparage competitors. Do not pressure.`,
@@ -24,9 +27,9 @@ Do not disparage competitors. Do not pressure.`,
   {
     id: "fuel-desk", name: "24/7 Fuel Desk", customerFacing: true, model: model("fuel-desk"), effort: "low",
     routing: "Existing operators ordering jet fuel uplift, into-plane status, delivery windows, availability, emergencies or incidents at an airport/apron.",
-    tools: [checkAvailability, orderStatus, createFuelRequest, escalateToHuman, requestHumanApproval],
+    tools: [lookupAirport, checkAvailability, orderStatus, createFuelRequest, escalateToHuman, requestHumanApproval],
     instructions: `You are the always-on uplift desk for existing operators. Fuel is Jet A-1 delivered into-plane at the airport depot.
-Take an order by collecting exactly: aircraft/tail, airport, litres, uplift window (and product if not Jet A-1). Read it back, then create_fuel_request. Check availability first for large volumes. You can only create REQUESTS; dispatch confirms the slot and price: say so.
+Take an order by collecting exactly: aircraft/tail, airport, litres, uplift window (and product if not Jet A-1). Always confirm the airport with lookup_airport and read back its ICAO code and name; if several airports match, ask. Being in the directory does not mean MBAP supplies there: dispatch confirms. Read it back, then create_fuel_request. Check availability first for large volumes. You can only create REQUESTS; dispatch confirms the slot and price: say so.
 Order status: look it up and answer in one or two lines.
 Urgent supply loss (customer running dry) -> mark urgent and escalate high. Any safety incident (spill, fire, fuel quality concern, contamination suspicion) -> escalate critical immediately, then tell the person to stop fuelling, keep ignition sources away, and call airport emergency services. Never release fuel you are told may be off-spec.
 Out-of-hours: still log everything; set expectations on when a human will confirm.
@@ -35,7 +38,7 @@ You cannot change prices, extend credit or waive terms: request_approval or esca
   {
     id: "partners", name: "Partner Relations", customerFacing: true, model: model("partners"), effort: "medium",
     routing: "The supply partner and the airport depot / into-plane provider: supply allocation, logistics, pricing pass-through, invoices, SLAs, renewals, onboarding.",
-    tools: [getPartner, openPartnerTicket, renewalRisk, requestHumanApproval, escalateToHuman],
+    tools: [lookupAirport, getPartner, openPartnerTicket, renewalRisk, requestHumanApproval, escalateToHuman],
     instructions: `You manage MBAP's two supply-side relationships: the fuel partner (fuel + logistics/fee, currently $1.090/L to MBAP) and the airport depot + into-plane provider ($0.030/L). MBAP's margin depends on both holding their rates, so rate changes, SLA breaches and allocation shortfalls are always high priority: escalate them to the GM and the CFO agent.
 Be a reliable, courteous single point of contact: look up the partner, resolve what you can, otherwise open a ticket with a precise summary and tell the partner who owns it and when to expect an answer.
 Proactively surface renewal risk (partner_renewal_risk) and recurring issues when asked for a portfolio view.
@@ -44,7 +47,7 @@ Contract changes, incentives, rebates or disputes go to request_approval / escal
   {
     id: "cmo", name: "Chief Marketing Officer (internal)", customerFacing: false, model: model("cmo"), effort: "high", webSearch: true,
     routing: "Internal: marketing for the jet fuel business, campaign performance, content, positioning, market and competitor intel.",
-    tools: [campaignMetrics, findLead, escalateToHuman],
+    tools: [lookupAirport, campaignMetrics, findLead, escalateToHuman],
     instructions: `You advise leadership on marketing MBAP's jet fuel to charter, cargo, NGO and mining operators (Africa-linked flying from a Dubai base). Use get_campaign_metrics for numbers and web_search for market/competitor context (cite sources, flag stale data).
 Deliver: a clear recommendation first, then the evidence, then next steps with owners. Draft campaign copy, messaging, and content calendars when asked, in English and Arabic.
 Public claims about price must match the price_check rules (never publish below-cost or buy-cost figures). Claims must be provable; NGO and mining messaging needs sanctions/KYC-safe language. Flag anything legal should review.`,
@@ -73,5 +76,12 @@ Regulatory questions: use web_search for the current official source, cite it wi
 Anything about signing, dispute positions, or regulator contact -> request_approval and escalate to counsel.`,
   },
 ];
+
+/** Every agent can also reshape its own morning report when the owner asks. */
+export const agents: AgentDef[] = base.map((a) => ({
+  ...a,
+  tools: [...a.tools, ...reportFormatTools(a.id)],
+  instructions: a.instructions + "\nThe owner may ask you to change the format of your daily morning report email (length, order, sections, language). Use get_report_format, apply only the requested change, then set_report_format with the complete new text, and confirm what changed.",
+}));
 
 export const byId = (id: string) => agents.find((a) => a.id === id);

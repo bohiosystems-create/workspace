@@ -1,0 +1,28 @@
+import { betaZodTool } from "@anthropic-ai/sdk/helpers/beta/zod";
+import { z } from "zod";
+import type { AgentId } from "../core/types.js";
+import { getSettings, setReportFormat, undoReportFormat } from "../core/settings.js";
+
+/** Lets the owner reshape an agent's morning report just by asking ("shorter", "overdue first", "in Arabic"). */
+export function reportFormatTools(id: AgentId) {
+  return [
+    betaZodTool({
+      name: "get_report_format",
+      description: "Read the current format instructions for YOUR morning report email to the owner.",
+      inputSchema: z.object({}),
+      run: async () => getSettings().agents[id].report.format,
+    }),
+    betaZodTool({
+      name: "set_report_format",
+      description: "Replace the format instructions for your morning report. When the owner asks for a change (shorter, different order, other language, new section, drop a section), first call get_report_format, apply ONLY the requested change, and pass the COMPLETE new instructions here. Keep sections' data sources real: never add a section you have no tool for without telling the owner. The previous version is kept so the owner can undo.",
+      inputSchema: z.object({ newFormat: z.string().min(20).max(3000).describe("The complete new format instructions") }),
+      run: async ({ newFormat }) => { setReportFormat(id, newFormat); return "Report format updated. It applies from the next report; the owner can also send one now from the control panel, or undo this change."; },
+    }),
+    betaZodTool({
+      name: "undo_report_format",
+      description: "Revert the morning report format to the previous version.",
+      inputSchema: z.object({}),
+      run: async () => (undoReportFormat(id) ? "Reverted to the previous format." : "No earlier version to revert to."),
+    }),
+  ];
+}

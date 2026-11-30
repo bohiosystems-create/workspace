@@ -1,0 +1,59 @@
+import { agents } from "../agents/index.js";
+import { runAgent } from "./agent.js";
+import { audit } from "./audit.js";
+import { sendMail } from "./mail.js";
+import { mdToHtml } from "./markdown.js";
+import { getSettings, saveSettings } from "./settings.js";
+import type { AgentId, Session } from "./types.js";
+
+/** Tools that change anything. Reports are READ-ONLY: a morning report must never email a customer, create an order or queue an approval. */
+const WRITE_TOOLS = new Set([
+  "crm_upsert_lead", "book_meeting", "create_fuel_request", "open_partner_ticket", "create_invoice", "issue_invoice",
+  "send_collection_email", "log_payment_promise", "flag_dispute", "request_approval", "escalate_to_human", "set_report_format", "undo_report_format",
+]);
+
+export function nowInTz(tz: string, d = new Date()) {
+  const p = Object.fromEntries(new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false }).formatToParts(d).map((x) => [x.type, x.value]));
+  return { date: `${p.year}-${p.month}-${p.day}`, hm: `${p.hour === "24" ? "00" : p.hour}:${p.minute}` };
+}
+
+export async function runReport(id: AgentId, opts: { send?: boolean } = {}) {
+  const s = getSettings();
+  const base = agents.find((a) => a.id === id);
+  if (!base) throw new Error(`unknown agent ${id}`);
+  const cfg = s.agents[id].report;
+  const { date } = nowInTz(s.timezone);
+  const reader = { ...base, tools: base.tools.filter((t) => !WRITE_TOOLS.has(t.name)), customerFacing: false };
+  const session: Session = { id: `report-${id}-${date}`, actor: { kind: "internal" }, history: [] };
+  const prompt = `Prepare your morning report for the owner for ${date} (${s.timezone}).\nUse your read-only tools to get fresh data. Never invent numbers; if a source is unavailable, say so in one line. Do not take actions.\nFollow this format exactly (the owner wrote it):\n"""\n${cfg.format}\n"""\nReply with the report only, in Markdown (headings, bullets, pipe tables are fine).`;
+  const reply = await runAgent(reader, session, prompt);
+  const subject = `MBAP · ${base.name} · morning report ${date}`;
+  const html = mdToHtml(reply.text);
+  let mailId: string | undefined;
+  if (opts.send !== false) {
+    if (!s.ownerEmail) throw new Error("No owner email set: set REPORT_TO or save it in the control panel.");
+    mailId = await sendMail({ to: s.ownerEmail, subject, body: html, html: true, kind: "report", ref: `${id}:${date}` });
+    cfg.lastSent = date; saveSettings();
+  }
+  audit({ type: "report", agent: id, date, mailId });
+  return { subject, markdown: reply.text, html, mailId };
+}
+
+let running = false;
+export async function runDueReports(now = new Date()) {
+  if (running) return [];
+  running = true;
+  const done: string[] = [];
+  try {
+    const s = getSettings();
+    const { date, hm } = nowInTz(s.timezone, now);
+    for (const a of agents) {
+      const c = s.agents[a.id];
+      if (!c.enabled || !c.report.enabled || !s.ownerEmail || c.report.lastSent === date || hm < c.report.time) continue;
+      try { await runReport(a.id); done.push(a.id); } catch (e) { audit({ type: "report_failed", agent: a.id, error: String(e) }); console.error(`report ${a.id} failed:`, e); }
+    }
+  } finally { running = false; }
+  return done;
+}
+
+export function startScheduler() { setInterval(() => void runDueReports(), 30_000); }

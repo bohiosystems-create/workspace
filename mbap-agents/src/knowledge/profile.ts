@@ -22,7 +22,7 @@ MBAP is a Dubai-based, AI-agent-operated jet fuel marketing business. It does no
 - Quote in USD per litre; state the contract year and volume the price applies to.
 
 ## OPEN (not in the diagram: say "unknown" and hand off, never guess)
-- Airports/locations served, Jet A-1 spec and certificate-of-quality process, minimum order, delivery lead times.
+- Which airports MBAP actually serves (the airport directory is reference data only: it lists airports, not MBAP's coverage), Jet A-1 spec and certificate-of-quality process, minimum order, delivery lead times.
 - Credit terms, payment security, KYC/sanctions screening rules (especially NGOs and mining), contract templates.
 - Who the partner and depot operator are, their contract terms and SLAs, regulators and licences.
 - The exact meaning of the "Discount 100/50/50 of EBITDA" rule and the contract-year start dates.

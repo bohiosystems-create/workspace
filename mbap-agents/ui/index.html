@@ -1,0 +1,185 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MBAP Agents</title>
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--ink:#14181f;--mut:#667085;--line:#e3e6eb;--acc:#1f6feb;--accink:#fff;--ok:#12805c;--warn:#b54708;--bad:#c0262d;--me:#e8f0fe;--bot:#f1f3f5}
+@media (prefers-color-scheme:dark){:root{--bg:#0e1116;--card:#171b22;--ink:#e8ebf0;--mut:#98a1b0;--line:#2a303a;--acc:#4c8dff;--accink:#0b1220;--ok:#3ecf9b;--warn:#f0a35a;--bad:#ff7b80;--me:#1b2a45;--bot:#1f242d}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 system-ui,Segoe UI,Arial,sans-serif}
+header{display:flex;gap:12px;align-items:center;flex-wrap:wrap;padding:12px 16px;border-bottom:1px solid var(--line);background:var(--card)}
+header h1{font-size:17px;margin:0;margin-right:auto}
+header label{font-size:13px;color:var(--mut);display:flex;gap:6px;align-items:center}
+input,textarea,button{font:inherit;color:inherit}
+input[type=text],input[type=email],input[type=password],input[type=time],textarea{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:7px 10px}
+button{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:7px 12px;cursor:pointer}
+button:hover{border-color:var(--acc)}button.primary{background:var(--acc);color:var(--accink);border-color:var(--acc)}
+button:disabled{opacity:.5;cursor:not-allowed}
+main{display:grid;grid-template-columns:330px 1fr;gap:16px;padding:16px;max-width:1200px;margin:0 auto}
+@media (max-width:820px){main{grid-template-columns:1fr}}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px}
+.agent{padding:12px 14px;cursor:pointer;border-bottom:1px solid var(--line)}
+.agent:last-child{border-bottom:0}.agent.sel{outline:2px solid var(--acc);outline-offset:-2px;border-radius:12px}
+.agent.off{opacity:.55}
+.row{display:flex;align-items:center;gap:8px}.sp{margin-left:auto}
+.name{font-weight:600}.tag{font-size:11px;padding:1px 7px;border-radius:99px;border:1px solid var(--line);color:var(--mut)}
+.sub{font-size:12.5px;color:var(--mut);margin-top:6px;gap:10px}
+.sw{position:relative;width:38px;height:22px;flex:none}.sw input{opacity:0;width:100%;height:100%;position:absolute;margin:0;cursor:pointer;z-index:1}
+.sw i{position:absolute;inset:0;background:var(--line);border-radius:99px;transition:.15s}.sw i:after{content:"";position:absolute;width:16px;height:16px;left:3px;top:3px;background:#fff;border-radius:50%;transition:.15s}
+.sw input:checked+i{background:var(--ok)}.sw input:checked+i:after{left:19px}
+.panel{display:flex;flex-direction:column;min-height:70vh}
+.tabs{display:flex;border-bottom:1px solid var(--line)}.tabs button{border:0;border-radius:0;background:none;padding:12px 16px;border-bottom:2px solid transparent}
+.tabs button.on{border-bottom-color:var(--acc);font-weight:600}
+.body{padding:14px;flex:1;display:flex;flex-direction:column;gap:10px;min-height:0}
+#log{flex:1;overflow:auto;display:flex;flex-direction:column;gap:8px;max-height:58vh}
+.msg{max-width:85%;padding:8px 12px;border-radius:12px;white-space:pre-wrap;word-wrap:break-word}.msg.me{align-self:flex-end;background:var(--me)}.msg.bot{align-self:flex-start;background:var(--bot)}.msg.err{color:var(--bad)}
+.compose{display:flex;gap:8px}.compose input{flex:1}
+#mic.rec{background:var(--bad);color:#fff;border-color:var(--bad)}
+textarea{width:100%;min-height:210px;resize:vertical}
+.note{font-size:13px;color:var(--mut)}.ok{color:var(--ok)}.bad{color:var(--bad)}
+#login{position:fixed;inset:0;background:var(--bg);display:flex;align-items:center;justify-content:center;z-index:9}
+#login form{width:min(360px,90vw);padding:22px;display:flex;flex-direction:column;gap:12px}
+.hide{display:none!important}
+</style>
+</head>
+<body>
+<div id="login"><form class="card" onsubmit="return doLogin(event)">
+  <h2 style="margin:0">MBAP Agents</h2>
+  <div class="note">Enter your access token (MBAP_API_TOKEN).</div>
+  <input id="tok" type="password" placeholder="Access token" autocomplete="current-password" required>
+  <button class="primary">Sign in</button><div id="loginErr" class="bad note"></div>
+</form></div>
+
+<header>
+  <h1>MBAP Agents</h1>
+  <label>Reports go to <input id="owner" type="email" placeholder="you@company.com" size="26"></label>
+  <button id="saveOwner">Save</button>
+  <span id="voiceNote" class="note"></span>
+</header>
+
+<main>
+  <section class="card" id="agents" aria-label="Agents"></section>
+  <section class="card panel" id="panel">
+    <div class="tabs"><button id="tChat" class="on">Chat</button><button id="tReport">Morning report</button></div>
+    <div class="body" id="chatView">
+      <div class="note" id="who"></div>
+      <div id="log"></div>
+      <div class="compose">
+        <button id="mic" title="Talk (ElevenLabs speech-to-text)">🎤</button>
+        <input id="msg" type="text" placeholder="Type or press the mic…" autocomplete="off">
+        <button class="primary" id="send">Send</button>
+      </div>
+      <label class="note"><input type="checkbox" id="speak"> Read replies aloud</label>
+    </div>
+    <div class="body hide" id="reportView">
+      <div class="row"><b id="rTitle"></b><span class="sp note" id="rMeta"></span></div>
+      <div class="note">This is the format the agent follows for its daily email. Edit it here, or just tell the agent in Chat (typing or voice): “make the report shorter and put overdue first”.</div>
+      <textarea id="fmt" spellcheck="false"></textarea>
+      <div class="row"><button class="primary" id="saveFmt">Save format</button><button id="undoFmt">Undo last change</button><button id="runNow">Send report now</button><span id="rMsg" class="note"></span></div>
+    </div>
+  </section>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+let token = localStorage.getItem("mbap_token") || "", state = null, sel = null, rec = null;
+const sid = sessionStorage.getItem("mbap_sid") || (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()));
+sessionStorage.setItem("mbap_sid", sid);
+
+async function api(path, opt = {}) {
+  const r = await fetch(path, { ...opt, headers: { ...(opt.headers || {}), authorization: "Bearer " + token } });
+  if (r.status === 401) { showLogin("Wrong or missing token."); throw new Error("unauthorized"); }
+  if (!r.ok) { let m = r.statusText; try { m = (await r.json()).error || m; } catch {} throw new Error(m); }
+  return r;
+}
+const post = (p, b) => api(p, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(b) }).then((r) => r.json());
+
+function showLogin(err) { $("login").classList.remove("hide"); $("loginErr").textContent = err || ""; }
+async function doLogin(e) { e.preventDefault(); token = $("tok").value.trim(); try { await load(); localStorage.setItem("mbap_token", token); $("login").classList.add("hide"); } catch {} return false; }
+
+async function load() {
+  state = await (await api("/api/state")).json();
+  $("owner").value = state.ownerEmail || "";
+  $("voiceNote").textContent = state.voice ? "Voice on" : "Voice off (set ELEVENLABS_API_KEY)";
+  $("mic").disabled = !state.voice; $("speak").disabled = !state.voice;
+  if (!sel || !state.agents.find((a) => a.id === sel)) sel = (state.agents.find((a) => a.enabled) || state.agents[0]).id;
+  render();
+}
+
+function render() {
+  const box = $("agents"); box.textContent = "";
+  for (const a of state.agents) {
+    const d = document.createElement("div");
+    d.className = "agent" + (a.id === sel ? " sel" : "") + (a.enabled ? "" : " off");
+    d.onclick = () => { sel = a.id; render(); };
+    const top = document.createElement("div"); top.className = "row";
+    const nm = document.createElement("span"); nm.className = "name"; nm.textContent = a.name.replace(" (internal)", "");
+    const tg = document.createElement("span"); tg.className = "tag"; tg.textContent = a.audience;
+    const sw = toggle(a.enabled, (v) => update(a.id, { enabled: v }), "Agent on/off"); sw.classList.add("sp");
+    top.append(nm, tg, sw);
+    const sub = document.createElement("div"); sub.className = "row sub";
+    const lbl = document.createElement("span"); lbl.textContent = "Morning email";
+    const rsw = toggle(a.report.enabled, (v) => update(a.id, { report: { enabled: v } }), "Morning report on/off");
+    const t = document.createElement("input"); t.type = "time"; t.value = a.report.time; t.onclick = (e) => e.stopPropagation();
+    t.onchange = () => update(a.id, { report: { time: t.value } });
+    sub.append(lbl, rsw, t);
+    d.append(top, sub); box.append(d);
+  }
+  const a = state.agents.find((x) => x.id === sel);
+  $("who").textContent = a.enabled ? `Talking to: ${a.name}` : `${a.name} is switched off. Turn it on to chat.`;
+  $("msg").disabled = $("send").disabled = !a.enabled;
+  $("rTitle").textContent = a.name + " · morning report";
+  $("rMeta").textContent = `Sends ${a.report.enabled ? "daily at " + a.report.time + " " + state.timezone : "never (off)"}${a.report.lastSent ? " · last sent " + a.report.lastSent : ""}`;
+  if (document.activeElement !== $("fmt")) $("fmt").value = a.report.format;
+  $("undoFmt").disabled = !a.report.history.length;
+}
+function toggle(on, fn, label) {
+  const w = document.createElement("label"); w.className = "sw"; w.title = label; w.onclick = (e) => e.stopPropagation();
+  const i = document.createElement("input"); i.type = "checkbox"; i.checked = on; i.setAttribute("aria-label", label); i.onchange = () => fn(i.checked);
+  w.append(i, document.createElement("i")); return w;
+}
+async function update(id, body) { try { await post("/api/agents/" + id, body); await load(); } catch (e) { alert(e.message); } }
+
+$("saveOwner").onclick = async () => { try { await post("/api/settings", { ownerEmail: $("owner").value.trim() }); await load(); } catch (e) { alert(e.message); } };
+$("tChat").onclick = () => tab(true); $("tReport").onclick = () => tab(false);
+function tab(chat) { $("chatView").classList.toggle("hide", !chat); $("reportView").classList.toggle("hide", chat); $("tChat").classList.toggle("on", chat); $("tReport").classList.toggle("on", !chat); }
+$("saveFmt").onclick = async () => { await update(sel, { report: { format: $("fmt").value } }); say("Saved.", true); };
+$("undoFmt").onclick = async () => { await update(sel, { undoFormat: true }); $("fmt").value = state.agents.find((a) => a.id === sel).report.format; say("Reverted.", true); };
+$("runNow").onclick = async () => { say("Preparing report… (can take a minute)"); try { const r = await post("/api/reports/" + sel + "/run", {}); say("Sent: " + r.subject, true); await load(); } catch (e) { say(e.message, false); } };
+function say(t, ok) { const m = $("rMsg"); m.textContent = t; m.className = "note " + (ok === true ? "ok" : ok === false ? "bad" : ""); }
+
+function add(text, cls) { const d = document.createElement("div"); d.className = "msg " + cls; d.textContent = text; $("log").append(d); $("log").scrollTop = 1e9; return d; }
+async function send(textOverride) {
+  const text = (textOverride ?? $("msg").value).trim(); if (!text) return;
+  $("msg").value = ""; add(text, "me"); const wait = add("…", "bot");
+  try {
+    const r = await post("/api/chat", { session: sid + ":" + sel, message: text, agent: sel });
+    wait.textContent = r.text; await load();
+    if ($("speak").checked && state.voice) speak(r.text);
+  } catch (e) { wait.textContent = e.message; wait.classList.add("err"); }
+}
+$("send").onclick = () => send(); $("msg").onkeydown = (e) => { if (e.key === "Enter") send(); };
+
+async function speak(text) {
+  try { const r = await api("/api/tts", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text }) }); const u = URL.createObjectURL(await r.blob()); new Audio(u).play(); } catch (e) { add("Voice playback failed: " + e.message, "bot err"); }
+}
+$("mic").onclick = async () => {
+  if (rec) { rec.stop(); return; }
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    const chunks = []; rec = new MediaRecorder(stream);
+    rec.ondataavailable = (e) => chunks.push(e.data);
+    rec.onstop = async () => {
+      stream.getTracks().forEach((t) => t.stop()); $("mic").classList.remove("rec"); const type = rec.mimeType; rec = null;
+      try { const r = await api("/api/stt", { method: "POST", headers: { "content-type": type }, body: new Blob(chunks, { type }) }); const j = await r.json(); if (j.text) send(j.text); } catch (e) { add("Could not transcribe: " + e.message, "bot err"); }
+    };
+    rec.start(); $("mic").classList.add("rec");
+  } catch (e) { add("Microphone unavailable (needs https or localhost and permission): " + e.message, "bot err"); }
+};
+
+if (token) load().then(() => $("login").classList.add("hide")).catch(() => showLogin()); else showLogin();
+</script>
+</body>
+</html>
