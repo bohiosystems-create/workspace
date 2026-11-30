@@ -5,86 +5,83 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>MBAP Agents</title>
 <style>
-:root{--bg:#f6f7f9;--card:#fff;--ink:#14181f;--mut:#667085;--line:#e3e6eb;--acc:#1f6feb;--accink:#fff;--ok:#12805c;--warn:#b54708;--bad:#c0262d;--me:#e8f0fe;--bot:#f1f3f5}
-@media (prefers-color-scheme:dark){:root{--bg:#0e1116;--card:#171b22;--ink:#e8ebf0;--mut:#98a1b0;--line:#2a303a;--acc:#4c8dff;--accink:#0b1220;--ok:#3ecf9b;--warn:#f0a35a;--bad:#ff7b80;--me:#1b2a45;--bot:#1f242d}}
+:root{--ink:#000;--bg:#fff;--line:#000}
 *{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 system-ui,Segoe UI,Arial,sans-serif}
-header{display:flex;gap:12px;align-items:center;flex-wrap:wrap;padding:12px 16px;border-bottom:1px solid var(--line);background:var(--card)}
-header h1{font-size:17px;margin:0;margin-right:auto}
-header label{font-size:13px;color:var(--mut);display:flex;gap:6px;align-items:center}
-input,textarea,button{font:inherit;color:inherit}
-input[type=text],input[type=email],input[type=password],input[type=time],textarea{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:7px 10px}
-button{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:7px 12px;cursor:pointer}
-button:hover{border-color:var(--acc)}button.primary{background:var(--acc);color:var(--accink);border-color:var(--acc)}
-button:disabled{opacity:.5;cursor:not-allowed}
-main{display:grid;grid-template-columns:330px 1fr;gap:16px;padding:16px;max-width:1200px;margin:0 auto}
-@media (max-width:820px){main{grid-template-columns:1fr}}
-.card{background:var(--card);border:1px solid var(--line);border-radius:12px}
-.agent{padding:12px 14px;cursor:pointer;border-bottom:1px solid var(--line)}
-.agent:last-child{border-bottom:0}.agent.sel{outline:2px solid var(--acc);outline-offset:-2px;border-radius:12px}
-.agent.off{opacity:.55}
-.row{display:flex;align-items:center;gap:8px}.sp{margin-left:auto}
-.name{font-weight:600}.tag{font-size:11px;padding:1px 7px;border-radius:99px;border:1px solid var(--line);color:var(--mut)}
-.sub{font-size:12.5px;color:var(--mut);margin-top:6px;gap:10px}
-.sw{position:relative;width:38px;height:22px;flex:none}.sw input{opacity:0;width:100%;height:100%;position:absolute;margin:0;cursor:pointer;z-index:1}
-.sw i{position:absolute;inset:0;background:var(--line);border-radius:99px;transition:.15s}.sw i:after{content:"";position:absolute;width:16px;height:16px;left:3px;top:3px;background:#fff;border-radius:50%;transition:.15s}
-.sw input:checked+i{background:var(--ok)}.sw input:checked+i:after{left:19px}
-.panel{display:flex;flex-direction:column;min-height:70vh}
-.tabs{display:flex;border-bottom:1px solid var(--line)}.tabs button{border:0;border-radius:0;background:none;padding:12px 16px;border-bottom:2px solid transparent}
-.tabs button.on{border-bottom-color:var(--acc);font-weight:600}
-.body{padding:14px;flex:1;display:flex;flex-direction:column;gap:10px;min-height:0}
-#log{flex:1;overflow:auto;display:flex;flex-direction:column;gap:8px;max-height:58vh}
-.msg{max-width:85%;padding:8px 12px;border-radius:12px;white-space:pre-wrap;word-wrap:break-word}.msg.me{align-self:flex-end;background:var(--me)}.msg.bot{align-self:flex-start;background:var(--bot)}.msg.err{color:var(--bad)}
-.compose{display:flex;gap:8px}.compose input{flex:1}
-#mic.rec{background:var(--bad);color:#fff;border-color:var(--bad)}
-textarea{width:100%;min-height:210px;resize:vertical}
-.note{font-size:13px;color:var(--mut)}.ok{color:var(--ok)}.bad{color:var(--bad)}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 -apple-system,"Helvetica Neue",Arial,sans-serif}
+header{display:flex;gap:16px;align-items:center;flex-wrap:wrap;padding:14px 20px;border-bottom:1px solid var(--line)}
+h1{font-size:15px;font-weight:700;margin:0 auto 0 0;letter-spacing:.02em}
+input,textarea,select,button{font:inherit;color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:0;padding:6px 10px}
+input[type=checkbox]{width:16px;height:16px;padding:0;accent-color:#000;vertical-align:middle}
+button{cursor:pointer}button:hover{background:var(--ink);color:var(--bg)}button:disabled{opacity:.35;cursor:default;background:var(--bg);color:var(--ink)}
+button.primary{background:var(--ink);color:var(--bg)}button.primary:hover{opacity:.8}
+main{display:grid;grid-template-columns:300px 1fr;min-height:calc(100vh - 54px)}
+@media (max-width:800px){main{grid-template-columns:1fr}}
+#agents{border-right:1px solid var(--line)}
+.agent{padding:14px 20px;border-bottom:1px solid var(--line);cursor:pointer}
+.agent.sel{background:var(--ink);color:var(--bg)}.agent.sel input[type=checkbox]{accent-color:#fff}.agent.sel input[type=time]{color:var(--ink)}
+.agent.off .name{text-decoration:line-through}
+.name{font-weight:700;display:block;margin-bottom:8px}
+.row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.row+.row{margin-top:6px}
+.sp{margin-left:auto}
+.tabs{display:flex;gap:22px;padding:0 24px;border-bottom:1px solid var(--line)}
+.tabs button{border:0;border-bottom:3px solid transparent;padding:14px 0 11px;background:none}
+.tabs button:hover{background:none;color:var(--ink)}.tabs button.on{border-bottom-color:var(--ink);font-weight:700}
+.view{padding:20px 24px;display:flex;flex-direction:column;gap:14px}
+#log{display:flex;flex-direction:column;gap:12px;min-height:46vh;max-height:60vh;overflow:auto}
+.msg{white-space:pre-wrap;word-wrap:break-word;max-width:80%;padding:8px 12px;border:1px solid var(--line)}
+.msg.me{align-self:flex-end;background:var(--ink);color:var(--bg)}.msg.err{text-decoration:underline}
+.compose{display:flex;gap:8px}.compose input[type=text]{flex:1}
+#mic.rec{background:var(--ink);color:var(--bg)}
+textarea{width:100%;min-height:240px;resize:vertical}
+.item{border:1px solid var(--line);padding:12px 14px;display:flex;flex-direction:column;gap:6px}
+.item pre{margin:0;white-space:pre-wrap;font:inherit}
+.k{font-weight:700}
 #login{position:fixed;inset:0;background:var(--bg);display:flex;align-items:center;justify-content:center;z-index:9}
-#login form{width:min(360px,90vw);padding:22px;display:flex;flex-direction:column;gap:12px}
+#login form{display:flex;flex-direction:column;gap:12px;width:min(320px,90vw)}
 .hide{display:none!important}
 </style>
 </head>
 <body>
-<div id="login"><form class="card" onsubmit="return doLogin(event)">
-  <h2 style="margin:0">MBAP Agents</h2>
-  <div class="note">Enter your access token (MBAP_API_TOKEN).</div>
+<div id="login"><form onsubmit="return doLogin(event)">
+  <h1>MBAP Agents</h1>
   <input id="tok" type="password" placeholder="Access token" autocomplete="current-password" required>
-  <button class="primary">Sign in</button><div id="loginErr" class="bad note"></div>
+  <button class="primary">Sign in</button><div id="loginErr"></div>
 </form></div>
 
 <header>
   <h1>MBAP Agents</h1>
-  <label>Reports go to <input id="owner" type="email" placeholder="you@company.com" size="26"></label>
-  <button id="saveOwner">Save</button>
-  <span id="chips" class="note"></span>
+  <span id="missing"></span>
+  <input id="owner" type="email" placeholder="Report email" size="26"><button id="saveOwner">Save</button>
 </header>
 
 <main>
-  <section class="card" id="agents" aria-label="Agents"></section>
-  <section class="card panel" id="panel">
-    <div class="tabs"><button id="tChat" class="on">Chat</button><button id="tReport">Morning report</button><button id="tDrafts">Drafts</button><button id="tProspects">Prospects</button><button id="tMemory">Customer memory</button></div>
-    <div class="body" id="chatView">
-      <div class="row"><div class="note" id="who"></div><label class="sp note hide" id="modeBox">Email: <select id="mode"><option value="send">send when I ask</option><option value="ask">draft, I approve</option></select></label></div>
+  <section id="agents"></section>
+  <section>
+    <div class="tabs"><button id="tChat" class="on">Chat</button><button id="tReport">Report</button><button id="tDrafts">Drafts</button><button id="tProspects">Prospects</button><button id="tMemory">Customers</button></div>
+
+    <div class="view" id="chatView">
+      <div class="row"><b id="who"></b><label class="sp hide" id="modeBox">Email <select id="mode"><option value="send">send</option><option value="ask">draft</option></select></label></div>
       <div id="log"></div>
-      <div class="compose">
-        <button id="mic" title="Talk (ElevenLabs speech-to-text)">🎤</button>
-        <input id="msg" type="text" placeholder="Type or press the mic…" autocomplete="off">
-        <button class="primary" id="send">Send</button>
-      </div>
-      <label class="note"><input type="checkbox" id="speak"> Read replies aloud</label>
+      <div class="compose"><button id="mic">Mic</button><input id="msg" type="text" placeholder="Message" autocomplete="off"><button class="primary" id="send">Send</button></div>
+      <label><input type="checkbox" id="speak"> Speak replies</label>
     </div>
-    <div class="body hide" id="reportView">
-      <div class="row"><b id="rTitle"></b><span class="sp note" id="rMeta"></span></div>
-      <div class="note">This is the format the agent follows for its daily email. Edit it here, or just tell the agent in Chat (typing or voice): “make the report shorter and put overdue first”.</div>
+
+    <div class="view hide" id="reportView">
+      <div class="row"><b id="rTitle"></b><span class="sp" id="rMeta"></span></div>
       <textarea id="fmt" spellcheck="false"></textarea>
-      <div class="row"><button class="primary" id="saveFmt">Save format</button><button id="undoFmt">Undo last change</button><button id="runNow">Send report now</button><span id="rMsg" class="note"></span></div>
+      <div class="row"><button class="primary" id="saveFmt">Save</button><button id="undoFmt">Undo</button><button id="runNow">Send now</button><span id="rMsg"></span></div>
     </div>
-    <div class="body hide" id="draftsView"><div class="note">Emails agents wrote for you to approve (agents set to "draft, I approve"), and what was sent recently. Everything sent is BCC'd to you.</div><div id="draftsBox"></div></div>
-    <div class="body hide" id="prospectsView"><div class="note" id="pMeta"></div><div id="prospectsBox"></div></div>
-    <div class="body hide" id="memoryView">
-      <div class="card" style="padding:12px"><b>Customer care outreach</b>
-        <div class="row" style="margin-top:8px;flex-wrap:wrap"><label class="sw" title="Outreach on/off"><input type="checkbox" id="careOn"><i></i></label><span class="note">asks customers for feedback daily at</span><input type="time" id="careTime"><span class="note">via</span><select id="careCh"><option value="whatsapp">WhatsApp</option><option value="email">email</option></select><span class="note">max</span><input id="careCap" type="number" min="1" max="100" style="width:64px"><span class="note">/day, every</span><input id="careCad" type="number" min="14" max="365" style="width:64px"><span class="note">days per customer</span></div>
-        <div class="row" style="margin-top:8px"><button id="careSave">Save</button><button id="careRun">Run outreach now</button><span class="note" id="careMsg"></span></div></div>
+
+    <div class="view hide" id="draftsView"><div id="draftsBox"></div></div>
+    <div class="view hide" id="prospectsView"><div id="prospectsBox"></div></div>
+
+    <div class="view hide" id="memoryView">
+      <div class="item">
+        <div class="row"><label><input type="checkbox" id="careOn"> Feedback outreach</label>
+          <input type="time" id="careTime"><select id="careCh"><option value="whatsapp">WhatsApp</option><option value="email">Email</option></select>
+          <input id="careCap" type="number" min="1" max="100" style="width:70px"> per day <input id="careCad" type="number" min="14" max="365" style="width:70px"> days apart</div>
+        <div class="row"><button id="careSave">Save</button><button id="careRun">Run now</button><span id="careMsg"></span></div>
+      </div>
       <div id="memoryBox"></div>
     </div>
   </section>
@@ -92,147 +89,123 @@ textarea{width:100%;min-height:210px;resize:vertical}
 
 <script>
 const $ = (id) => document.getElementById(id);
+const el = (t, c, txt) => { const e = document.createElement(t); if (c) e.className = c; if (txt !== undefined) e.textContent = txt; return e; };
 let token = localStorage.getItem("mbap_token") || "", state = null, sel = null, rec = null;
 const sid = sessionStorage.getItem("mbap_sid") || (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()));
 sessionStorage.setItem("mbap_sid", sid);
 
 async function api(path, opt = {}) {
   const r = await fetch(path, { ...opt, headers: { ...(opt.headers || {}), authorization: "Bearer " + token } });
-  if (r.status === 401) { showLogin("Wrong or missing token."); throw new Error("unauthorized"); }
+  if (r.status === 401) { showLogin("Wrong token"); throw new Error("unauthorized"); }
   if (!r.ok) { let m = r.statusText; try { m = (await r.json()).error || m; } catch {} throw new Error(m); }
   return r;
 }
+const get = (p) => api(p).then((r) => r.json());
 const post = (p, b) => api(p, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(b) }).then((r) => r.json());
-
-function showLogin(err) { $("login").classList.remove("hide"); $("loginErr").textContent = err || ""; }
+const showLogin = (e) => { $("login").classList.remove("hide"); $("loginErr").textContent = e || ""; };
 async function doLogin(e) { e.preventDefault(); token = $("tok").value.trim(); try { await load(); localStorage.setItem("mbap_token", token); $("login").classList.add("hide"); } catch {} return false; }
 
 async function load() {
-  state = await (await api("/api/state")).json();
+  state = await get("/api/state");
   $("owner").value = state.ownerEmail || "";
-  { const i = state.integrations, chip = (n, ok) => `${ok ? "●" : "○"} ${n}`; $("chips").textContent = [chip("Microsoft 365", i.microsoft365), chip("WhatsApp", i.whatsapp), chip("FullEnrich", i.fullenrich.connected), chip("Voice", i.elevenlabs)].join("   "); $("chips").title = i.fullenrich.connected ? "" : "FullEnrich: " + (i.fullenrich.error || ""); }
-  $("mic").disabled = !state.voice; $("speak").disabled = !state.voice;
+  const i = state.integrations, off = [["Microsoft 365", i.microsoft365], ["WhatsApp", i.whatsapp], ["FullEnrich", i.fullenrich.connected], ["Voice", i.elevenlabs]].filter((x) => !x[1]).map((x) => x[0]);
+  $("missing").textContent = off.length ? "Not connected: " + off.join(", ") : "";
+  $("mic").disabled = $("speak").disabled = !state.voice;
   if (!sel || !state.agents.find((a) => a.id === sel)) sel = (state.agents.find((a) => a.enabled) || state.agents[0]).id;
   render();
 }
 
+function check(on, fn) { const i = el("input"); i.type = "checkbox"; i.checked = on; i.onclick = (e) => e.stopPropagation(); i.onchange = () => fn(i.checked); return i; }
+const label = (a) => a.name.replace(" (internal)", "");
 function render() {
   const box = $("agents"); box.textContent = "";
   for (const a of state.agents) {
-    const d = document.createElement("div");
-    d.className = "agent" + (a.id === sel ? " sel" : "") + (a.enabled ? "" : " off");
-    d.onclick = () => { sel = a.id; render(); };
-    const top = document.createElement("div"); top.className = "row";
-    const nm = document.createElement("span"); nm.className = "name"; nm.textContent = a.name.replace(" (internal)", "");
-    const tg = document.createElement("span"); tg.className = "tag"; tg.textContent = a.audience;
-    const sw = toggle(a.enabled, (v) => update(a.id, { enabled: v }), "Agent on/off"); sw.classList.add("sp");
-    top.append(nm, tg, sw);
-    const sub = document.createElement("div"); sub.className = "row sub";
-    const lbl = document.createElement("span"); lbl.textContent = "Morning email";
-    const rsw = toggle(a.report.enabled, (v) => update(a.id, { report: { enabled: v } }), "Morning report on/off");
-    const t = document.createElement("input"); t.type = "time"; t.value = a.report.time; t.onclick = (e) => e.stopPropagation();
-    t.onchange = () => update(a.id, { report: { time: t.value } });
-    sub.append(lbl, rsw, t);
-    d.append(top, sub); box.append(d);
+    const d = el("div", "agent" + (a.id === sel ? " sel" : "") + (a.enabled ? "" : " off")); d.onclick = () => { sel = a.id; render(); };
+    const l1 = el("label", "row"), l2 = el("label", "row");
+    l1.onclick = l2.onclick = (e) => e.stopPropagation();
+    l1.append(check(a.enabled, (v) => update(a.id, { enabled: v })), "On");
+    const t = el("input"); t.type = "time"; t.value = a.report.time; t.onclick = (e) => e.stopPropagation(); t.onchange = () => update(a.id, { report: { time: t.value } });
+    l2.append(check(a.report.enabled, (v) => update(a.id, { report: { enabled: v } })), "Daily report", t);
+    d.append(el("span", "name", label(a)), l1, l2); box.append(d);
   }
   const a = state.agents.find((x) => x.id === sel);
+  $("who").textContent = label(a);
   $("modeBox").classList.toggle("hide", !a.canEmail); $("mode").value = a.emailMode;
-  $("who").textContent = a.enabled ? `Talking to: ${a.name}` : `${a.name} is switched off. Turn it on to chat.`;
   $("msg").disabled = $("send").disabled = !a.enabled;
-  $("rTitle").textContent = a.name + " · morning report";
-  $("rMeta").textContent = `Sends ${a.report.enabled ? "daily at " + a.report.time + " " + state.timezone : "never (off)"}${a.report.lastSent ? " · last sent " + a.report.lastSent : ""}`;
+  $("rTitle").textContent = label(a);
+  $("rMeta").textContent = a.report.enabled ? `${a.report.time} ${state.timezone}${a.report.lastSent ? ", last " + a.report.lastSent : ""}` : "Off";
   if (document.activeElement !== $("fmt")) $("fmt").value = a.report.format;
   $("undoFmt").disabled = !a.report.history.length;
 }
-function toggle(on, fn, label) {
-  const w = document.createElement("label"); w.className = "sw"; w.title = label; w.onclick = (e) => e.stopPropagation();
-  const i = document.createElement("input"); i.type = "checkbox"; i.checked = on; i.setAttribute("aria-label", label); i.onchange = () => fn(i.checked);
-  w.append(i, document.createElement("i")); return w;
-}
 async function update(id, body) { try { await post("/api/agents/" + id, body); await load(); } catch (e) { alert(e.message); } }
-
 $("saveOwner").onclick = async () => { try { await post("/api/settings", { ownerEmail: $("owner").value.trim() }); await load(); } catch (e) { alert(e.message); } };
+$("mode").onchange = () => update(sel, { emailMode: $("mode").value });
+
 const TABS = { Chat: "chatView", Report: "reportView", Drafts: "draftsView", Prospects: "prospectsView", Memory: "memoryView" };
 for (const k of Object.keys(TABS)) $("t" + k).onclick = () => tab(k);
-function tab(k) { for (const [n, v] of Object.entries(TABS)) { $(v).classList.toggle("hide", n !== k); $("t" + n).classList.toggle("on", n === k); } if (k === "Drafts") loadDrafts(); if (k === "Prospects") loadProspects(); if (k === "Memory") loadMemory(); }
-const el = (t, c, txt) => { const e = document.createElement(t); if (c) e.className = c; if (txt !== undefined) e.textContent = txt; return e; };
-const pre = (t) => { const e = el("div", "msg bot", t); e.style.maxWidth = "100%"; return e; };
+function tab(k) { for (const [n, v] of Object.entries(TABS)) { $(v).classList.toggle("hide", n !== k); $("t" + n).classList.toggle("on", n === k); } ({ Drafts: loadDrafts, Prospects: loadProspects, Memory: loadMemory })[k]?.(); }
+
+const say = (id, t) => { $(id).textContent = t; };
+$("saveFmt").onclick = async () => { await update(sel, { report: { format: $("fmt").value } }); say("rMsg", "Saved"); };
+$("undoFmt").onclick = async () => { await update(sel, { undoFormat: true }); $("fmt").value = state.agents.find((a) => a.id === sel).report.format; say("rMsg", "Reverted"); };
+$("runNow").onclick = async () => { say("rMsg", "Sending…"); try { await post("/api/reports/" + sel + "/run", {}); say("rMsg", "Sent"); await load(); } catch (e) { say("rMsg", e.message); } };
+
+function add(text, cls) { const d = el("div", "msg " + cls, text); $("log").append(d); $("log").scrollTop = 1e9; return d; }
+async function send(override) {
+  const text = (override ?? $("msg").value).trim(); if (!text) return;
+  $("msg").value = ""; add(text, "me"); const wait = add("…", "");
+  try { const r = await post("/api/chat", { session: sid + ":" + sel, message: text, agent: sel }); wait.textContent = r.text; await load(); if ($("speak").checked && state.voice) speak(r.text); }
+  catch (e) { wait.textContent = e.message; wait.classList.add("err"); }
+}
+$("send").onclick = () => send(); $("msg").onkeydown = (e) => { if (e.key === "Enter") send(); };
+async function speak(text) { try { const r = await api("/api/tts", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text }) }); new Audio(URL.createObjectURL(await r.blob())).play(); } catch (e) { add(e.message, "err"); } }
+$("mic").onclick = async () => {
+  if (rec) { rec.stop(); return; }
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true }), chunks = []; rec = new MediaRecorder(stream);
+    rec.ondataavailable = (e) => chunks.push(e.data);
+    rec.onstop = async () => { stream.getTracks().forEach((t) => t.stop()); $("mic").classList.remove("rec"); const type = rec.mimeType; rec = null;
+      try { const j = await (await api("/api/stt", { method: "POST", headers: { "content-type": type }, body: new Blob(chunks, { type }) })).json(); if (j.text) send(j.text); } catch (e) { add(e.message, "err"); } };
+    rec.start(); $("mic").classList.add("rec");
+  } catch (e) { add("Microphone unavailable: " + e.message, "err"); }
+};
+
 async function loadDrafts() {
-  const d = await (await api("/api/drafts")).json(), box = $("draftsBox"); box.textContent = "";
-  box.append(el("b", "", `Waiting for approval (${d.pending.length})`));
+  const d = await get("/api/drafts"), box = $("draftsBox"); box.textContent = "";
+  if (!d.pending.length) box.append(el("div", "", "No drafts"));
   for (const x of d.pending) {
-    const c = el("div", "card"); c.style.cssText = "padding:10px;margin:8px 0";
-    c.append(el("div", "note", `${x.agent} → ${x.to} · ${x.kind} · ${x.created.slice(0, 16).replace("T", " ")}`), el("b", "", x.subject), pre(x.body));
-    const r = el("div", "row"); const ok = el("button", "primary", "Approve & send"), no = el("button", "", "Reject"); const m = el("span", "note");
-    ok.onclick = async () => { try { await post(`/api/drafts/${x.id}/approve`, {}); loadDrafts(); } catch (e) { m.textContent = e.message; m.className = "note bad"; } };
+    const c = el("div", "item"), r = el("div", "row"), ok = el("button", "primary", "Send"), no = el("button", "", "Reject"), m = el("span");
+    ok.onclick = async () => { try { await post(`/api/drafts/${x.id}/approve`, {}); loadDrafts(); } catch (e) { m.textContent = e.message; } };
     no.onclick = async () => { await post(`/api/drafts/${x.id}/reject`, {}); loadDrafts(); };
-    r.append(ok, no, m); c.append(r); box.append(c);
+    r.append(ok, no, m); c.append(el("div", "", `${x.agent} to ${x.to}`), el("div", "k", x.subject), el("pre", "", x.body), r); box.append(c);
   }
-  box.append(el("b", "", "Recently sent"));
-  for (const x of d.recentSent) box.append(el("div", "note", `${x.ts.slice(0, 16).replace("T", " ")} · ${x.agent} → ${x.to} (${x.kind})`));
-  box.append(el("div", "note", `${d.suppressed} address(es) unsubscribed and permanently blocked.`));
+  if (d.recentSent.length) box.append(el("div", "k", "Sent"));
+  for (const x of d.recentSent) box.append(el("div", "", `${x.ts.slice(0, 16).replace("T", " ")}  ${x.agent} to ${x.to}`));
 }
 async function loadProspects() {
-  const list = await (await api("/api/prospects")).json(), box = $("prospectsBox"); box.textContent = "";
-  $("pMeta").textContent = `${list.length} prospect(s) found by the sales agent (Africa & Central Asia). Ask it in Chat: "find 10 charter or mining operators in Kazakhstan and get me contacts".`;
+  const list = await get("/api/prospects"), box = $("prospectsBox"); box.textContent = "";
+  if (!list.length) box.append(el("div", "", "No prospects"));
   for (const p of list.slice().reverse()) {
-    const c = el("div", "card"); c.style.cssText = "padding:10px;margin:8px 0";
-    c.append(el("div", "row"), el("div", "note", `${p.country} · ${p.segment} · ${p.status} · ${p.id}`), el("div", "", p.whyFit));
-    c.firstChild.append(el("b", "", p.company)); if (p.website) c.append(el("div", "note", p.website));
-    for (const k of p.contacts) c.append(el("div", "note", `• ${k.name}${k.title ? ", " + k.title : ""}${k.email ? " · " + k.email : ""}${k.phone ? " · " + k.phone : ""}${k.email && false ? "" : ""}`));
+    const c = el("div", "item"); c.append(el("div", "k", p.company), el("div", "", `${p.country}, ${p.segment}, ${p.status}`), el("div", "", p.whyFit));
+    if (p.website) c.append(el("div", "", p.website));
+    for (const k of p.contacts) c.append(el("div", "", [k.name, k.title, k.email, k.phone].filter(Boolean).join(", ")));
     box.append(c);
   }
 }
 async function loadMemory() {
   const c = state.care; $("careOn").checked = c.enabled; $("careTime").value = c.time; $("careCh").value = c.channel; $("careCap").value = c.dailyCap; $("careCad").value = c.cadenceDays;
-  const m = await (await api("/api/memory")).json(), box = $("memoryBox"); box.textContent = "";
-  const i = m.insights, cur = i.current;
-  box.append(el("b", "", `Last ${i.windowDays} days: ${cur.count} feedback · avg rating ${cur.avgRating ?? "n/a"} · ` + (Object.entries(cur.sentiment).map(([k, v]) => `${k} ${v}`).join(", ") || "no data")));
-  box.append(el("div", "note", "Top themes: " + (cur.themes.slice(0, 5).map(([t, n]) => `${t.replaceAll("_", " ")} (${n})`).join(", ") || "none yet")));
+  const m = await get("/api/memory"), box = $("memoryBox"), cur = m.insights.current; box.textContent = "";
+  box.append(el("div", "k", `30 days: ${cur.count} feedback, rating ${cur.avgRating ?? "none"}`));
+  if (cur.themes.length) box.append(el("div", "", cur.themes.slice(0, 5).map(([t, n]) => `${t.replaceAll("_", " ")} ${n}`).join(", ")));
   for (const x of m.customers) {
-    const k = el("div", "card"); k.style.cssText = "padding:10px;margin:8px 0";
-    k.append(el("b", "", x.customer + (x.optedOut ? " (opted out)" : "")), el("div", "", x.profile || "No profile yet: it is built from conversations."));
-    if (x.preferences.length) k.append(el("div", "note", "Preferences: " + x.preferences.join("; ")));
-    for (const f of x.feedback) k.append(el("div", "note", `${f.date.slice(0, 10)} · ${f.channel} · ${f.sentiment}${f.rating != null ? " · " + f.rating + "/10" : ""} · ${f.summary}`));
+    const k = el("div", "item"); k.append(el("div", "k", x.customer + (x.optedOut ? " (opted out)" : "")));
+    if (x.profile) k.append(el("div", "", x.profile));
+    for (const f of x.feedback) k.append(el("div", "", `${f.date.slice(0, 10)}  ${f.channel}  ${f.sentiment}${f.rating != null ? "  " + f.rating + "/10" : ""}  ${f.summary}`));
     box.append(k);
   }
 }
-$("careSave").onclick = async () => { try { state.care = await post("/api/care", { enabled: $("careOn").checked, time: $("careTime").value, channel: $("careCh").value, dailyCap: +$("careCap").value, cadenceDays: +$("careCad").value }); $("careMsg").textContent = "Saved."; $("careMsg").className = "note ok"; } catch (e) { $("careMsg").textContent = e.message; $("careMsg").className = "note bad"; } };
-$("careRun").onclick = async () => { $("careMsg").textContent = "Running… (can take a minute)"; try { const r = await post("/api/care/run-now", {}); $("careMsg").textContent = r.result; $("careMsg").className = "note ok"; loadMemory(); } catch (e) { $("careMsg").textContent = e.message; $("careMsg").className = "note bad"; } };
-$("mode").onchange = () => update(sel, { emailMode: $("mode").value });
-$("saveFmt").onclick = async () => { await update(sel, { report: { format: $("fmt").value } }); say("Saved.", true); };
-$("undoFmt").onclick = async () => { await update(sel, { undoFormat: true }); $("fmt").value = state.agents.find((a) => a.id === sel).report.format; say("Reverted.", true); };
-$("runNow").onclick = async () => { say("Preparing report… (can take a minute)"); try { const r = await post("/api/reports/" + sel + "/run", {}); say("Sent: " + r.subject, true); await load(); } catch (e) { say(e.message, false); } };
-function say(t, ok) { const m = $("rMsg"); m.textContent = t; m.className = "note " + (ok === true ? "ok" : ok === false ? "bad" : ""); }
-
-function add(text, cls) { const d = document.createElement("div"); d.className = "msg " + cls; d.textContent = text; $("log").append(d); $("log").scrollTop = 1e9; return d; }
-async function send(textOverride) {
-  const text = (textOverride ?? $("msg").value).trim(); if (!text) return;
-  $("msg").value = ""; add(text, "me"); const wait = add("…", "bot");
-  try {
-    const r = await post("/api/chat", { session: sid + ":" + sel, message: text, agent: sel });
-    wait.textContent = r.text; await load();
-    if ($("speak").checked && state.voice) speak(r.text);
-  } catch (e) { wait.textContent = e.message; wait.classList.add("err"); }
-}
-$("send").onclick = () => send(); $("msg").onkeydown = (e) => { if (e.key === "Enter") send(); };
-
-async function speak(text) {
-  try { const r = await api("/api/tts", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text }) }); const u = URL.createObjectURL(await r.blob()); new Audio(u).play(); } catch (e) { add("Voice playback failed: " + e.message, "bot err"); }
-}
-$("mic").onclick = async () => {
-  if (rec) { rec.stop(); return; }
-  try {
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-    const chunks = []; rec = new MediaRecorder(stream);
-    rec.ondataavailable = (e) => chunks.push(e.data);
-    rec.onstop = async () => {
-      stream.getTracks().forEach((t) => t.stop()); $("mic").classList.remove("rec"); const type = rec.mimeType; rec = null;
-      try { const r = await api("/api/stt", { method: "POST", headers: { "content-type": type }, body: new Blob(chunks, { type }) }); const j = await r.json(); if (j.text) send(j.text); } catch (e) { add("Could not transcribe: " + e.message, "bot err"); }
-    };
-    rec.start(); $("mic").classList.add("rec");
-  } catch (e) { add("Microphone unavailable (needs https or localhost and permission): " + e.message, "bot err"); }
-};
+$("careSave").onclick = async () => { try { state.care = await post("/api/care", { enabled: $("careOn").checked, time: $("careTime").value, channel: $("careCh").value, dailyCap: +$("careCap").value, cadenceDays: +$("careCad").value }); say("careMsg", "Saved"); } catch (e) { say("careMsg", e.message); } };
+$("careRun").onclick = async () => { say("careMsg", "Running…"); try { say("careMsg", (await post("/api/care/run-now", {})).result); loadMemory(); } catch (e) { say("careMsg", e.message); } };
 
 if (token) load().then(() => $("login").classList.add("hide")).catch(() => showLogin()); else showLogin();
 </script>

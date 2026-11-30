@@ -27,7 +27,7 @@ Revisit Managed Agents later for scheduled back-office jobs (e.g. nightly AR rev
 - Model defaults to `claude-opus-5-5`; override per agent, e.g. `MODEL_FUEL_DESK=claude-sonnet-5-5` once you've checked quality/cost on real traffic.
 
 ## Control panel, morning reports, voice
-`npm run serve` serves a control panel (see SETUP.md):
+`npm run serve` serves a control panel (see CHECKLIST.md):
 - **Pick your agents**: switch any agent on/off; off agents can't be chatted with or routed to, and send no report.
 - **Morning report**: each agent emails you daily (default 07:00 Asia/Dubai, per-agent time) from its own read-only tools. Reports can't send customer email, create orders or queue approvals.
 - **Change the format in plain language**: tell the agent "shorter, overdue first, in Arabic" by typing or by voice; it rewrites its own format instructions (kept with undo). You can also edit the text in the panel, or press "Send report now".
@@ -47,7 +47,7 @@ Chasing schedule (`src/core/dunning.ts`, **assumed defaults, CFO to confirm**): 
 - amounts and due dates in every email are appended by code, so they can't be misstated;
 - `escalation` (supply hold, formal demand, legal) is never sent: it queues a human approval;
 - disputes (`flag_dispute`) and payment promises (`log_payment_promise`) pause chasing.
-Emails go through Microsoft 365 once configured (SETUP.md), else to `data-out/outbox.jsonl`.
+Emails go through Microsoft 365 once configured (CHECKLIST.md), else to `data-out/outbox.jsonl`.
 
 ## Pricing guardrails (from the diagram)
 Buy cost $1.120/L flat; list $1.205. Never at or below cost; below the contract-year average sell price (Y1 1.139 / Y2 1.166 / Y3 1.165) needs approval. Enforced by `price_check` and by invoice creation.
