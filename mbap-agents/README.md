@@ -4,9 +4,10 @@ Six agents for MBAP, a Dubai-based, AI-operated jet fuel marketing business (sup
 
 | Agent | Audience | Job |
 |---|---|---|
-| `sdr-ae` | external | Qualify inbound/outbound leads, score, book meetings, move to proposal |
+| `sdr-ae` | external | Finds new clients in Africa & Central Asia (web research + FullEnrich MCP contacts), keeps a persistent prospect list, emails on your behalf when you ask, qualifies and books meetings |
 | `fuel-desk` | external | 24/7 order intake, status, availability, incident escalation |
 | `partners` | external | Station/transporter/supplier tickets, renewal risk |
+| `customer-care` | external | Asks customers for feedback by WhatsApp/email, analyses replies, keeps a persistent memory per customer, weekly-style insights |
 | `cmo` | internal | Campaign performance, content, market intel (web search) |
 | `cfo` | internal | **Owns invoicing, collections and payment-chasing emails**; deal margins, credit exposure, cash |
 | `legal` | internal | Contract review against playbook, regulatory research (draft only) |
@@ -34,6 +35,11 @@ Revisit Managed Agents later for scheduled back-office jobs (e.g. nightly AR rev
 - **Email**: Microsoft 365 via Graph (`src/core/mail.ts`), outbox file when not configured. Report emails are HTML rendered from escaped Markdown.
 - **Airports**: 7,706 airports (ICAO/IATA/name, from OpenNav) via `lookup_airport`; fuel requests require a valid airport code.
 
+## Sales prospecting, email on your behalf, customer care
+- **Prospecting**: `web_search` + `lookup_airport` (by ICAO prefix) + FullEnrich over MCP (`src/core/fullenrich.ts`, in-process client so credit caps and audit are enforced in code) -> `save_prospect` (`data-out/prospects.json`).
+- **Email on your behalf**: `send_email`, only when you (the authenticated owner) instruct the agent; per-agent mode "send when I ask" or "draft, I approve"; daily cap, per-recipient cooldown, opt-out footer, suppression list, cost/margin leak block (`src/core/outreach.ts`).
+- **Customer care**: outreach job + inbound WhatsApp/email replies; every reply is analysed into a structured `record_feedback` (sentiment, themes, issues, rating) and a maintained per-customer profile in `data-out/care-memory.json`; customers can only ever read or write their own record (enforced in code).
+
 ## CFO: invoicing & collections
 `create_invoice` (price-validated, drafts only) -> `issue_invoice` (emails the billing contact) -> daily `get_overdue_invoices` -> `send_collection_email`.
 Chasing schedule (`src/core/dunning.ts`, **assumed defaults, CFO to confirm**): friendly 1-6 days overdue, firm 7-20, final 21-44, escalation 45+. Enforced in code, not just the prompt:
@@ -54,5 +60,5 @@ Buy cost $1.120/L flat; list $1.205. Never at or below cost; below the contract-
 ## Status: what's real vs. stubbed
 - Real: agent prompts, tool schemas, routing, approval/escalation/audit flow, price and dunning rules, API loop. Offline smoke test covers the rules.
 - **Demo/stub**: `src/data/store.ts` (CRM, ERP, invoices, depot/supplier data). Replace with real integrations; tools don't change.
-- **Not verified live**: Microsoft Graph and ElevenLabs calls (tested only against mocks here), the Claude calls, and the morning-report run. First run: use "Send report now" per agent.
+- **Not verified live**: the FullEnrich OAuth login and tool names (mock MCP server only), WhatsApp Cloud API calls, Graph inbox reading, Microsoft Graph and ElevenLabs calls (tested only against mocks here), the Claude calls, and the morning-report run. First run: use "Send report now" per agent.
 - **Not yet done**: channel adapters, inbound-email handling (customer replies to a dunning email are not routed to the CFO yet; external senders can't reach it by design), bank reconciliation (agents cannot mark invoices paid), persistent sessions, approval UI, evals. Live API calls have not been run (no key in this environment).

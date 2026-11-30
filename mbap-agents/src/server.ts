@@ -4,11 +4,20 @@ import { timingSafeEqual } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { agents } from "./agents/index.js";
+import { attachFullEnrich, fullenrichStatus } from "./core/fullenrich.js";
+import { getSession } from "./core/sessions.js";
+import { handleWhatsApp } from "./core/inbound.js";
+import { listDrafts, resolveDraft } from "./core/outreach.js";
+import { insights, allMemory } from "./core/memory.js";
+import { runCareIfDue } from "./core/careJobs.js";
+import { graphConfigured } from "./core/mail.js";
+import { parseInbound, verifyHandshake, verifySignature, waConfigured } from "./core/whatsapp.js";
+import { loadJson } from "./core/persist.js";
 import { route, runAgent } from "./core/agent.js";
 import { runDueReports, runReport, startScheduler } from "./core/reports.js";
 import { ALL_AGENT_IDS, getSettings, saveSettings, setReportFormat, undoReportFormat } from "./core/settings.js";
 import { speechToText, textToSpeech, voiceEnabled } from "./core/voice.js";
-import type { AgentId, Session } from "./core/types.js";
+import type { AgentId } from "./core/types.js";
 
 /**
  * Control panel + API. Run: MBAP_API_TOKEN=... npm run serve, open http://localhost:8787
@@ -24,7 +33,6 @@ import type { AgentId, Session } from "./core/types.js";
  * Sessions are in memory: use Redis/DB before running more than one instance.
  */
 const here = dirname(fileURLToPath(import.meta.url));
-const sessions = new Map<string, Session>();
 const INTERNAL_ONLY = new Set(["cmo", "cfo", "legal"]);
 
 const json = (res: ServerResponse, code: number, body: unknown) => { res.writeHead(code, { "content-type": "application/json" }); res.end(JSON.stringify(body)); };
@@ -46,12 +54,25 @@ createServer(async (req, res) => {
     if (req.method === "GET" && (path === "/" || path === "/index.html")) {
       res.writeHead(200, { "content-type": "text/html; charset=utf-8" }); return res.end(readFileSync(join(here, "..", "ui", "index.html")));
     }
+    // Meta WhatsApp webhook: public URL, but every POST must carry a valid HMAC signature.
+    if (path === "/webhooks/whatsapp") {
+      if (req.method === "GET") { const c = verifyHandshake(url.searchParams); res.writeHead(c ? 200 : 403, { "content-type": "text/plain" }); return res.end(c ?? "forbidden"); }
+      if (req.method === "POST") {
+        const raw = await readBody(req, 2_000_000);
+        if (!verifySignature(raw, String(req.headers["x-hub-signature-256"] ?? ""))) return json(res, 401, { error: "bad signature" });
+        res.writeHead(200); res.end("ok"); // answer Meta immediately, process after
+        for (const m of parseInbound(JSON.parse(raw.toString()))) void handleWhatsApp(m.from, m.text, m.id).catch((e) => console.error("whatsapp inbound:", e));
+        return;
+      }
+    }
     if (!authed(req)) return json(res, 401, { error: process.env.MBAP_API_TOKEN ? "unauthorized" : "set MBAP_API_TOKEN to enable the API" });
 
     const s = getSettings();
     if (req.method === "GET" && path === "/api/state") {
-      return json(res, 200, { ownerEmail: s.ownerEmail, timezone: s.timezone, voice: voiceEnabled(),
-        agents: agents.map((a) => ({ id: a.id, name: a.name, audience: a.customerFacing ? "customer-facing" : "internal", model: a.model, tools: a.tools.length, ...s.agents[a.id] })) });
+      return json(res, 200, { ownerEmail: s.ownerEmail, timezone: s.timezone, voice: voiceEnabled(), care: s.care,
+        integrations: { microsoft365: graphConfigured(), whatsapp: waConfigured(), fullenrich: fullenrichStatus, elevenlabs: voiceEnabled() },
+        prospects: loadJson<unknown[]>("prospects", []).length,
+        agents: agents.map((a) => ({ id: a.id, name: a.name, audience: a.customerFacing ? "customer-facing" : "internal", model: a.model, tools: a.tools.length, canEmail: a.tools.some((t) => t.name === "send_email"), ...s.agents[a.id] })) });
     }
     if (req.method === "POST" && path === "/api/settings") {
       const b = JSON.parse((await readBody(req, 100_000)).toString() || "{}") as { ownerEmail?: string };
@@ -61,9 +82,10 @@ createServer(async (req, res) => {
     const m = /^\/api\/agents\/([a-z-]+)$/.exec(path);
     if (req.method === "POST" && m) {
       const id = m[1] as AgentId; if (!ALL_AGENT_IDS.includes(id)) return json(res, 404, { error: "unknown agent" });
-      const b = JSON.parse((await readBody(req, 100_000)).toString() || "{}") as { enabled?: boolean; undoFormat?: boolean; report?: { enabled?: boolean; time?: string; format?: string } };
+      const b = JSON.parse((await readBody(req, 100_000)).toString() || "{}") as { enabled?: boolean; emailMode?: string; undoFormat?: boolean; report?: { enabled?: boolean; time?: string; format?: string } };
       const c = s.agents[id];
       if (typeof b.enabled === "boolean") c.enabled = b.enabled;
+      if (b.emailMode === "ask" || b.emailMode === "send") c.emailMode = b.emailMode;
       if (typeof b.report?.enabled === "boolean") c.report.enabled = b.report.enabled;
       if (b.report?.time) { if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(b.report.time)) return json(res, 400, { error: "time must be HH:MM" }); c.report.time = b.report.time; }
       if (typeof b.report?.format === "string" && b.report.format.trim().length >= 20) setReportFormat(id, b.report.format);
@@ -78,6 +100,22 @@ createServer(async (req, res) => {
     }
     if (req.method === "POST" && path === "/api/cron/reports") return json(res, 200, { ran: await runDueReports() });
 
+    if (req.method === "GET" && path === "/api/drafts") return json(res, 200, listDrafts());
+    const dr = /^\/api\/drafts\/(DR-[a-f0-9]+)\/(approve|reject)$/.exec(path);
+    if (req.method === "POST" && dr) { try { return json(res, 200, { result: await resolveDraft(dr[1], dr[2] === "approve") }); } catch (e) { return json(res, 409, { error: String((e as Error).message) }); } }
+    if (req.method === "GET" && path === "/api/memory") return json(res, 200, { insights: insights(30), customers: allMemory().map((m) => ({ customer: m.customer, profile: m.profile, preferences: m.preferences, optedOut: !!m.optedOut, lastAsked: m.lastAsked, feedback: m.feedback.slice(-5) })) });
+    if (req.method === "GET" && path === "/api/prospects") return json(res, 200, loadJson<unknown[]>("prospects", []));
+    if (req.method === "POST" && path === "/api/care") {
+      const b = JSON.parse((await readBody(req, 100_000)).toString() || "{}") as Partial<typeof s.care>;
+      if (typeof b.enabled === "boolean") s.care.enabled = b.enabled;
+      if (b.time) { if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(b.time)) return json(res, 400, { error: "time must be HH:MM" }); s.care.time = b.time; }
+      if (b.channel === "whatsapp" || b.channel === "email") s.care.channel = b.channel;
+      if (Number.isInteger(b.dailyCap) && b.dailyCap! >= 1 && b.dailyCap! <= 100) s.care.dailyCap = b.dailyCap!;
+      if (Number.isInteger(b.cadenceDays) && b.cadenceDays! >= 14 && b.cadenceDays! <= 365) s.care.cadenceDays = b.cadenceDays!;
+      saveSettings(); return json(res, 200, s.care);
+    }
+    if (req.method === "POST" && path === "/api/care/run-now") return json(res, 200, { result: (await runCareIfDue(new Date(), true)) ?? "not run (care agent is switched off or already running)" });
+
     if (req.method === "POST" && path === "/api/stt") {
       if (!voiceEnabled()) return json(res, 501, { error: "set ELEVENLABS_API_KEY" });
       return json(res, 200, { text: await speechToText(await readBody(req), String(req.headers["content-type"] ?? "audio/webm")) });
@@ -91,8 +129,7 @@ createServer(async (req, res) => {
     if (req.method === "POST" && (path === "/api/chat" || path === "/chat")) {
       const { session: sid, message, agent: want, external } = JSON.parse((await readBody(req, 1_000_000)).toString()) as { session: string; message: string; agent?: string; external?: boolean };
       if (!sid || !message) return json(res, 400, { error: "session and message required" });
-      const sess = sessions.get(sid) ?? { id: sid, actor: { kind: external ? "external" : "internal" } as Session["actor"], history: [] };
-      sessions.set(sid, sess);
+      const sess = getSession(sid, external ? { kind: "external" } : { kind: "internal" });
       // Only agents the owner switched on can answer; external contacts can only ever reach customer-facing ones.
       let pool = agents.filter((a) => s.agents[a.id].enabled);
       if (sess.actor.kind === "external") pool = pool.filter((a) => !INTERNAL_ONLY.has(a.id));
@@ -104,4 +141,4 @@ createServer(async (req, res) => {
     }
     json(res, 404, { error: "not found" });
   } catch (e) { console.error(e); json(res, 500, { error: String((e as Error).message ?? e).slice(0, 300) }); }
-}).listen(Number(process.env.PORT ?? 8787), () => { console.log("MBAP control panel on :" + (process.env.PORT ?? 8787)); startScheduler(); });
+}).listen(Number(process.env.PORT ?? 8787), () => { console.log("MBAP control panel on :" + (process.env.PORT ?? 8787)); startScheduler(); void attachFullEnrich(agents); });

@@ -56,15 +56,15 @@ textarea{width:100%;min-height:210px;resize:vertical}
   <h1>MBAP Agents</h1>
   <label>Reports go to <input id="owner" type="email" placeholder="you@company.com" size="26"></label>
   <button id="saveOwner">Save</button>
-  <span id="voiceNote" class="note"></span>
+  <span id="chips" class="note"></span>
 </header>
 
 <main>
   <section class="card" id="agents" aria-label="Agents"></section>
   <section class="card panel" id="panel">
-    <div class="tabs"><button id="tChat" class="on">Chat</button><button id="tReport">Morning report</button></div>
+    <div class="tabs"><button id="tChat" class="on">Chat</button><button id="tReport">Morning report</button><button id="tDrafts">Drafts</button><button id="tProspects">Prospects</button><button id="tMemory">Customer memory</button></div>
     <div class="body" id="chatView">
-      <div class="note" id="who"></div>
+      <div class="row"><div class="note" id="who"></div><label class="sp note hide" id="modeBox">Email: <select id="mode"><option value="send">send when I ask</option><option value="ask">draft, I approve</option></select></label></div>
       <div id="log"></div>
       <div class="compose">
         <button id="mic" title="Talk (ElevenLabs speech-to-text)">🎤</button>
@@ -78,6 +78,14 @@ textarea{width:100%;min-height:210px;resize:vertical}
       <div class="note">This is the format the agent follows for its daily email. Edit it here, or just tell the agent in Chat (typing or voice): “make the report shorter and put overdue first”.</div>
       <textarea id="fmt" spellcheck="false"></textarea>
       <div class="row"><button class="primary" id="saveFmt">Save format</button><button id="undoFmt">Undo last change</button><button id="runNow">Send report now</button><span id="rMsg" class="note"></span></div>
+    </div>
+    <div class="body hide" id="draftsView"><div class="note">Emails agents wrote for you to approve (agents set to "draft, I approve"), and what was sent recently. Everything sent is BCC'd to you.</div><div id="draftsBox"></div></div>
+    <div class="body hide" id="prospectsView"><div class="note" id="pMeta"></div><div id="prospectsBox"></div></div>
+    <div class="body hide" id="memoryView">
+      <div class="card" style="padding:12px"><b>Customer care outreach</b>
+        <div class="row" style="margin-top:8px;flex-wrap:wrap"><label class="sw" title="Outreach on/off"><input type="checkbox" id="careOn"><i></i></label><span class="note">asks customers for feedback daily at</span><input type="time" id="careTime"><span class="note">via</span><select id="careCh"><option value="whatsapp">WhatsApp</option><option value="email">email</option></select><span class="note">max</span><input id="careCap" type="number" min="1" max="100" style="width:64px"><span class="note">/day, every</span><input id="careCad" type="number" min="14" max="365" style="width:64px"><span class="note">days per customer</span></div>
+        <div class="row" style="margin-top:8px"><button id="careSave">Save</button><button id="careRun">Run outreach now</button><span class="note" id="careMsg"></span></div></div>
+      <div id="memoryBox"></div>
     </div>
   </section>
 </main>
@@ -102,7 +110,7 @@ async function doLogin(e) { e.preventDefault(); token = $("tok").value.trim(); t
 async function load() {
   state = await (await api("/api/state")).json();
   $("owner").value = state.ownerEmail || "";
-  $("voiceNote").textContent = state.voice ? "Voice on" : "Voice off (set ELEVENLABS_API_KEY)";
+  { const i = state.integrations, chip = (n, ok) => `${ok ? "●" : "○"} ${n}`; $("chips").textContent = [chip("Microsoft 365", i.microsoft365), chip("WhatsApp", i.whatsapp), chip("FullEnrich", i.fullenrich.connected), chip("Voice", i.elevenlabs)].join("   "); $("chips").title = i.fullenrich.connected ? "" : "FullEnrich: " + (i.fullenrich.error || ""); }
   $("mic").disabled = !state.voice; $("speak").disabled = !state.voice;
   if (!sel || !state.agents.find((a) => a.id === sel)) sel = (state.agents.find((a) => a.enabled) || state.agents[0]).id;
   render();
@@ -128,6 +136,7 @@ function render() {
     d.append(top, sub); box.append(d);
   }
   const a = state.agents.find((x) => x.id === sel);
+  $("modeBox").classList.toggle("hide", !a.canEmail); $("mode").value = a.emailMode;
   $("who").textContent = a.enabled ? `Talking to: ${a.name}` : `${a.name} is switched off. Turn it on to chat.`;
   $("msg").disabled = $("send").disabled = !a.enabled;
   $("rTitle").textContent = a.name + " · morning report";
@@ -143,8 +152,54 @@ function toggle(on, fn, label) {
 async function update(id, body) { try { await post("/api/agents/" + id, body); await load(); } catch (e) { alert(e.message); } }
 
 $("saveOwner").onclick = async () => { try { await post("/api/settings", { ownerEmail: $("owner").value.trim() }); await load(); } catch (e) { alert(e.message); } };
-$("tChat").onclick = () => tab(true); $("tReport").onclick = () => tab(false);
-function tab(chat) { $("chatView").classList.toggle("hide", !chat); $("reportView").classList.toggle("hide", chat); $("tChat").classList.toggle("on", chat); $("tReport").classList.toggle("on", !chat); }
+const TABS = { Chat: "chatView", Report: "reportView", Drafts: "draftsView", Prospects: "prospectsView", Memory: "memoryView" };
+for (const k of Object.keys(TABS)) $("t" + k).onclick = () => tab(k);
+function tab(k) { for (const [n, v] of Object.entries(TABS)) { $(v).classList.toggle("hide", n !== k); $("t" + n).classList.toggle("on", n === k); } if (k === "Drafts") loadDrafts(); if (k === "Prospects") loadProspects(); if (k === "Memory") loadMemory(); }
+const el = (t, c, txt) => { const e = document.createElement(t); if (c) e.className = c; if (txt !== undefined) e.textContent = txt; return e; };
+const pre = (t) => { const e = el("div", "msg bot", t); e.style.maxWidth = "100%"; return e; };
+async function loadDrafts() {
+  const d = await (await api("/api/drafts")).json(), box = $("draftsBox"); box.textContent = "";
+  box.append(el("b", "", `Waiting for approval (${d.pending.length})`));
+  for (const x of d.pending) {
+    const c = el("div", "card"); c.style.cssText = "padding:10px;margin:8px 0";
+    c.append(el("div", "note", `${x.agent} → ${x.to} · ${x.kind} · ${x.created.slice(0, 16).replace("T", " ")}`), el("b", "", x.subject), pre(x.body));
+    const r = el("div", "row"); const ok = el("button", "primary", "Approve & send"), no = el("button", "", "Reject"); const m = el("span", "note");
+    ok.onclick = async () => { try { await post(`/api/drafts/${x.id}/approve`, {}); loadDrafts(); } catch (e) { m.textContent = e.message; m.className = "note bad"; } };
+    no.onclick = async () => { await post(`/api/drafts/${x.id}/reject`, {}); loadDrafts(); };
+    r.append(ok, no, m); c.append(r); box.append(c);
+  }
+  box.append(el("b", "", "Recently sent"));
+  for (const x of d.recentSent) box.append(el("div", "note", `${x.ts.slice(0, 16).replace("T", " ")} · ${x.agent} → ${x.to} (${x.kind})`));
+  box.append(el("div", "note", `${d.suppressed} address(es) unsubscribed and permanently blocked.`));
+}
+async function loadProspects() {
+  const list = await (await api("/api/prospects")).json(), box = $("prospectsBox"); box.textContent = "";
+  $("pMeta").textContent = `${list.length} prospect(s) found by the sales agent (Africa & Central Asia). Ask it in Chat: "find 10 charter or mining operators in Kazakhstan and get me contacts".`;
+  for (const p of list.slice().reverse()) {
+    const c = el("div", "card"); c.style.cssText = "padding:10px;margin:8px 0";
+    c.append(el("div", "row"), el("div", "note", `${p.country} · ${p.segment} · ${p.status} · ${p.id}`), el("div", "", p.whyFit));
+    c.firstChild.append(el("b", "", p.company)); if (p.website) c.append(el("div", "note", p.website));
+    for (const k of p.contacts) c.append(el("div", "note", `• ${k.name}${k.title ? ", " + k.title : ""}${k.email ? " · " + k.email : ""}${k.phone ? " · " + k.phone : ""}${k.email && false ? "" : ""}`));
+    box.append(c);
+  }
+}
+async function loadMemory() {
+  const c = state.care; $("careOn").checked = c.enabled; $("careTime").value = c.time; $("careCh").value = c.channel; $("careCap").value = c.dailyCap; $("careCad").value = c.cadenceDays;
+  const m = await (await api("/api/memory")).json(), box = $("memoryBox"); box.textContent = "";
+  const i = m.insights, cur = i.current;
+  box.append(el("b", "", `Last ${i.windowDays} days: ${cur.count} feedback · avg rating ${cur.avgRating ?? "n/a"} · ` + (Object.entries(cur.sentiment).map(([k, v]) => `${k} ${v}`).join(", ") || "no data")));
+  box.append(el("div", "note", "Top themes: " + (cur.themes.slice(0, 5).map(([t, n]) => `${t.replaceAll("_", " ")} (${n})`).join(", ") || "none yet")));
+  for (const x of m.customers) {
+    const k = el("div", "card"); k.style.cssText = "padding:10px;margin:8px 0";
+    k.append(el("b", "", x.customer + (x.optedOut ? " (opted out)" : "")), el("div", "", x.profile || "No profile yet: it is built from conversations."));
+    if (x.preferences.length) k.append(el("div", "note", "Preferences: " + x.preferences.join("; ")));
+    for (const f of x.feedback) k.append(el("div", "note", `${f.date.slice(0, 10)} · ${f.channel} · ${f.sentiment}${f.rating != null ? " · " + f.rating + "/10" : ""} · ${f.summary}`));
+    box.append(k);
+  }
+}
+$("careSave").onclick = async () => { try { state.care = await post("/api/care", { enabled: $("careOn").checked, time: $("careTime").value, channel: $("careCh").value, dailyCap: +$("careCap").value, cadenceDays: +$("careCad").value }); $("careMsg").textContent = "Saved."; $("careMsg").className = "note ok"; } catch (e) { $("careMsg").textContent = e.message; $("careMsg").className = "note bad"; } };
+$("careRun").onclick = async () => { $("careMsg").textContent = "Running… (can take a minute)"; try { const r = await post("/api/care/run-now", {}); $("careMsg").textContent = r.result; $("careMsg").className = "note ok"; loadMemory(); } catch (e) { $("careMsg").textContent = e.message; $("careMsg").className = "note bad"; } };
+$("mode").onchange = () => update(sel, { emailMode: $("mode").value });
 $("saveFmt").onclick = async () => { await update(sel, { report: { format: $("fmt").value } }); say("Saved.", true); };
 $("undoFmt").onclick = async () => { await update(sel, { undoFormat: true }); $("fmt").value = state.agents.find((a) => a.id === sel).report.format; say("Reverted.", true); };
 $("runNow").onclick = async () => { say("Preparing report… (can take a minute)"); try { const r = await post("/api/reports/" + sel + "/run", {}); say("Sent: " + r.subject, true); await load(); } catch (e) { say(e.message, false); } };

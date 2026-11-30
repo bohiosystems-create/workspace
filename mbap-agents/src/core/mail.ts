@@ -1,7 +1,10 @@
 import { appendFileSync, mkdirSync } from "node:fs";
 import { audit } from "./audit.js";
+import { DATA_DIR } from "./persist.js";
 
-export interface Mail { to: string; subject: string; body: string; html?: boolean; kind: "invoice" | "collection" | "report"; ref: string }
+export interface Mail { to: string; subject: string; body: string; html?: boolean; kind: "invoice" | "collection" | "report" | "outreach" | "onbehalf" | "care"; ref: string;
+  /** Mailbox to send from (the owner's, for on-behalf mail). Defaults to MAIL_SENDER. Must be inside the app's Exchange access policy. */
+  from?: string; bcc?: string[] }
 
 /**
  * Mail adapter. Sends through Microsoft 365 (Microsoft Graph, app-only) when configured:
@@ -9,10 +12,11 @@ export interface Mail { to: string; subject: string; body: string; html?: boolea
  * Otherwise (or when MAIL_DRY_RUN=1) it writes to data-out/outbox.jsonl and sends nothing.
  * The recipient is always chosen by code (billing contact on file, or the owner for reports), never by the model.
  */
-const configured = () => !!(process.env.MS_TENANT_ID && process.env.MS_CLIENT_ID && process.env.MS_CLIENT_SECRET && process.env.MAIL_SENDER) && process.env.MAIL_DRY_RUN !== "1";
+export const graphConfigured = () => !!(process.env.MS_TENANT_ID && process.env.MS_CLIENT_ID && process.env.MS_CLIENT_SECRET && process.env.MAIL_SENDER) && process.env.MAIL_DRY_RUN !== "1";
+const configured = graphConfigured;
 
 let token: { value: string; expires: number } | null = null;
-async function graphToken(): Promise<string> {
+export async function graphToken(): Promise<string> {
   if (token && token.expires > Date.now() + 60_000) return token.value;
   const res = await fetch(`https://login.microsoftonline.com/${process.env.MS_TENANT_ID}/oauth2/v2.0/token`, {
     method: "POST",
@@ -30,17 +34,17 @@ export function resetMailTokenForTests() { token = null; }
 export async function sendMail(m: Mail): Promise<string> {
   const id = `MAIL-${Date.now().toString(36)}`;
   if (configured()) {
-    const res = await fetch(`https://graph.microsoft.com/v1.0/users/${encodeURIComponent(process.env.MAIL_SENDER!)}/sendMail`, {
+    const res = await fetch(`https://graph.microsoft.com/v1.0/users/${encodeURIComponent(m.from ?? process.env.MAIL_SENDER!)}/sendMail`, {
       method: "POST",
       headers: { authorization: `Bearer ${await graphToken()}`, "content-type": "application/json" },
-      body: JSON.stringify({ message: { subject: m.subject, body: { contentType: m.html ? "HTML" : "Text", content: m.body }, toRecipients: [{ emailAddress: { address: m.to } }] }, saveToSentItems: true }),
+      body: JSON.stringify({ message: { subject: m.subject, body: { contentType: m.html ? "HTML" : "Text", content: m.body }, toRecipients: [{ emailAddress: { address: m.to } }], ...(m.bcc?.length ? { bccRecipients: m.bcc.map((a) => ({ emailAddress: { address: a } })) } : {}) }, saveToSentItems: true }),
     });
     if (res.status !== 202) throw new Error(`Microsoft Graph sendMail failed (${res.status}): ${(await res.text()).slice(0, 300)}`);
     audit({ type: "email_sent", via: "m365", id, to: m.to, kind: m.kind, ref: m.ref, subject: m.subject });
     return id;
   }
-  mkdirSync("data-out", { recursive: true });
-  appendFileSync("data-out/outbox.jsonl", JSON.stringify({ id, ts: new Date().toISOString(), ...m }) + "\n");
+  mkdirSync(DATA_DIR(), { recursive: true });
+  appendFileSync(`${DATA_DIR()}/outbox.jsonl`, JSON.stringify({ id, ts: new Date().toISOString(), ...m }) + "\n");
   audit({ type: "email_sent", via: "outbox-stub", id, to: m.to, kind: m.kind, ref: m.ref, subject: m.subject });
   return id;
 }

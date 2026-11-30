@@ -4,12 +4,15 @@ import { audit } from "./audit.js";
 import { sendMail } from "./mail.js";
 import { mdToHtml } from "./markdown.js";
 import { getSettings, saveSettings } from "./settings.js";
+import { runCareIfDue } from "./careJobs.js";
+import { pollInbox } from "./inbound.js";
 import type { AgentId, Session } from "./types.js";
 
 /** Tools that change anything. Reports are READ-ONLY: a morning report must never email a customer, create an order or queue an approval. */
 const WRITE_TOOLS = new Set([
   "crm_upsert_lead", "book_meeting", "create_fuel_request", "open_partner_ticket", "create_invoice", "issue_invoice",
   "send_collection_email", "log_payment_promise", "flag_dispute", "request_approval", "escalate_to_human", "set_report_format", "undo_report_format",
+  "send_email", "add_to_suppression_list", "save_prospect", "update_prospect", "record_feedback", "update_customer_profile", "mark_opted_out", "send_feedback_request",
 ]);
 
 export function nowInTz(tz: string, d = new Date()) {
@@ -56,4 +59,6 @@ export async function runDueReports(now = new Date()) {
   return done;
 }
 
-export function startScheduler() { setInterval(() => void runDueReports(), 30_000); }
+export function startScheduler() {
+  setInterval(() => { void runDueReports().then(() => runCareIfDue()).catch((e) => console.error("scheduler:", e)); void pollInbox().catch((e) => console.error("inbox poll:", e)); }, 30_000);
+}

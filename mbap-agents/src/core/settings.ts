@@ -1,11 +1,14 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import type { AgentId } from "./types.js";
 
-export const ALL_AGENT_IDS: AgentId[] = ["sdr-ae", "fuel-desk", "partners", "cmo", "cfo", "legal"];
+export const ALL_AGENT_IDS: AgentId[] = ["sdr-ae", "fuel-desk", "partners", "customer-care", "cmo", "cfo", "legal"];
 
 export interface ReportCfg { enabled: boolean; time: string; format: string; history: string[]; lastSent?: string }
-export interface AgentCfg { enabled: boolean; report: ReportCfg }
-export interface Settings { ownerEmail: string; timezone: string; agents: Record<AgentId, AgentCfg> }
+/** ask = drafts wait for your approval in the panel; send = the agent sends when you tell it to. */
+export type EmailMode = "ask" | "send";
+export interface AgentCfg { enabled: boolean; emailMode: EmailMode; report: ReportCfg }
+export interface CareCfg { enabled: boolean; time: string; dailyCap: number; cadenceDays: number; channel: "whatsapp" | "email"; lastRun?: string }
+export interface Settings { ownerEmail: string; timezone: string; agents: Record<AgentId, AgentCfg>; care: CareCfg }
 
 const DIR = process.env.MBAP_DATA_DIR ?? "data-out";
 const FILE = `${DIR}/settings.json`;
@@ -16,14 +19,15 @@ export const DEFAULT_FORMATS: Record<AgentId, string> = {
   "fuel-desk": "Overnight desk report. 1) Headline: orders taken, urgent requests, incidents. 2) Table of open requests: order | customer | airport | litres | window | status. 3) Escalations raised and their status. 4) Anything needing a human today. Keep under 200 words.",
   partners: "Supply-side report. 1) Headline on the fuel partner and the airport depot/into-plane provider (rates vs agreed: partner $1.090/L, depot $0.030/L). 2) Open tickets and SLA breaches. 3) Contracts nearing renewal. 4) Risks to MBAP's margin. Keep under 200 words.",
   cmo: "Marketing report. 1) Headline: what moved since yesterday. 2) Table: campaign | spend | leads | won | cost per lead | cost per win. 3) Two market or competitor notes with sources and dates. 4) One recommendation. Keep under 250 words.",
+  "customer-care": "Customer care report. 1) Headline: feedback received since yesterday, average rating, sentiment mix. 2) Table: customer | channel | rating | sentiment | main issue. 3) Top recurring themes this month vs last. 4) Open complaints needing a human. 5) Customers not contacted in over 30 days. Keep under 250 words.",
   cfo: "Finance & collections report. 1) Headline: cash, month-to-date gross margin %. 2) Table of overdue invoices: invoice | customer | amount | days overdue | last chase stage | next allowed stage. 3) Disputes and promises to pay. 4) Margin watch: any price below year average or near cost. 5) Decisions needed from me. Keep under 300 words.",
   legal: "Legal & compliance report. 1) Headline: contracts awaiting review, approvals pending. 2) Table: item | counterparty | risk (red/amber/green) | next step. 3) Regulatory or sanctions items worth knowing, with sources and dates. Keep under 200 words.",
 };
 
 function defaults(): Settings {
   const agents = {} as Record<AgentId, AgentCfg>;
-  for (const id of ALL_AGENT_IDS) agents[id] = { enabled: true, report: { enabled: true, time: "07:00", format: DEFAULT_FORMATS[id], history: [] } };
-  return { ownerEmail: process.env.REPORT_TO ?? "", timezone: process.env.REPORT_TZ ?? "Asia/Dubai", agents };
+  for (const id of ALL_AGENT_IDS) agents[id] = { enabled: true, emailMode: id === "sdr-ae" ? "send" : "ask", report: { enabled: true, time: "07:00", format: DEFAULT_FORMATS[id], history: [] } };
+  return { ownerEmail: process.env.REPORT_TO ?? "", timezone: process.env.REPORT_TZ ?? "Asia/Dubai", agents, care: { enabled: false, time: "10:00", dailyCap: 10, cadenceDays: 30, channel: "whatsapp" } };
 }
 
 let cache: Settings | null = null;
@@ -34,7 +38,8 @@ export function getSettings(): Settings {
     try {
       const saved = JSON.parse(readFileSync(FILE, "utf8")) as Partial<Settings>;
       d.ownerEmail = saved.ownerEmail || d.ownerEmail; d.timezone = saved.timezone || d.timezone;
-      for (const id of ALL_AGENT_IDS) { const a = saved.agents?.[id]; if (a) d.agents[id] = { enabled: a.enabled ?? true, report: { ...d.agents[id].report, ...a.report } }; }
+      for (const id of ALL_AGENT_IDS) { const a = saved.agents?.[id]; if (a) d.agents[id] = { enabled: a.enabled ?? true, emailMode: a.emailMode ?? d.agents[id].emailMode, report: { ...d.agents[id].report, ...a.report } }; }
+      d.care = { ...d.care, ...saved.care };
     } catch { /* corrupt file: fall back to defaults */ }
   }
   return (cache = d);

@@ -37,3 +37,9 @@ export function searchAirports(query: string, limit = 8): Airport[] {
   if (!terms.length) return [];
   return searchable.filter((s) => terms.every((t) => s.hay.includes(t))).slice(0, limit).map((s) => s.a);
 }
+
+export function airportsByPrefix(prefix: string, limit = 60) {
+  const p = prefix.trim().toUpperCase();
+  const all = raw.airports.filter((a) => a.icao.startsWith(p));
+  return { prefix: p, total: all.length, shown: Math.min(limit, all.length), airports: all.slice(0, limit), icaoRegion: regionOf(p + "A") };
+}

@@ -7,14 +7,16 @@
     "typecheck": "tsc --noEmit",
     "chat": "tsx src/cli.ts",
     "serve": "tsx src/server.ts",
-    "test": "tsx tests/smoke.ts && tsx tests/server.ts",
-    "airports:refresh": "tsx scripts/fetch-airports.ts"
+    "test": "tsx tests/smoke.ts && tsx tests/care_sales.ts && tsx tests/server.ts",
+    "airports:refresh": "tsx scripts/fetch-airports.ts",
+    "fullenrich:login": "tsx scripts/fullenrich-login.ts"
   },
   "engines": {
     "node": ">=20"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.14.0",
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "zod": "^4.6.7"
   },
   "devDependencies": {

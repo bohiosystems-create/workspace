@@ -2,6 +2,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { audit } from "./audit.js";
 import type { AgentDef, Session } from "./types.js";
 import { companyProfile } from "../knowledge/profile.js";
+import { runCtx } from "./context.js";
 
 const client = new Anthropic(); // credentials from ANTHROPIC_API_KEY (or `ant auth login`)
 
@@ -26,6 +27,10 @@ export interface AgentReply {
 }
 
 export async function runAgent(agent: AgentDef, session: Session, userMessage: string): Promise<AgentReply> {
+  return runCtx.run({ session, agentId: agent.id }, () => runAgentInner(agent, session, userMessage));
+}
+
+async function runAgentInner(agent: AgentDef, session: Session, userMessage: string): Promise<AgentReply> {
   const server = agent.webSearch ? [{ type: "web_search_20260209", name: "web_search", max_uses: 5 } as const] : [];
 
   const runner = client.beta.messages.toolRunner({

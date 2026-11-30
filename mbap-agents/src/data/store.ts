@@ -18,9 +18,10 @@ export const partners = new Map<string, { id: string; name: string; type: string
   ["P-3002", { id: "P-3002", name: "Demo Airport Depot", type: "depot-into-plane", openTickets: 0, salesLitresMonth: 410000, contractEnd: "2027-12-31" }],
 ]);
 const daysAgo = (n: number) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 10);
-export const customers = new Map<string, { name: string; billingEmail: string; segment: string }>([
-  ["Demo Charter Ltd", { name: "Demo Charter Ltd", billingEmail: "ap@demo-charter.example", segment: "charter" }],
-  ["Demo Mining Co", { name: "Demo Mining Co", billingEmail: "accounts@demo-mining.example", segment: "mining" }],
+export interface Customer { name: string; billingEmail: string; segment: string; contactName?: string; email?: string; whatsapp?: string; language?: string }
+export const customers = new Map<string, Customer>([
+  ["Demo Charter Ltd", { name: "Demo Charter Ltd", billingEmail: "ap@demo-charter.example", segment: "charter", contactName: "Omar", email: "omar@demo-charter.example", whatsapp: "+10000000001", language: "en" }],
+  ["Demo Mining Co", { name: "Demo Mining Co", billingEmail: "accounts@demo-mining.example", segment: "mining", contactName: "Grace", email: "grace@demo-mining.example", whatsapp: "+10000000002", language: "en" }],
 ]);
 export interface Invoice {
   id: string; customer: string; billingEmail: string; orderId?: string; litres: number; pricePerLitre: number;

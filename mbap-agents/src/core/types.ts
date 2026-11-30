@@ -1,6 +1,6 @@
 import type { BetaRunnableTool } from "@anthropic-ai/sdk/lib/tools/BetaRunnableTool";
 
-export type AgentId = "sdr-ae" | "fuel-desk" | "partners" | "cmo" | "cfo" | "legal";
+export type AgentId = "sdr-ae" | "fuel-desk" | "partners" | "cmo" | "cfo" | "legal" | "customer-care";
 export type Effort = "low" | "medium" | "high" | "xhigh" | "max";
 
 export interface AgentDef {
@@ -23,7 +23,7 @@ export interface AgentDef {
 export interface Session {
   /** Stable id of the conversation / thread (WhatsApp number, email thread, ticket id...). */
   id: string;
-  /** Who is talking: external contact or internal staff. */
-  actor: { kind: "external" | "internal"; name?: string; contactId?: string };
+  /** external = a customer/prospect; internal = the authenticated owner; system = a scheduled job. */
+  actor: { kind: "external" | "internal" | "system"; name?: string; contactId?: string };
   history: { role: "user" | "assistant"; content: string }[];
 }

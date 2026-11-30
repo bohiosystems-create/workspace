@@ -1,0 +1,52 @@
+import { createHmac, timingSafeEqual } from "node:crypto";
+import { appendFileSync, mkdirSync } from "node:fs";
+import { audit } from "./audit.js";
+import { DATA_DIR } from "./persist.js";
+
+/**
+ * WhatsApp Business Cloud API adapter (Meta). Env: WHATSAPP_TOKEN, WHATSAPP_PHONE_ID, WHATSAPP_APP_SECRET (webhook signature),
+ * WHATSAPP_VERIFY_TOKEN (webhook setup), WHATSAPP_FEEDBACK_TEMPLATE (+ WHATSAPP_TEMPLATE_LANG). Not configured => messages go to data-out/wa-outbox.jsonl.
+ * Business-initiated messages MUST use an approved template; free text is only allowed within 24h of the customer's last message.
+ */
+export const waConfigured = () => !!(process.env.WHATSAPP_TOKEN && process.env.WHATSAPP_PHONE_ID) && process.env.MAIL_DRY_RUN !== "1";
+export const digits = (n: string) => n.replace(/\D/g, "");
+
+async function post(payload: Record<string, unknown>, label: string): Promise<string> {
+  const id = `WA-${Date.now().toString(36)}`;
+  if (!waConfigured()) {
+    mkdirSync(DATA_DIR(), { recursive: true });
+    appendFileSync(`${DATA_DIR()}/wa-outbox.jsonl`, JSON.stringify({ id, ts: new Date().toISOString(), ...payload }) + "\n");
+    audit({ type: "whatsapp_sent", via: "outbox-stub", id, to: payload.to, label }); return id;
+  }
+  const res = await fetch(`https://graph.facebook.com/${process.env.WHATSAPP_API_VERSION ?? "v23.0"}/${process.env.WHATSAPP_PHONE_ID}/messages`, {
+    method: "POST", headers: { authorization: `Bearer ${process.env.WHATSAPP_TOKEN}`, "content-type": "application/json" }, body: JSON.stringify({ messaging_product: "whatsapp", ...payload }),
+  });
+  if (!res.ok) throw new Error(`WhatsApp send failed (${res.status}): ${(await res.text()).slice(0, 300)}`);
+  audit({ type: "whatsapp_sent", via: "meta", id, to: payload.to, label }); return id;
+}
+
+export const sendWhatsAppText = (to: string, body: string) => post({ to: digits(to), type: "text", text: { body: body.slice(0, 4000) } }, "text");
+export function sendWhatsAppTemplate(to: string, params: string[]) {
+  const name = process.env.WHATSAPP_FEEDBACK_TEMPLATE;
+  if (!name) throw new Error("WHATSAPP_FEEDBACK_TEMPLATE is not set: create and get a feedback-request template approved in Meta Business Manager first");
+  return post({ to: digits(to), type: "template", template: { name, language: { code: process.env.WHATSAPP_TEMPLATE_LANG ?? "en" }, components: [{ type: "body", parameters: params.map((text) => ({ type: "text", text })) }] } }, "template");
+}
+
+/** GET handshake used by Meta when you register the webhook. Returns the challenge to echo, or null. */
+export function verifyHandshake(q: URLSearchParams): string | null {
+  return q.get("hub.mode") === "subscribe" && !!process.env.WHATSAPP_VERIFY_TOKEN && q.get("hub.verify_token") === process.env.WHATSAPP_VERIFY_TOKEN ? q.get("hub.challenge") : null;
+}
+/** X-Hub-Signature-256 = "sha256=" + HMAC-SHA256(raw body, app secret). Anything unsigned or wrongly signed is rejected. */
+export function verifySignature(raw: Buffer, header: string | undefined, secret = process.env.WHATSAPP_APP_SECRET): boolean {
+  if (!secret || !header?.startsWith("sha256=")) return false;
+  const want = Buffer.from(createHmac("sha256", secret).update(raw).digest("hex")), got = Buffer.from(header.slice(7));
+  return want.length === got.length && timingSafeEqual(want, got);
+}
+export interface InboundWA { from: string; id: string; text: string }
+export function parseInbound(payload: any): InboundWA[] {
+  const out: InboundWA[] = [];
+  for (const e of payload?.entry ?? []) for (const c of e?.changes ?? []) for (const m of c?.value?.messages ?? []) {
+    if (m?.type === "text" && m.text?.body && m.from && m.id) out.push({ from: String(m.from), id: String(m.id), text: String(m.text.body) });
+  }
+  return out;
+}

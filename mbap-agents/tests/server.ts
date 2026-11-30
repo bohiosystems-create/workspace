@@ -16,7 +16,7 @@ const call = (path: string, body?: unknown, auth = true) =>
 assert.equal((await call("/api/state", undefined, false)).status, 401);
 const ui = await fetch(base + "/"); assert.equal(ui.status, 200); assert.match(await ui.text(), /MBAP Agents/);
 const st = await (await call("/api/state")).json() as any;
-assert.equal(st.agents.length, 6); assert.ok(st.agents.every((a: any) => a.enabled && a.report.time === "07:00" && a.report.format.length > 20));
+assert.equal(st.agents.length, 7); assert.ok(st.agents.every((a: any) => a.enabled && a.report.time === "07:00" && a.report.format.length > 20));
 assert.equal(st.timezone, "Asia/Dubai");
 
 // select which agents you want
@@ -43,6 +43,31 @@ assert.equal(cmo.report.format, original);
 assert.equal((await call("/api/settings", { ownerEmail: "not-an-email" })).status, 400);
 assert.equal((await call("/api/settings", { ownerEmail: "owner@example.com" })).status, 200);
 assert.equal((await fetch(base + "/api/stt", { method: "POST", headers: { authorization: "Bearer t0k" }, body: "x" })).status, 501);
+// email mode, care settings, drafts, memory, integrations
+assert.equal((await call("/api/agents/cmo", { emailMode: "send" })).status, 200);
+assert.equal((await (await call("/api/state")).json() as any).agents.find((a: any) => a.id === "cmo").emailMode, "send");
+assert.equal((await (await call("/api/state")).json() as any).agents.find((a: any) => a.id === "sdr-ae").canEmail, true);
+assert.equal((await (await call("/api/state")).json() as any).agents.find((a: any) => a.id === "cfo").canEmail, false);
+assert.equal((await call("/api/care", { enabled: true, time: "11:15", cadenceDays: 21, dailyCap: 5, channel: "email" })).status, 200);
+assert.equal((await call("/api/care", { time: "99:00" })).status, 400);
+const care = (await (await call("/api/state")).json() as any).care;
+assert.deepEqual([care.enabled, care.time, care.cadenceDays, care.dailyCap, care.channel], [true, "11:15", 21, 5, "email"]);
+assert.equal((await call("/api/care", { cadenceDays: 3 })).status, 200); // out-of-range value ignored, not applied
+assert.equal((await (await call("/api/state")).json() as any).care.cadenceDays, 21);
+assert.deepEqual(await (await call("/api/drafts")).json(), { pending: [], recentSent: [], suppressed: 0 });
+assert.equal((await call("/api/drafts/DR-abc123/approve", {})).status, 409);
+assert.equal(((await (await call("/api/memory")).json()) as any).insights.current.count, 0);
+const integ = (await (await call("/api/state")).json() as any).integrations;
+assert.deepEqual([integ.microsoft365, integ.whatsapp, integ.elevenlabs], [false, false, false]);
+// WhatsApp webhook: public, but only Meta's signed requests are accepted
+process.env.WHATSAPP_VERIFY_TOKEN = "vt"; process.env.WHATSAPP_APP_SECRET = "appsecret";
+assert.equal((await fetch(base + "/webhooks/whatsapp?hub.mode=subscribe&hub.verify_token=vt&hub.challenge=42")).status, 200);
+assert.equal(await (await fetch(base + "/webhooks/whatsapp?hub.mode=subscribe&hub.verify_token=vt&hub.challenge=42")).text(), "42");
+assert.equal((await fetch(base + "/webhooks/whatsapp?hub.mode=subscribe&hub.verify_token=nope&hub.challenge=42")).status, 403);
+assert.equal((await fetch(base + "/webhooks/whatsapp", { method: "POST", body: "{}" })).status, 401);
+assert.equal((await fetch(base + "/webhooks/whatsapp", { method: "POST", headers: { "x-hub-signature-256": "sha256=deadbeef" }, body: "{}" })).status, 401);
+{ const { createHmac } = await import("node:crypto"); const b = JSON.stringify({ entry: [] });
+  assert.equal((await fetch(base + "/webhooks/whatsapp", { method: "POST", headers: { "x-hub-signature-256": "sha256=" + createHmac("sha256", "appsecret").update(b).digest("hex") }, body: b })).status, 200); }
 // reports refuse to run without an API key, but never crash the server
 assert.equal((await call("/api/reports/nope/run", {})).status, 404);
 console.log("server ok");
