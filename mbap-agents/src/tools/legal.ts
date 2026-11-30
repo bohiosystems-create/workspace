@@ -9,6 +9,9 @@ export const PLAYBOOK = [
   { clause: "force_majeure", standard: "Includes supply disruption, regulatory price changes, port/terminal closure", redFlag: "Missing or one-sided" },
   { clause: "termination", standard: "30-day notice for convenience; immediate for breach/insolvency", redFlag: "No exit for MBAP" },
   { clause: "governing_law", standard: "Home-jurisdiction law and forum (TODO counsel: confirm)", redFlag: "Foreign law/forum without approval" },
+  { clause: "fuel_quality", standard: "Jet A-1 to the agreed international spec with certificate of quality per batch; back-to-back warranty from partner/depot", redFlag: "MBAP warrants quality without back-to-back recourse to partner/depot" },
+  { clause: "price_mechanism", standard: "Price per litre fixed or formula against a named benchmark with clear adjustment dates", redFlag: "Price fixed while MBAP buy cost can move, or unclear benchmark" },
+  { clause: "sanctions_kyc", standard: "Customer warrants sanctions compliance and end-use; MBAP may suspend supply", redFlag: "No sanctions/KYC rights, esp. NGO and mining customers" },
   { clause: "hse", standard: "Customer/partner complies with HSE & civil-defence requirements at sites", redFlag: "MBAP bears site safety liability" },
   { clause: "exclusivity", standard: "None, or limited term with volume commitments both sides", redFlag: "One-way exclusivity binding MBAP" },
 ];
