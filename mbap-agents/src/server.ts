@@ -15,6 +15,7 @@ import { advise, costForMonth, forecast, inventory, upsertItem } from "./core/it
 import { itRunning, itSummary, runItIfDue } from "./core/itJobs.js";
 import { loadCatalog } from "./core/modelCatalog.js";
 import { listFindings } from "./core/toolFindings.js";
+import { CAPEX_CATS, addCapex, budgetVsActual, capexSchedule, listBudgets, listCapex, opexForecast, planForecast, removeCapex, saveBudget, updateCapex } from "./core/planning.js";
 import { runMarketIfDue, marketRunning, marketSummary } from "./core/marketJobs.js";
 import { runSdrIfDue, runRegWatchIfDue, sdrRunning, sdrSummary, watchRunning } from "./core/sdrJobs.js";
 import { graphConfigured } from "./core/mail.js";
@@ -115,6 +116,29 @@ createServer(async (req, res) => {
     const dr = /^\/api\/drafts\/(DR-[a-f0-9]+)\/(approve|reject)$/.exec(path);
     if (req.method === "POST" && dr) { try { return json(res, 200, { result: await resolveDraft(dr[1], dr[2] === "approve") }); } catch (e) { return json(res, 409, { error: String((e as Error).message) }); } }
     if (req.method === "GET" && path === "/api/memory") return json(res, 200, { insights: insights(30), customers: allMemory().map((m) => ({ customer: m.customer, profile: m.profile, preferences: m.preferences, optedOut: !!m.optedOut, lastAsked: m.lastAsked, feedback: m.feedback.slice(-5) })) });
+    if (req.method === "GET" && path === "/api/plan") {
+      const q = url.searchParams, num = (k: string) => (q.get(k) !== null && q.get(k) !== "" && Number.isFinite(Number(q.get(k))) ? Number(q.get(k)) : undefined);
+      const months = Math.min(36, Math.max(1, Math.round(num("months") ?? 12))), growth = num("growth") ?? 0, infl = num("inflation") ?? 0, open = num("openingCash");
+      try {
+        const base = planForecast({ months, openingCash: open, scenarios: [{ name: "Base", litresGrowthPctPerMonth: growth, opexInflationPctAnnual: infl }] }), a = base.scenarios[0].assumptions;
+        const plan = planForecast({ months, openingCash: open, scenarios: [{ name: "Base", litresGrowthPctPerMonth: growth, opexInflationPctAnnual: infl }, { name: "Downside: volume -20%, buy cost +1c", litresPerMonth: a.litresPerMonth * 0.8, buyPerLitre: a.buyPerLitre + 0.01, litresGrowthPctPerMonth: growth, opexInflationPctAnnual: infl }] });
+        let variance: unknown = null; try { const v = budgetVsActual("YTD"); variance = "error" in v ? null : v; } catch { variance = null; }
+        return json(res, 200, { plan, opex: opexForecast({ months, inflationPctAnnual: infl }), capex: capexSchedule(plan.from, months), budgets: listBudgets(), variance, capexCategories: CAPEX_CATS });
+      } catch (e) { return json(res, 400, { error: String((e as Error).message) }); }
+    }
+    if (req.method === "POST" && path === "/api/plan/capex") {
+      const b = JSON.parse((await readBody(req, 100_000)).toString() || "{}");
+      if (b.remove) return json(res, removeCapex(String(b.remove)) ? 200 : 404, { ok: true });
+      if (b.id && ["planned", "committed", "spent", "cancelled"].includes(b.status)) return json(res, updateCapex(String(b.id), { status: b.status }) ? 200 : 404, { ok: true });
+      if (String(b.name ?? "").length < 3 || !CAPEX_CATS.includes(b.category) || !(Number(b.amountUsd) > 0) || !/^\d{4}-\d{2}-\d{2}$/.test(b.date ?? "")) return json(res, 400, { error: "name, category, a positive amount and a date (YYYY-MM-DD) are required" });
+      const r = addCapex({ name: String(b.name).slice(0, 120), category: b.category, amountUsd: Number(b.amountUsd), date: b.date, status: ["planned", "committed", "spent"].includes(b.status) ? b.status : "planned" });
+      return r.ok ? json(res, 200, { ...r.item, needsApproval: r.needsApproval }) : json(res, 400, { error: r.error });
+    }
+    if (req.method === "POST" && path === "/api/plan/budget") {
+      const b = JSON.parse((await readBody(req, 100_000)).toString() || "{}");
+      if (String(b.name ?? "").length < 3 || !(Number(b.year) >= 2025 && Number(b.year) <= 2035)) return json(res, 400, { error: "a name and a year (2025-2035) are required" });
+      return json(res, 200, saveBudget(String(b.name).slice(0, 60), Number(b.year), { inflationPctAnnual: Number(b.inflationPctAnnual) || 0 }));
+    }
     if (req.method === "GET" && path === "/api/finance") {
       const period = url.searchParams.get("period") || "last-month";
       try { const c = pnlCompare(period), { base, source } = baseFromActuals(url.searchParams.get("baseline") || "last-quarter");

@@ -98,6 +98,19 @@ const ex = await call("/api/finance/expense", { date: "2026-11-03", category: "t
 assert.equal((await call("/api/finance/expense", { date: "03/11/2026", category: "travel", vendor: "Airline", amountUsd: 5 })).status, 400); assert.equal((await call("/api/finance/expense", { date: "2026-11-03", category: "bogus", vendor: "Airline", amountUsd: 5 })).status, 400); assert.equal((await call("/api/finance/expense", { date: "2026-11-03", category: "travel", vendor: "Airline", amountUsd: 0 })).status, 400);
 assert.equal(((await (await call("/api/finance?period=2026-11")).json()) as any).current.opex.lines.find((l: any) => l.category === "travel").usd, 750);
 assert.equal((await call("/api/finance/expense", { remove: exId })).status, 200); assert.equal((await call("/api/finance/expense", { remove: "EX-nope" })).status, 404);
+// plan: opex and capex forecast, capex register, budgets
+const pl = await (await call("/api/plan?months=6&growth=2&inflation=3&openingCash=50000")).json() as any;
+assert.deepEqual([pl.plan.months, pl.plan.scenarios.length, pl.plan.scenarios[0].name, pl.plan.scenarios[0].assumptions.litresGrowthPctPerMonth, pl.plan.scenarios[0].assumptions.opexInflationPctAnnual, pl.plan.scenarios[0].cash.opening, pl.opex.months, pl.capex.months.length], [6, 2, "Base", 2, 3, 50000, 6, 6]);
+assert.ok(pl.plan.scenarios[1].name.startsWith("Downside")); assert.equal(pl.plan.scenarios[1].assumptions.litresPerMonth, Math.round(pl.plan.scenarios[0].assumptions.litresPerMonth * 0.8)); assert.equal(pl.plan.scenarios[1].assumptions.buyPerLitre, +(pl.plan.scenarios[0].assumptions.buyPerLitre + 0.01).toFixed(4));
+assert.equal(((await (await call("/api/plan?months=99")).json()) as any).plan.months, 36);
+const cxr = await call("/api/plan/capex", { name: "Laptop fleet", category: "it_equipment", amountUsd: 6000, date: "2027-02-10", status: "planned" }); assert.equal(cxr.status, 200); const cxId = (await cxr.json() as any).id;
+assert.equal((await call("/api/plan/capex", { name: "Mouse", category: "it_equipment", amountUsd: 50, date: "2027-02-10" })).status, 400);                 // below the capitalisation threshold
+assert.equal((await call("/api/plan/capex", { name: "Laptop fleet", category: "spaceship", amountUsd: 6000, date: "2027-02-10" })).status, 400); assert.equal((await call("/api/plan/capex", { name: "Laptop fleet", category: "vehicles", amountUsd: 6000, date: "10/02/2027" })).status, 400);
+assert.equal((await call("/api/plan/capex", { id: cxId, status: "committed" })).status, 200); assert.equal((await call("/api/plan/capex", { id: cxId, status: "bogus" })).status, 400);
+assert.equal(((await (await call("/api/plan?months=12")).json()) as any).capex.items[0].status, "committed");
+assert.equal((await call("/api/plan/budget", { name: "Budget 2027", year: 2027, inflationPctAnnual: 2 })).status, 200); assert.equal((await call("/api/plan/budget", { name: "x", year: 2027 })).status, 400); assert.equal((await call("/api/plan/budget", { name: "Budget old", year: 1999 })).status, 400);
+assert.equal(((await (await call("/api/plan")).json()) as any).budgets.length, 1);
+assert.equal((await call("/api/plan/capex", { remove: cxId })).status, 200); assert.equal((await call("/api/plan/capex", { remove: cxId })).status, 404);
 // IT manager
 const itd = await (await call("/api/it")).json() as any; assert.deepEqual([itd.settings.enabled, itd.settings.budgetMonthlyUsd, itd.inventory.length, Array.isArray(itd.advice), itd.catalogue], [false, 0, 8, true, null]);
 assert.equal((await call("/api/it", { enabled: true, time: "05:15", budgetMonthlyUsd: 250, scanDay: 3 })).status, 200); assert.equal((await call("/api/it", { time: "5am" })).status, 400); assert.equal((await call("/api/it", { scanDay: 9, budgetMonthlyUsd: -4 })).status, 200);

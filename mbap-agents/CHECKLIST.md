@@ -73,6 +73,15 @@
 - [ ] Give the CFO your volume-response assumption (price elasticity). Default is zero (volume ignores price), which flatters price cuts
 - [ ] Decide whether to connect your accounting system (Xero, QuickBooks, Zoho): until then the ledger is only as complete as what is entered
 
+## 6a1. CFO: opex and capex planning
+- [ ] Decide the capitalisation threshold (default $2,000) and the capex approval limit (default $10,000): `CAPEX_THRESHOLD_USD`, `CAPEX_APPROVAL_USD`
+- [ ] Plan tab: enter your capex (assets bought once and used for years: vehicles, ground equipment, fuel infrastructure, IT equipment, software development, office fit-out) with date, amount and status. Confirm the useful lives match your accounting policy
+- [ ] Enter your opening cash in the Plan tab: without it the plan shows only the change in cash
+- [ ] Chat with the CFO: "forecast opex for 2027 with two hires in March and a $15,000 campaign in February", "plan next year's cash with 3% monthly volume growth", "what if customers pay in 60 days?": it lists its assumptions and asks for the ones it lacks
+- [ ] Check the downside scenario makes sense, and read EBITDA and cash together: a volume fall releases working capital, so cash can look better than profit
+- [ ] Save the approved forecast as a budget (Plan tab), then each month ask "budget versus actual year to date" and read the flags and the year-end outlook (rest of budget as planned, or the actual run-rate)
+- [ ] Check the opex forecast against your own expectation for three categories. History needs about three months of ledger entries before a likely range appears
+
 ## 6a2. IT manager
 - [ ] IT costs tab: set a monthly budget, the check time and the weekday for the market scan, tick "Daily cost check", Save
 - [ ] Enter the real cost of every unpriced line (hosting, domain, Microsoft licences, ElevenLabs plan, WhatsApp and FullEnrich unit prices, Duffel fees): totals and the P&L exclude what is unpriced

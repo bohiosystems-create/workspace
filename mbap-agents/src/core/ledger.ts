@@ -21,7 +21,7 @@ export function removeExpense(id: string) { const all = expenses(), n = all.filt
 
 export interface Period { label: string; months: string[] }
 const ym = (y: number, m: number) => `${y}-${String(m).padStart(2, "0")}`;
-const addMonths = (month: string, n: number) => { const [y, m] = month.split("-").map(Number); const d = new Date(Date.UTC(y, m - 1 + n, 1)); return ym(d.getUTCFullYear(), d.getUTCMonth() + 1); };
+export const addMonths = (month: string, n: number) => { const [y, m] = month.split("-").map(Number); const d = new Date(Date.UTC(y, m - 1 + n, 1)); return ym(d.getUTCFullYear(), d.getUTCMonth() + 1); };
 export function parsePeriod(spec: string, now = new Date()): Period {
   const cur = ym(now.getUTCFullYear(), now.getUTCMonth() + 1), s = spec.trim().toLowerCase();
   const range = (a: string, b: string) => { const out: string[] = []; for (let m = a; m <= b; m = addMonths(m, 1)) out.push(m); return out; };
@@ -37,7 +37,7 @@ export function parsePeriod(spec: string, now = new Date()): Period {
 export const priorPeriod = (p: Period): Period => ({ label: `prior ${p.months.length} month(s)`, months: p.months.map((m) => addMonths(m, -p.months.length)) });
 
 /** Expense amounts falling in a month: one-offs by date, monthly recurring while active, annual recurring spread over 12 months. */
-function monthExpenses(month: string): (Expense & { monthUsd: number })[] {
+export function monthExpenses(month: string): (Expense & { monthUsd: number })[] {
   const out: (Expense & { monthUsd: number })[] = [];
   for (const e of expenses()) {
     const start = e.date.slice(0, 7), end = e.endDate?.slice(0, 7);

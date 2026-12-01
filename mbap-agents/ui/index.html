@@ -60,7 +60,7 @@ body.nomenu main{grid-template-columns:1fr}body.nomenu #agents{display:none}body
 <main>
   <section id="agents"></section>
   <section>
-    <div class="tabs"><button id="tChat" class="on">Chat</button><button id="tReport">Report</button><button id="tDrafts">Drafts</button><button id="tProspects">Prospects</button><button id="tMarket">Market</button><button id="tFinance">Finance</button><button id="tIt">IT costs</button><button id="tMemory">Customers</button></div>
+    <div class="tabs"><button id="tChat" class="on">Chat</button><button id="tReport">Report</button><button id="tDrafts">Drafts</button><button id="tProspects">Prospects</button><button id="tMarket">Market</button><button id="tFinance">Finance</button><button id="tPlan">Plan</button><button id="tIt">IT costs</button><button id="tMemory">Customers</button></div>
 
     <div class="view" id="chatView">
       <div class="row"><b id="who"></b><select id="picker" aria-label="Agent"></select><label class="sp hide" id="modeBox">Email <select id="mode"><option value="send">send</option><option value="ask">draft</option></select></label></div>
@@ -102,6 +102,14 @@ body.nomenu main{grid-template-columns:1fr}body.nomenu #agents{display:none}body
       <div class="item"><div class="k">Add an expense</div>
         <div class="row"><input id="exDate" type="date"><select id="exCat"></select><input id="exVendor" type="text" placeholder="Vendor"><input id="exDesc" type="text" placeholder="Description" style="flex:1;min-width:140px"></div>
         <div class="row"><input id="exAmt" type="number" min="0" step="0.01" placeholder="USD" style="width:110px"><select id="exRec"><option value="">one-off</option><option value="monthly">monthly</option><option value="annual">annual</option></select><button id="exAdd">Add</button><span id="exMsg"></span></div></div>
+    </div>
+    <div class="view hide" id="planView">
+      <div class="row"><span>months</span><input id="plMonths" type="number" min="1" max="36" value="12" style="width:70px"><span>opening cash USD</span><input id="plCash" type="number" style="width:130px" placeholder="optional"><span>volume growth %/month</span><input id="plGrowth" type="number" step="0.5" value="0" style="width:80px"><span>opex inflation %/year</span><input id="plInfl" type="number" step="0.5" value="0" style="width:80px"><button id="plLoad">Show</button><span id="plMsg"></span></div>
+      <div id="plBox"></div>
+      <div class="item"><div class="k">Add capex</div>
+        <div class="row"><input id="cxName" type="text" placeholder="Name" style="flex:1;min-width:160px"><select id="cxCat"></select><input id="cxAmt" type="number" min="0" placeholder="USD" style="width:110px"><input id="cxDate" type="date"><select id="cxStat"><option value="planned">planned</option><option value="committed">committed</option><option value="spent">spent</option></select><button id="cxAdd">Add</button><span id="cxMsg"></span></div></div>
+      <div class="item"><div class="k">Save this opex forecast as a budget</div>
+        <div class="row"><input id="bgName" type="text" placeholder="Budget name" style="flex:1;min-width:160px"><input id="bgYear" type="number" min="2025" max="2035" style="width:90px"><button id="bgSave">Save budget</button><span id="bgMsg"></span></div></div>
     </div>
     <div class="view hide" id="itView">
       <div class="item">
@@ -181,9 +189,9 @@ try { setMenu(localStorage.getItem("mbap_nomenu") === "1"); } catch {}
 $("picker").onchange = () => { sel = $("picker").value; render(); };
 $("mode").onchange = () => update(sel, { emailMode: $("mode").value });
 
-const TABS = { Chat: "chatView", Report: "reportView", Drafts: "draftsView", Prospects: "prospectsView", Market: "marketView", Finance: "financeView", It: "itView", Memory: "memoryView" };
+const TABS = { Chat: "chatView", Report: "reportView", Drafts: "draftsView", Prospects: "prospectsView", Market: "marketView", Finance: "financeView", Plan: "planView", It: "itView", Memory: "memoryView" };
 for (const k of Object.keys(TABS)) $("t" + k).onclick = () => tab(k);
-function tab(k) { for (const [n, v] of Object.entries(TABS)) { $(v).classList.toggle("hide", n !== k); $("t" + n).classList.toggle("on", n === k); } ({ Drafts: loadDrafts, Prospects: loadProspects, Market: loadMarket, Finance: loadFinance, It: loadIt, Memory: loadMemory })[k]?.(); }
+function tab(k) { for (const [n, v] of Object.entries(TABS)) { $(v).classList.toggle("hide", n !== k); $("t" + n).classList.toggle("on", n === k); } ({ Drafts: loadDrafts, Prospects: loadProspects, Market: loadMarket, Finance: loadFinance, Plan: loadPlan, It: loadIt, Memory: loadMemory })[k]?.(); }
 
 const say = (id, t) => { $(id).textContent = t; };
 $("saveFmt").onclick = async () => { await update(sel, { report: { format: $("fmt").value } }); say("rMsg", "Saved"); };
@@ -244,7 +252,7 @@ async function loadProspects() {
     box.append(c);
   }
 }
-const usd = (n) => (n === null || n === undefined ? "n/a" : (n < 0 ? "-$" : "$") + Math.abs(n).toLocaleString("en-US", { maximumFractionDigits: 2 }));
+const usd = (n) => (n === null || n === undefined ? "n/a" : (n < 0 ? "-$" : "$") + Math.abs(n).toLocaleString("en-US", { maximumFractionDigits: Math.abs(n) >= 100 ? 0 : 2 }));
 async function loadFinance() {
   const box = $("fnBox"); box.textContent = ""; say("fnMsg", "");
   let d; try { d = await get("/api/finance?period=" + encodeURIComponent($("fnPeriod").value.trim() || "last-month")); } catch (e) { say("fnMsg", e.message); return; }
@@ -265,6 +273,29 @@ async function loadFinance() {
 }
 $("fnLoad").onclick = loadFinance;
 $("exAdd").onclick = async () => { try { await post("/api/finance/expense", { date: $("exDate").value, category: $("exCat").value, vendor: $("exVendor").value, description: $("exDesc").value, amountUsd: +$("exAmt").value, recurring: $("exRec").value }); say("exMsg", "Added"); $("exVendor").value = $("exDesc").value = $("exAmt").value = ""; loadFinance(); } catch (e) { say("exMsg", e.message); } };
+async function loadPlan() {
+  const box = $("plBox"); box.textContent = ""; say("plMsg", "");
+  const qs = new URLSearchParams({ months: $("plMonths").value || "12", growth: $("plGrowth").value || "0", inflation: $("plInfl").value || "0" }); if ($("plCash").value !== "") qs.set("openingCash", $("plCash").value);
+  let d; try { d = await get("/api/plan?" + qs); } catch (e) { say("plMsg", e.message); return; }
+  if (!$("cxCat").options.length) for (const k of d.capexCategories) { const o = el("option", "", k); o.value = k; $("cxCat").append(o); }
+  if (!$("bgYear").value) $("bgYear").value = String(new Date().getFullYear() + 1);
+  for (const s of d.plan.scenarios) {
+    const t = s.totals, c = el("div", "item"); c.append(el("div", "k", s.name), el("div", "", `${d.plan.from}, ${d.plan.months} months: EBITDA ${usd(t.ebitda)}, capex ${usd(t.capex)}, working capital ${t.workingCapitalChange <= 0 ? "released" : "absorbed"} ${usd(Math.abs(t.workingCapitalChange))}, free cash flow ${usd(t.freeCashFlow)}. ${s.cash.opening !== null ? `Lowest cash ${usd(s.cash.lowest)} in ${s.cash.lowestMonth}${s.cash.monthsBelowZero ? `, below zero for ${s.cash.monthsBelowZero} month(s)` : ""}; closing ${usd(s.cash.closing)}.` : `Cumulative cash change ${usd(s.cash.closing)}; give opening cash for balances.`}`));
+    if (s === d.plan.scenarios[0]) { const tb = el("div", ""); tb.style.cssText = "font-family:ui-monospace,Menlo,monospace;white-space:pre;overflow:auto"; tb.textContent = ["month    litres   revenue   EBITDA    capex       FCF      cash", ...s.months.map((m) => `${m.month} ${String(m.litres).padStart(8)} ${usd(m.revenue).padStart(9)} ${usd(m.ebitda).padStart(8)} ${usd(m.capex).padStart(8)} ${usd(m.freeCashFlow).padStart(9)} ${usd(m.cash).padStart(9)}`)].join("\n"); c.append(tb); }
+    box.append(c);
+  }
+  for (const n of d.plan.notes) box.append(el("div", "", "Note: " + n));
+  const o = d.opex, oc = el("div", "item"); oc.append(el("div", "k", `Operating costs, next ${o.months} months: ${usd(o.total)} (committed ${usd(o.committedTotal)}, planned ${usd(o.plannedTotal)}); last 12 months actual ${usd(o.trailing12Actual)}`), el("div", "", o.uncertainty.oneSigma ? `Likely range ${usd(o.uncertainty.lowTotal)} to ${usd(o.uncertainty.highTotal)}` : "No range yet: needs 3+ months of history"));
+  for (const c of o.categories) oc.append(el("div", "", `${c.category}: ${usd(c.total)}   (${c.basis})`)); box.append(oc);
+  const cx = el("div", "item"); cx.append(el("div", "k", `Capex register (${d.capex.items.length}): cash ${usd(d.capex.totalCapex)}, depreciation ${usd(d.capex.totalDepreciation)} in the period`)); if (!d.capex.items.length) cx.append(el("div", "", "No capex items"));
+  for (const i of d.capex.items) { const r = el("div", "row"), sel = el("select"); for (const s of ["planned", "committed", "spent", "cancelled"]) { const op = el("option", "", s); op.value = s; op.selected = s === i.status; sel.append(op); } sel.onchange = async () => { await post("/api/plan/capex", { id: i.id, status: sel.value }); loadPlan(); }; const rm = el("button", "", "Remove"); rm.onclick = async () => { await post("/api/plan/capex", { remove: i.id }); loadPlan(); };
+    r.append(`${i.date}  ${i.name}  ${usd(i.amountUsd)}  ${i.category}  ${i.usefulLifeMonths} months  ${usd(i.depreciationPerMonth)}/month${i.needsApproval ? "  needs approval" : ""}`, sel, rm); cx.append(r); } box.append(cx);
+  const bg = el("div", "item"); bg.append(el("div", "k", `Budgets (${d.budgets.length})`)); for (const b of d.budgets) bg.append(el("div", "", `${b.year}  ${b.name}: opex ${usd(b.opexTotal)}, capex ${usd(b.capexTotal)}, saved ${b.created.slice(0, 10)}`)); box.append(bg);
+  if (d.variance) { const v = d.variance, vc = el("div", "item"); vc.append(el("div", "k", `Budget vs actual, ${v.period} (${v.budget.name}): budget ${usd(v.opex.budget)}, actual ${usd(v.opex.actual)}, variance ${usd(v.opex.variance)}${v.opex.variancePct !== null ? ` (${v.opex.variancePct}%)` : ""}`)); for (const f of v.flags) vc.append(el("div", "", "Flag: " + f)); for (const l of v.opex.lines) vc.append(el("div", "", `${l.category}: budget ${usd(l.budget)}, actual ${usd(l.actual)}, variance ${usd(l.variance)}`)); vc.append(el("div", "", `Year end: budget ${usd(v.outlook.fullYearBudget)}; actual plus rest of budget ${usd(v.outlook.actualPlusRemainingBudget)}; actual plus run-rate ${usd(v.outlook.actualPlusRunRate)}`)); box.append(vc); }
+}
+$("plLoad").onclick = loadPlan;
+$("cxAdd").onclick = async () => { try { await post("/api/plan/capex", { name: $("cxName").value, category: $("cxCat").value, amountUsd: +$("cxAmt").value, date: $("cxDate").value, status: $("cxStat").value }); say("cxMsg", "Added"); $("cxName").value = $("cxAmt").value = ""; loadPlan(); } catch (e) { say("cxMsg", e.message); } };
+$("bgSave").onclick = async () => { try { await post("/api/plan/budget", { name: $("bgName").value, year: +$("bgYear").value, inflationPctAnnual: +$("plInfl").value || 0 }); say("bgMsg", "Saved"); $("bgName").value = ""; loadPlan(); } catch (e) { say("bgMsg", e.message); } };
 async function loadIt() {
   const d = await get("/api/it"), box = $("itBox"); box.textContent = "";
   $("itOn").checked = d.settings.enabled; $("itTime").value = d.settings.time; $("itBudget").value = d.settings.budgetMonthlyUsd; $("itDay").value = d.settings.scanDay;

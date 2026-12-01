@@ -17,7 +17,7 @@ const WRITE_TOOLS = new Set([
   "crm_upsert_lead", "book_meeting", "create_fuel_request", "open_partner_ticket", "create_invoice", "issue_invoice",
   "send_collection_email", "log_payment_promise", "flag_dispute", "request_approval", "escalate_to_human", "set_report_format", "undo_report_format",
   "prepare_flight_booking", "prepare_hotel_booking", "prepare_cancel_hotel", "confirm_booking", "save_traveler_profile", "update_travel_preferences",
-  "record_price", "record_expense", "remove_expense", "it_upsert_item", "it_remove_item", "save_tool_finding", "set_finding_status", "reply_to_email", "book_meeting", "send_email", "queue_outreach", "save_market_item", "save_regulatory_wave", "add_to_suppression_list", "save_prospect", "update_prospect", "record_feedback", "update_customer_profile", "mark_opted_out", "send_feedback_request",
+  "record_price", "record_expense", "remove_expense", "add_capex", "update_capex", "remove_capex", "save_budget", "it_upsert_item", "it_remove_item", "save_tool_finding", "set_finding_status", "reply_to_email", "book_meeting", "send_email", "queue_outreach", "save_market_item", "save_regulatory_wave", "add_to_suppression_list", "save_prospect", "update_prospect", "record_feedback", "update_customer_profile", "mark_opted_out", "send_feedback_request",
 ]);
 
 export function nowInTz(tz: string, d = new Date()) {
