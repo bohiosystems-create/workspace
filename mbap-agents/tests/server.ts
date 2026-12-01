@@ -16,7 +16,7 @@ const call = (path: string, body?: unknown, auth = true) =>
 assert.equal((await call("/api/state", undefined, false)).status, 401);
 const ui = await fetch(base + "/"); assert.equal(ui.status, 200); assert.match(await ui.text(), /MBAP Agents/);
 const st = await (await call("/api/state")).json() as any;
-assert.equal(st.agents.length, 8); assert.equal(st.agents.find((a: any) => a.id === "travel-pa").report.enabled, false, "no daily email for the chat-only travel assistant"); assert.equal(st.whatsappLines, 0); assert.ok(st.agents.every((a: any) => a.enabled && a.report.time === "07:00" && a.report.format.length > 20));
+assert.equal(st.agents.length, 9); assert.equal(st.agents.find((a: any) => a.id === "travel-pa").report.enabled, false, "no daily email for the chat-only travel assistant"); assert.equal(st.whatsappLines, 0); assert.ok(st.agents.every((a: any) => a.enabled && a.report.time === "07:00" && a.report.format.length > 20));
 assert.equal(st.timezone, "Asia/Dubai");
 
 // select which agents you want
@@ -82,6 +82,14 @@ assert.deepEqual([sum.running, sum.due, sum.prospects, sum.intel.length, sum.las
 assert.equal((await call("/api/agents/sdr-ae", { enabled: false })).status, 200);
 assert.equal((await call("/api/sdr/run-now", {})).status, 409); assert.equal((await call("/api/sdr/watch-now", {})).status, 409);                                // switched-off agent never runs
 assert.equal((await call("/api/agents/sdr-ae", { enabled: true })).status, 200);
+// market researcher
+assert.deepEqual((await (await call("/api/market")).json() as any).series, []);
+assert.equal((await call("/api/market", { enabled: true, time: "04:45", airports: ["nbo", "DXB", "omdw"] })).status, 200);
+assert.deepEqual((await (await call("/api/state")).json() as any).agents.find((a: any) => a.id === "market-researcher").report.enabled, true);
+const mk = (await (await call("/api/market")).json() as any).settings; assert.deepEqual([mk.enabled, mk.time, mk.airports], [true, "04:45", ["HKJK", "OMDB", "OMDW"]]);   // IATA codes are normalised to ICAO
+assert.equal((await call("/api/market", { airports: ["XXXX"] })).status, 400); assert.equal((await call("/api/market", { time: "5am" })).status, 400);
+assert.equal((await call("/api/chat", { session: "e3", message: "hi", agent: "market-researcher", external: true })).status, 409);
+assert.equal((await call("/api/agents/market-researcher", { enabled: false })).status, 200); assert.equal((await call("/api/market/run-now", {})).status, 409); assert.equal((await call("/api/agents/market-researcher", { enabled: true })).status, 200);
 // reports refuse to run without an API key, but never crash the server
 assert.equal((await call("/api/reports/nope/run", {})).status, 404);
 console.log("server ok");

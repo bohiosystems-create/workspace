@@ -60,7 +60,7 @@ body.nomenu main{grid-template-columns:1fr}body.nomenu #agents{display:none}body
 <main>
   <section id="agents"></section>
   <section>
-    <div class="tabs"><button id="tChat" class="on">Chat</button><button id="tReport">Report</button><button id="tDrafts">Drafts</button><button id="tProspects">Prospects</button><button id="tMemory">Customers</button></div>
+    <div class="tabs"><button id="tChat" class="on">Chat</button><button id="tReport">Report</button><button id="tDrafts">Drafts</button><button id="tProspects">Prospects</button><button id="tMarket">Market</button><button id="tMemory">Customers</button></div>
 
     <div class="view" id="chatView">
       <div class="row"><b id="who"></b><select id="picker" aria-label="Agent"></select><label class="sp hide" id="modeBox">Email <select id="mode"><option value="send">send</option><option value="ask">draft</option></select></label></div>
@@ -88,6 +88,14 @@ body.nomenu main{grid-template-columns:1fr}body.nomenu #agents{display:none}body
       <div id="prospectsBox"></div>
     </div>
 
+    <div class="view hide" id="marketView">
+      <div class="item">
+        <div class="row"><label><input type="checkbox" id="mkOn"> Daily market scan</label><input type="time" id="mkTime"></div>
+        <div class="row"><input id="mkAir" type="text" style="flex:1;min-width:260px" placeholder="Airports to watch: ICAO codes, comma separated"></div>
+        <div class="row"><button id="mkSave">Save</button><button id="mkRun">Run now</button><span id="mkMsg"></span></div>
+      </div>
+      <div id="mkLast"></div><div id="mkBox"></div>
+    </div>
     <div class="view hide" id="memoryView">
       <div class="item">
         <div class="row"><label><input type="checkbox" id="careOn"> Feedback outreach</label>
@@ -159,9 +167,9 @@ try { setMenu(localStorage.getItem("mbap_nomenu") === "1"); } catch {}
 $("picker").onchange = () => { sel = $("picker").value; render(); };
 $("mode").onchange = () => update(sel, { emailMode: $("mode").value });
 
-const TABS = { Chat: "chatView", Report: "reportView", Drafts: "draftsView", Prospects: "prospectsView", Memory: "memoryView" };
+const TABS = { Chat: "chatView", Report: "reportView", Drafts: "draftsView", Prospects: "prospectsView", Market: "marketView", Memory: "memoryView" };
 for (const k of Object.keys(TABS)) $("t" + k).onclick = () => tab(k);
-function tab(k) { for (const [n, v] of Object.entries(TABS)) { $(v).classList.toggle("hide", n !== k); $("t" + n).classList.toggle("on", n === k); } ({ Drafts: loadDrafts, Prospects: loadProspects, Memory: loadMemory })[k]?.(); }
+function tab(k) { for (const [n, v] of Object.entries(TABS)) { $(v).classList.toggle("hide", n !== k); $("t" + n).classList.toggle("on", n === k); } ({ Drafts: loadDrafts, Prospects: loadProspects, Market: loadMarket, Memory: loadMemory })[k]?.(); }
 
 const say = (id, t) => { $(id).textContent = t; };
 $("saveFmt").onclick = async () => { await update(sel, { report: { format: $("fmt").value } }); say("rMsg", "Saved"); };
@@ -222,6 +230,21 @@ async function loadProspects() {
     box.append(c);
   }
 }
+async function loadMarket() {
+  const d = await get("/api/market"), s = d.settings, last = $("mkLast"), box = $("mkBox"); last.textContent = ""; box.textContent = "";
+  $("mkOn").checked = s.enabled; $("mkTime").value = s.time; $("mkAir").value = s.airports.join(", ");
+  if (d.running) last.append(el("div", "k", "Scan running…"));
+  if (d.last) { const c = el("div", "item"); c.append(el("div", "k", `Last scan ${d.last.date}, ${d.last.alerted} alert(s) emailed`)); for (const [ph, t] of Object.entries(d.last.phases)) c.append(el("div", "", `${ph}: ${t}`)); last.append(c); }
+  if (!d.series.length) box.append(el("div", "", "No prices recorded yet"));
+  const pct = (c) => (c ? `${c.pct > 0 ? "+" : ""}${c.pct}%` : "n/a");
+  for (const t of d.series) {
+    const c = el("div", "item"), r = el("div", ""); r.append(`${t.latest.date}  ${t.latest.value} ${t.unit}${t.currency !== "USD" ? " " + t.currency : ""}  7d ${pct(t.change["7d"])}  30d ${pct(t.change["30d"])}  `);
+    const a = el("a", "", t.latest.sourceName); a.href = t.latest.sourceUrl; a.target = "_blank"; a.rel = "noopener"; a.style.color = "inherit"; r.append(a);
+    c.append(el("div", "k", t.name + (t.airport ? " @ " + t.airport : "")), r); box.append(c);
+  }
+}
+$("mkSave").onclick = async () => { try { await post("/api/market", { enabled: $("mkOn").checked, time: $("mkTime").value, airports: $("mkAir").value.split(",").map((x) => x.trim()).filter(Boolean) }); say("mkMsg", "Saved"); } catch (e) { say("mkMsg", e.message); } };
+$("mkRun").onclick = async () => { try { await post("/api/market/run-now", {}); say("mkMsg", "Started. It takes a few minutes: reopen this tab to see prices."); } catch (e) { say("mkMsg", e.message); } };
 async function loadMemory() {
   const c = state.care; $("careOn").checked = c.enabled; $("careTime").value = c.time; $("careCh").value = c.channel; $("careCap").value = c.dailyCap; $("careCad").value = c.cadenceDays;
   const m = await get("/api/memory"), box = $("memoryBox"), cur = m.insights.current; box.textContent = "";

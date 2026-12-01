@@ -10,12 +10,14 @@ import { handleWhatsApp } from "./core/inbound.js";
 import { listDrafts, resolveDraft } from "./core/outreach.js";
 import { insights, allMemory } from "./core/memory.js";
 import { runCareIfDue } from "./core/careJobs.js";
+import { runMarketIfDue, marketRunning, marketSummary } from "./core/marketJobs.js";
 import { runSdrIfDue, runRegWatchIfDue, sdrRunning, sdrSummary, watchRunning } from "./core/sdrJobs.js";
 import { graphConfigured } from "./core/mail.js";
 import { lines } from "./core/lines.js";
 import { mailboxOf } from "./core/mailboxes.js";
 import { parseInbound, verifyHandshake, verifySignature, waConfigured } from "./core/whatsapp.js";
 import { loadJson } from "./core/persist.js";
+import { getAirport } from "./data/airports.js";
 import { llmConfigured, provider } from "./core/models.js";
 import { route, runAgent } from "./core/agent.js";
 import { runDueReports, runReport, startScheduler } from "./core/reports.js";
@@ -37,7 +39,7 @@ import type { AgentId } from "./core/types.js";
  * Sessions are in memory: use Redis/DB before running more than one instance.
  */
 const here = dirname(fileURLToPath(import.meta.url));
-const INTERNAL_ONLY = new Set(["cmo", "cfo", "legal", "travel-pa"]);
+const INTERNAL_ONLY = new Set(["cmo", "cfo", "legal", "travel-pa", "market-researcher"]);
 
 const json = (res: ServerResponse, code: number, body: unknown) => { res.writeHead(code, { "content-type": "application/json" }); res.end(JSON.stringify(body)); };
 async function readBody(req: IncomingMessage, limit = 10_000_000): Promise<Buffer> {
@@ -108,6 +110,20 @@ createServer(async (req, res) => {
     const dr = /^\/api\/drafts\/(DR-[a-f0-9]+)\/(approve|reject)$/.exec(path);
     if (req.method === "POST" && dr) { try { return json(res, 200, { result: await resolveDraft(dr[1], dr[2] === "approve") }); } catch (e) { return json(res, 409, { error: String((e as Error).message) }); } }
     if (req.method === "GET" && path === "/api/memory") return json(res, 200, { insights: insights(30), customers: allMemory().map((m) => ({ customer: m.customer, profile: m.profile, preferences: m.preferences, optedOut: !!m.optedOut, lastAsked: m.lastAsked, feedback: m.feedback.slice(-5) })) });
+    if (req.method === "GET" && path === "/api/market") return json(res, 200, { ...marketSummary(), settings: s.market });
+    if (req.method === "POST" && path === "/api/market") {
+      const b = JSON.parse((await readBody(req, 100_000)).toString() || "{}") as { enabled?: boolean; time?: string; airports?: string[] };
+      if (typeof b.enabled === "boolean") s.market.enabled = b.enabled;
+      if (b.time) { if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(b.time)) return json(res, 400, { error: "time must be HH:MM" }); s.market.time = b.time; }
+      if (Array.isArray(b.airports)) { const codes = b.airports.map((c) => String(c).trim().toUpperCase()).filter(Boolean); const bad = codes.find((c) => !getAirport(c)); if (bad) return json(res, 400, { error: `unknown airport code ${bad}` }); if (codes.length > 30) return json(res, 400, { error: "at most 30 airports" }); s.market.airports = codes.map((c) => getAirport(c)!.icao); }
+      saveSettings(); return json(res, 200, s.market);
+    }
+    if (req.method === "POST" && path === "/api/market/run-now") {
+      if (marketRunning()) return json(res, 409, { error: "already running" });
+      if (!s.agents["market-researcher"].enabled) return json(res, 409, { error: "the market researcher is switched off" });
+      void runMarketIfDue(new Date(), true).catch((e) => console.error("market scan:", e)); // takes minutes: background
+      return json(res, 200, { started: true });
+    }
     if (req.method === "GET" && path === "/api/sdr") return json(res, 200, { ...sdrSummary(), running: sdrRunning() || watchRunning() });
     if (req.method === "POST" && path === "/api/sdr") {
       const b = JSON.parse((await readBody(req, 100_000)).toString() || "{}") as Partial<typeof s.sdr>;

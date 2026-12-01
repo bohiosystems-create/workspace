@@ -65,6 +65,15 @@
 - [ ] Reply to one email from a test prospect address: follow-ups for that prospect stop
 - [ ] Decide the sanctions screening rule before any prospect gets a quote
 
+## 6b2. Market researcher
+- [ ] Market tab: choose the airports to watch (ICAO codes), set the time (before the 07:00 report), tick "Daily market scan", Save
+- [ ] Run now; after a few minutes reopen the tab: prices with date, 7-day and 30-day change and a source link
+- [ ] Open five source links and confirm each page shows that number, that unit and that date
+- [ ] Expect gaps: many airports publish no price and paid services (Platts, Argus) are not readable. The agent says "not found" instead of guessing; check that it does
+- [ ] Chat: "what is jet fuel at Nairobi versus Dubai?", "how has Brent moved this month?", "is our list price competitive?": answers come from recorded data and link their sources
+- [ ] Alerts: a move above the thresholds (Brent 4%, benchmarks 3%, airports 5%) arrives by email from market@. Adjust the `MARKET_ALERT_*` values if it is too noisy or too quiet
+- [ ] If you already pay for a price feed, tell me and I will connect it: that is more reliable than public pages
+
 ## 6c. Regulatory watch
 - [ ] Prospects tab: set "h regulation watch" (4 means every four hours, 0 turns it off), Save
 - [ ] Check regulation now: after a few minutes, Regulation section shows changes with impact, urgency and the opportunity for MBAP
