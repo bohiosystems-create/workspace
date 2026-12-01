@@ -7,6 +7,7 @@ import { customers } from "../data/store.js";
 import { THEMES, getMemory, insights, lastContact, setThread, updateMemory, allMemory } from "../core/memory.js";
 import { getSettings } from "../core/settings.js";
 import { sendMail } from "../core/mail.js";
+import { mailboxOf } from "../core/mailboxes.js";
 import { isSuppressed } from "../core/outreach.js";
 import { sendWhatsAppTemplate } from "../core/whatsapp.js";
 
@@ -94,7 +95,7 @@ export async function sendFeedbackRequest(i: { customer: string; channel: "whats
     const to = c.email; if (!to) return "REFUSED: no contact email on file.";
     if (isSuppressed(to)) return "REFUSED: that address unsubscribed.";
     if (!i.emailSubject || !i.emailBody || i.emailBody.length < 40) return "REFUSED: provide emailSubject and a meaningful emailBody.";
-    await sendMail({ to, subject: i.emailSubject, body: `${i.emailBody}\n\n--\nMBAP Customer Care. Just reply to this email. If you would rather not receive feedback requests, reply "unsubscribe".`, kind: "care", ref: c.name });
+    await sendMail({ to, subject: i.emailSubject, body: `${i.emailBody}\n\n--\nMBAP Customer Care. Just reply to this email. If you would rather not receive feedback requests, reply "unsubscribe".`, kind: "care", ref: c.name, from: mailboxOf("customer-care") });
     setThread("email", to, c.name);
   }
   updateMemory(c.name, (x) => { x.lastAsked = now.toISOString(); x.lastChannel = i.channel; });

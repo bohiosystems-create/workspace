@@ -48,7 +48,7 @@ assert.equal((await fetch(base + "/api/stt", { method: "POST", headers: { author
 assert.equal((await call("/api/agents/cmo", { emailMode: "send" })).status, 200);
 assert.equal((await (await call("/api/state")).json() as any).agents.find((a: any) => a.id === "cmo").emailMode, "send");
 assert.equal((await (await call("/api/state")).json() as any).agents.find((a: any) => a.id === "sdr-ae").canEmail, true);
-assert.equal((await (await call("/api/state")).json() as any).agents.find((a: any) => a.id === "cfo").canEmail, false);
+assert.ok(((await (await call("/api/state")).json() as any).agents).every((a: any) => a.canEmail === true), "every agent has an Outlook mailbox and can email on request");
 assert.equal((await call("/api/care", { enabled: true, time: "11:15", cadenceDays: 21, dailyCap: 5, channel: "email" })).status, 200);
 assert.equal((await call("/api/care", { time: "99:00" })).status, 400);
 const care = (await (await call("/api/state")).json() as any).care;

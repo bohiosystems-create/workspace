@@ -4,6 +4,7 @@ import { audit } from "./audit.js";
 import { getSession } from "./sessions.js";
 import { getSettings } from "./settings.js";
 import { sendMail, graphToken, graphConfigured } from "./mail.js";
+import { mailboxOf, pollTargets } from "./mailboxes.js";
 import { sendWhatsAppText, digits, fetchMedia } from "./whatsapp.js";
 import { agentForLine, chunk, isOwnerNumber, PRIVATE_AGENTS } from "./lines.js";
 import { speechToText, voiceEnabled } from "./voice.js";
@@ -72,9 +73,17 @@ const AUTO = /(automatic reply|out of office|undeliverable|delivery status|auto-
 const replyCount = new Map<string, number>();
 const stripQuoted = (b: string) => b.split(/\n(?:On .{5,120} wrote:|-{2,}\s*Original Message\s*-{2,}|From:\s.+\n(?:Sent|Date):)/i)[0].trim().slice(0, 4000);
 
+/** Poll the shared sender plus every agent mailbox. */
 export async function pollInbox(): Promise<number> {
   if (!graphConfigured()) return 0;
-  const box = encodeURIComponent(process.env.MAIL_SENDER!), auth = { authorization: `Bearer ${await graphToken()}` };
+  let n = 0;
+  for (const m of pollTargets()) { try { n += await pollMailbox(m); } catch (e) { audit({ type: "inbox_poll_failed", mailbox: m, error: String(e).slice(0, 150) }); } }
+  return n;
+}
+
+async function pollMailbox(mailbox: string): Promise<number> {
+  const careBox = (mailboxOf("customer-care") ?? process.env.MAIL_SENDER ?? "").toLowerCase(), isCareBox = mailbox.toLowerCase() === careBox;
+  const box = encodeURIComponent(mailbox), auth = { authorization: `Bearer ${await graphToken()}` };
   const res = await fetch(`https://graph.microsoft.com/v1.0/users/${box}/mailFolders/inbox/messages?$filter=${encodeURIComponent("isRead eq false")}&$top=20&$select=id,subject,from,body`, { headers: { ...auth, prefer: 'outlook.body-content-type="text"' } });
   if (!res.ok) throw new Error(`inbox read failed (${res.status})`);
   const { value } = (await res.json()) as { value: { id: string; subject: string; from?: { emailAddress: { address: string } }; body: { content: string } }[] };
@@ -87,16 +96,16 @@ export async function pollInbox(): Promise<number> {
       else markReplied({ email: addr }, `replied by email: "${(m.subject ?? "").slice(0, 80)}"`);
       continue;
     }
-    if (!addr || !cust || !thread || AUTO.test(m.subject ?? "") || ROBOT.test(addr) || dedupe("em:" + m.id)) continue; // leave other mail for a human
+    if (!isCareBox || !addr || !cust || !thread || AUTO.test(m.subject ?? "") || ROBOT.test(addr) || dedupe("em:" + m.id)) continue; // leave other mail for a human
     await fetch(`https://graph.microsoft.com/v1.0/users/${box}/messages/${m.id}`, { method: "PATCH", headers: { ...auth, "content-type": "application/json" }, body: JSON.stringify({ isRead: true }) });
     const day = new Date().toISOString().slice(0, 10) + addr;
     if ((replyCount.get(day) ?? 0) >= 3) continue; replyCount.set(day, (replyCount.get(day) ?? 0) + 1);
     const body = stripQuoted(m.body.content);
-    if (OPT_OUT.test(body)) { updateMemory(cust.name, (x) => { x.optedOut = true; }); suppress(addr, "unsubscribed by email reply"); await sendMail({ to: addr, subject: `Re: ${m.subject}`, body: "Understood: we will stop contacting you. Thank you.", kind: "care", ref: cust.name }); handled++; continue; }
+    if (OPT_OUT.test(body)) { updateMemory(cust.name, (x) => { x.optedOut = true; }); suppress(addr, "unsubscribed by email reply"); await sendMail({ to: addr, subject: `Re: ${m.subject}`, body: "Understood: we will stop contacting you. Thank you.", kind: "care", ref: cust.name, from: mailbox }); handled++; continue; }
     const agent = (await pickAgent(true, body)) as AgentDef;
     const session = getSession(`em:${addr}`, { kind: "external", contactId: cust.name, name: cust.contactName });
     const out = await runAgent(agent, session, `Email from ${cust.contactName ?? cust.name} (${cust.name}), subject "${m.subject}":\n${body}`);
-    await sendMail({ to: addr, subject: /^re:/i.test(m.subject) ? m.subject : `Re: ${m.subject}`, body: out.text, kind: "care", ref: cust.name });
+    await sendMail({ to: addr, subject: /^re:/i.test(m.subject) ? m.subject : `Re: ${m.subject}`, body: out.text, kind: "care", ref: cust.name, from: mailbox });
     handled++;
   }
   return handled;

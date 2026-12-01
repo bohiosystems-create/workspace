@@ -48,9 +48,3 @@ export const scoreLead = betaZodTool({
   },
 });
 
-export const bookMeeting = betaZodTool({
-  name: "book_meeting",
-  description: "Book a discovery/closing meeting between a prospect and an MBAP AE.",
-  inputSchema: z.object({ leadId: z.string(), proposedTime: z.string().describe("ISO datetime or natural window"), attendeeEmail: z.string().optional() }),
-  run: async (i) => `Meeting request recorded for ${i.leadId} at ${i.proposedTime} (calendar integration not connected yet: AE will confirm).`,
-});

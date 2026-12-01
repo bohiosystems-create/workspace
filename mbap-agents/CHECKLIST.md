@@ -30,15 +30,20 @@
 ## 4. Microsoft 365 mail
 - [ ] Entra: new app registration, copy tenant ID and client ID
 - [ ] New client secret, copy the value (note its expiry date)
-- [ ] API permissions, Application: `Mail.Send` and `Mail.ReadWrite`, grant admin consent
+- [ ] API permissions, Application: `Mail.Send`, `Mail.ReadWrite` and `Calendars.ReadWrite`, grant admin consent
 - [ ] Shared mailbox for `MAIL_SENDER` (for example accounts@)
-- [ ] Restrict the app to the sender mailbox and your own mailbox:
+- [ ] One shared mailbox per agent (sales@, cfo@, care@, legal@, trips@ ...): no licence needed. Set `AGENT_MAILBOXES=sdr-ae=sales@...,cfo=cfo@...`
+- [ ] `OWNER_MAILBOX` set: meetings are booked on this calendar
+- [ ] Restrict the app to ONLY these mailboxes (sender, every agent mailbox, your own) with one mail-enabled security group:
   ```powershell
   New-ApplicationAccessPolicy -AppId <client-id> -PolicyScopeGroupId <group-with-both-mailboxes> -AccessRight RestrictAccess -Description "MBAP agents"
   Test-ApplicationAccessPolicy -Identity accounts@yourcompany.com -AppId <client-id>
   ```
 - [ ] `MS_TENANT_ID`, `MS_CLIENT_ID`, `MS_CLIENT_SECRET`, `MAIL_SENDER` set
-- [ ] Panel, CFO, Report tab, Send now: the email arrives
+- [ ] Panel, CFO, Report tab, Send now: the email arrives from cfo@ (the agent's own address)
+- [ ] Chat with the CFO: "what is in your inbox?" lists its unread mail; "reply to the first one: ..." replies in the thread (or drafts it, depending on the Email setting)
+- [ ] Chat with sales: "book a 30-minute call with test@yourdomain.com next Tuesday at 15:00": the event appears on your calendar with a Teams link and the invitation arrives
+- [ ] Try a time you are busy: it refuses and proposes another
 
 ## 5. Voice
 - [ ] `ELEVENLABS_API_KEY` (and `ELEVENLABS_VOICE_ID` if you want a specific voice)
@@ -72,6 +77,24 @@
 - [ ] `WHATSAPP_TOKEN`, `WHATSAPP_PHONE_ID`, `WHATSAPP_APP_SECRET`, `WHATSAPP_VERIFY_TOKEN`, `WHATSAPP_FEEDBACK_TEMPLATE`, `WHATSAPP_TEMPLATE_LANG` set
 - [ ] Meta webhook URL `https://YOUR-HOST/webhooks/whatsapp`, your verify token, subscribe to `messages`
 - [ ] Message the business number from your phone: Customer Care answers
+
+## 7b. One WhatsApp chat per agent
+- [ ] Meta allows a limited number of business numbers per account (check the current limit; business verification raises it). Register one number per agent you want in WhatsApp
+- [ ] Give each number a clear display name (for example "MBAP CFO") and wait for Meta's approval
+- [ ] `WHATSAPP_LINES` maps each agent id to its number's phone_number_id; `OWNER_WHATSAPP` lists your own number(s) (empty = nobody can use private agents)
+- [ ] All numbers use the same webhook URL
+- [ ] From your phone: message the CFO number, then the sales number: separate chats, separate answers
+- [ ] From another phone: message the CFO number: no reply at all (private agents ignore strangers)
+- [ ] Send a voice note to an agent (needs ElevenLabs): it answers the transcribed text
+
+## 7c. Travel assistant
+- [ ] Duffel account; create a TEST access token first and put it in `DUFFEL_TOKEN`
+- [ ] Chat with the Travel Assistant: give it your passport name, date of birth, title, gender, email and phone; tell it your preferences
+- [ ] Ask for a round trip to a city: it returns real options. Booking is OFF: it says so
+- [ ] `PA_VAULT_KEY` set (16+ characters). Passports: on the server run `npm run travel:passport`. Never type a passport number into a chat
+- [ ] In test mode set `PA_BOOKINGS=1`, ask it to book: it shows a summary and "CONFIRM 1234"; reply with exactly that. A reply like "yes" must NOT book
+- [ ] Check the limits: `PA_CURRENCY`, `PA_MAX_BOOKING`, `PA_DAILY_CAP`
+- [ ] Live money: Duffel live access, a funded Duffel balance, then a `duffel_live_` token. Book one cheap trip yourself first
 
 ## 8. Replace demo data (`src/data/store.ts`)
 - [ ] Customers: name, billing email, contact email, WhatsApp number, language

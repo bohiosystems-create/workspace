@@ -2,6 +2,8 @@ import { randomBytes } from "node:crypto";
 import { audit } from "./audit.js";
 import { loadJson, saveJson } from "./persist.js";
 import { sendMail } from "./mail.js";
+import { replyToMessage } from "./graph.js";
+import { mailboxOf } from "./mailboxes.js";
 import { getSettings } from "./settings.js";
 import { PRICING } from "../knowledge/pricing.js";
 import { MAX_TOUCHES, FOLLOWUP_GAPS, digits, isOpen, loadProspects, recordTouch } from "./prospectStore.js";
@@ -17,7 +19,7 @@ import type { AgentId } from "./types.js";
 export type DraftKind = "outreach" | "reply" | "followup";
 export interface Draft {
   id: string; agent: AgentId; channel: "email" | "whatsapp"; to: string; subject: string; body: string; kind: DraftKind; ref?: string;
-  prospectId?: string; anchor?: string; waLink?: string; created: string; status: "pending" | "sent" | "rejected"; resolved?: string;
+  prospectId?: string; anchor?: string; waLink?: string; /** answer an existing Outlook thread from this agent mailbox */ replyTo?: { mailbox: string; messageId: string }; created: string; status: "pending" | "sent" | "rejected"; resolved?: string;
 }
 interface OutreachState { drafts: Draft[]; sent: { ts: string; agent: AgentId; to: string; kind: string }[]; suppressed: { email: string; ts: string; reason: string }[]; queued: { date: string; first: number; followup: number } }
 
@@ -59,10 +61,11 @@ export function checkSendable(a: { to: string; subject: string; body: string; ki
   return null;
 }
 
-async function deliverEmail(d: { agent: AgentId; to: string; subject: string; body: string; kind: DraftKind; ref?: string }) {
+async function deliverEmail(d: { agent: AgentId; to: string; subject: string; body: string; kind: DraftKind; ref?: string; replyTo?: Draft["replyTo"] }) {
   const body = d.kind === "reply" ? d.body : d.body + FOOTER();
-  const owner = ownerMailbox();
-  const id = await sendMail({ to: d.to, subject: d.subject, body, kind: d.kind === "reply" ? "onbehalf" : "outreach", ref: d.ref ?? d.agent, from: owner, bcc: owner ? [owner] : undefined });
+  const owner = ownerMailbox(), own = mailboxOf(d.agent); // each agent writes from its own mailbox when it has one
+  if ((d as Draft).replyTo) { const r = (d as Draft).replyTo!; await replyToMessage(r.mailbox, r.messageId, body); const s = st(); s.sent.push({ ts: new Date().toISOString(), agent: d.agent, to: norm(d.to), kind: "reply" }); save(s); return `reply-${Date.now().toString(36)}`; }
+  const id = await sendMail({ to: d.to, subject: d.subject, body, kind: d.kind === "reply" ? "onbehalf" : "outreach", ref: d.ref ?? d.agent, from: own ?? owner, bcc: owner ? [owner] : undefined });
   const s = st(); s.sent.push({ ts: new Date().toISOString(), agent: d.agent, to: norm(d.to), kind: d.kind }); save(s);
   return id;
 }
@@ -79,6 +82,19 @@ export async function submitEmail(a: { agent: AgentId; to: string; subject: stri
   const mail = await deliverEmail(a);
   if (a.ref?.startsWith("PR-") && a.kind === "outreach") recordTouch(a.ref, { date: new Date().toISOString(), channel: "email", kind: "first", subject: a.subject });
   return `Sent to ${a.to} from the owner's mailbox (${mail}).`;
+}
+
+/** Owner-prompted reply inside an existing Outlook thread (reply to the sender only). Follows the agent's send/draft setting. */
+export async function submitReply(a: { agent: AgentId; mailbox: string; messageId: string; to: string; subject: string; body: string }) {
+  const problem = checkSendable({ to: a.to, subject: a.subject, body: a.body, kind: "reply" });
+  if (problem) return `REFUSED: ${problem}.`;
+  if (getSettings().agents[a.agent].emailMode === "ask") {
+    const s = st(); const d: Draft = { id: "DR-" + randomBytes(3).toString("hex"), agent: a.agent, channel: "email", to: a.to, subject: a.subject, body: a.body, kind: "reply", replyTo: { mailbox: a.mailbox, messageId: a.messageId }, created: new Date().toISOString(), status: "pending" };
+    s.drafts.push(d); save(s); audit({ type: "draft_queued", id: d.id, agent: a.agent, to: a.to, reply: true });
+    return `Draft ${d.id} saved for the owner's approval in the control panel (this agent is set to "draft, I approve"). It has NOT been sent.`;
+  }
+  await deliverEmail({ ...a, kind: "reply", replyTo: { mailbox: a.mailbox, messageId: a.messageId } });
+  return `Reply sent to ${a.to} from ${a.mailbox}.`;
 }
 
 // ---- Daily SDR job: queue (or send) first touches and follow-ups for saved prospects

@@ -2,6 +2,7 @@ import { randomBytes, randomInt } from "node:crypto";
 import { audit } from "../core/audit.js";
 import { loadJson, saveJson } from "../core/persist.js";
 import { sendMail } from "../core/mail.js";
+import { mailboxOf } from "../core/mailboxes.js";
 import { mdToHtml } from "../core/markdown.js";
 import { getSettings } from "../core/settings.js";
 import * as dx from "./duffel.js";
@@ -85,7 +86,7 @@ export function prepareCancelHotel(a: { tripId: string; session: string }) {
   return { summary: `Cancel ${t.title} (${t.start} to ${t.end}). Refund depends on the cancellation terms.`, confirmWith: `CONFIRM ${code}`, validMinutes: 10 };
 }
 
-async function notify(subject: string, md: string) { const to = getSettings().ownerEmail; if (to) await sendMail({ to, subject, body: mdToHtml(md), html: true, kind: "report", ref: "travel" }).catch((e) => audit({ type: "travel_mail_failed", error: String(e) })); }
+async function notify(subject: string, md: string) { const to = getSettings().ownerEmail; if (to) await sendMail({ to, subject, body: mdToHtml(md), html: true, kind: "report", ref: "travel", from: mailboxOf("travel-pa") }).catch((e) => audit({ type: "travel_mail_failed", error: String(e) })); }
 
 /** Execute a prepared action. `userMessage` is the owner's literal message: it must contain "CONFIRM <code>". */
 export async function confirm(a: { code: string; session: string; userMessage: string }): Promise<string> {

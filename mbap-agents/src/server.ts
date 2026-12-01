@@ -13,6 +13,7 @@ import { runCareIfDue } from "./core/careJobs.js";
 import { runSdrIfDue, runRegWatchIfDue, sdrRunning, sdrSummary, watchRunning } from "./core/sdrJobs.js";
 import { graphConfigured } from "./core/mail.js";
 import { lines } from "./core/lines.js";
+import { mailboxOf } from "./core/mailboxes.js";
 import { parseInbound, verifyHandshake, verifySignature, waConfigured } from "./core/whatsapp.js";
 import { loadJson } from "./core/persist.js";
 import { llmConfigured, provider } from "./core/models.js";
@@ -75,7 +76,7 @@ createServer(async (req, res) => {
       return json(res, 200, { ownerEmail: s.ownerEmail, timezone: s.timezone, voice: voiceEnabled(), care: s.care, sdr: s.sdr,
         whatsappLines: Object.values(lines()).length, integrations: { llm: { provider: provider(), configured: llmConfigured() }, microsoft365: graphConfigured(), whatsapp: waConfigured(), fullenrich: fullenrichStatus, elevenlabs: voiceEnabled() },
         prospects: loadJson<unknown[]>("prospects", []).length,
-        agents: agents.map((a) => ({ id: a.id, name: a.name, audience: a.customerFacing ? "customer-facing" : "internal", model: a.model, tools: a.tools.length, canEmail: a.tools.some((t) => t.name === "send_email"), ...s.agents[a.id] })) });
+        agents: agents.map((a) => ({ id: a.id, name: a.name, audience: a.customerFacing ? "customer-facing" : "internal", model: a.model, tools: a.tools.length, canEmail: a.tools.some((t) => t.name === "send_email"), mailbox: mailboxOf(a.id) ?? null, ...s.agents[a.id] })) });
     }
     if (req.method === "POST" && path === "/api/settings") {
       const b = JSON.parse((await readBody(req, 100_000)).toString() || "{}") as { ownerEmail?: string };

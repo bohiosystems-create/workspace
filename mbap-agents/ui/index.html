@@ -143,7 +143,7 @@ function render() {
   }
   const a = state.agents.find((x) => x.id === sel);
   $("picker").textContent = ""; for (const x of state.agents) { const o = el("option", "", label(x)); o.value = x.id; o.selected = x.id === sel; $("picker").append(o); }
-  $("who").textContent = label(a);
+  $("who").textContent = label(a) + (a.mailbox ? "  " + a.mailbox : "");
   $("modeBox").classList.toggle("hide", !a.canEmail); $("mode").value = a.emailMode;
   $("msg").disabled = $("send").disabled = !a.enabled;
   $("rTitle").textContent = label(a);

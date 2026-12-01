@@ -5,6 +5,7 @@ import { fullenrichStatus } from "./fullenrich.js";
 import { listIntel, markAlerted, pendingAlerts, type IntelItem } from "./intel.js";
 import { sendMail } from "./mail.js";
 import { mdToHtml } from "./markdown.js";
+import { mailboxOf } from "./mailboxes.js";
 import { loadJson, saveJson } from "./persist.js";
 import { dueForFollowup, sweepNoResponse, loadProspects } from "./prospectStore.js";
 import { getSettings, saveSettings } from "./settings.js";
@@ -104,7 +105,7 @@ export async function alertOwner(waves: IntelItem[], now = new Date()): Promise<
   const to = getSettings().ownerEmail;
   if (!to || !waves.length) return false;
   const md = `# Regulatory alert: ${waves.length} urgent change${waves.length > 1 ? "s" : ""}\n\n${waves.map(waveText).join("\n\n")}\n\nOutreach drafts for the most affected prospects are waiting in the Drafts tab (if any matched). This is not legal advice: ask the Legal agent to confirm before MBAP acts.`;
-  await sendMail({ to, subject: `MBAP regulatory alert: ${waves[0].title.slice(0, 80)}${waves.length > 1 ? ` (+${waves.length - 1})` : ""}`, body: mdToHtml(md), html: true, kind: "report", ref: `reg-alert:${now.toISOString().slice(0, 10)}` });
+  await sendMail({ to, subject: `MBAP regulatory alert: ${waves[0].title.slice(0, 80)}${waves.length > 1 ? ` (+${waves.length - 1})` : ""}`, body: mdToHtml(md), html: true, kind: "report", from: mailboxOf("sdr-ae"), ref: `reg-alert:${now.toISOString().slice(0, 10)}` });
   markAlerted(waves.map((w) => w.id));
   return true;
 }

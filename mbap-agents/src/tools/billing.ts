@@ -3,6 +3,7 @@ import { z } from "zod";
 import { customers, invoices, nextId, type Invoice } from "../data/store.js";
 import { priceCheck } from "./finance.js";
 import { sendMail } from "../core/mail.js";
+import { mailboxOf } from "../core/mailboxes.js";
 import { requestApproval } from "../core/approval.js";
 import { audit } from "../core/audit.js";
 import { COOLDOWN_DAYS, STAGES, daysBetween, stageFor, type Stage } from "../core/dunning.js";
@@ -33,7 +34,7 @@ export async function issueInvoice(invoiceId: string, now = new Date()) {
   if (v.status !== "draft") return `REFUSED: ${v.id} is ${v.status}, only drafts can be issued.`;
   v.issued = iso(now); v.due = iso(new Date(now.getTime() + v.termsDays * 864e5)); v.status = "issued";
   const body = `Dear ${v.customer} accounts team,\n\nPlease find our invoice for your recent jet fuel supply. Payment is due ${v.due} (${v.termsDays} days). Please quote ${v.id} as the payment reference.\n\nThank you for flying with MBAP.` + facts(v);
-  const mail = await sendMail({ to: v.billingEmail, subject: `MBAP invoice ${v.id}: due ${v.due}`, body, kind: "invoice", ref: v.id });
+  const mail = await sendMail({ to: v.billingEmail, subject: `MBAP invoice ${v.id}: due ${v.due}`, body, kind: "invoice", ref: v.id, from: mailboxOf("cfo") });
   return `Issued ${v.id}, due ${v.due}, emailed to billing contact (${mail}).`;
 }
 
@@ -80,7 +81,7 @@ export async function sendCollectionEmail(i: { invoiceId: string; stage: Stage; 
   }
   if (v.lastChased && daysBetween(v.lastChased, now) < COOLDOWN_DAYS) return `REFUSED: chased on ${v.lastChased}; wait at least ${COOLDOWN_DAYS} days between emails.`;
   const body = `Dear ${v.customer} accounts team,\n\n${i.message}` + facts(v) + "\n\nIf you have already paid, please send the remittance advice and ignore this message. If you dispute any part of this invoice, reply and tell us what and why.";
-  const mail = await sendMail({ to: v.billingEmail, subject: i.subject, body, kind: "collection", ref: v.id });
+  const mail = await sendMail({ to: v.billingEmail, subject: i.subject, body, kind: "collection", ref: v.id, from: mailboxOf("cfo") });
   v.lastChased = iso(now); v.stageSent = i.stage;
   return `Sent ${i.stage} for ${v.id} to the billing contact on file (${mail}).`;
 }

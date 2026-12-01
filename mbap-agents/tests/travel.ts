@@ -35,7 +35,8 @@ for (const t of T.travelTools) for (const k of ["external", "system"] as const) 
 assert.equal(calls.length, 0, "no provider call was made for non-owners");
 const pa = agents.find((a) => a.id === "travel-pa")!;
 assert.ok(pa.webSearch && !pa.customerFacing && ["search_flights", "confirm_booking", "lookup_airport"].every((n) => pa.tools.some((t) => t.name === n)));
-assert.ok(!pa.tools.some((t) => ["send_email", "crm_find_lead", "list_prospects"].includes(t.name)), "no unrelated powers");
+assert.ok(!pa.tools.some((t) => ["crm_find_lead", "list_prospects", "queue_outreach", "create_invoice", "send_collection_email"].includes(t.name)), "no unrelated powers");
+assert.ok(["read_inbox", "book_meeting", "list_calendar"].every((n) => pa.tools.some((t) => t.name === n)));
 
 // ---- vault: encrypted at rest, number never shown
 assert.throws(() => { const k = process.env.PA_VAULT_KEY; delete process.env.PA_VAULT_KEY; try { V.savePassport("x y", { number: "P1", expiresOn: "2030-01-01", countryCode: "IT" }); } finally { process.env.PA_VAULT_KEY = k; } }, /PA_VAULT_KEY/);
