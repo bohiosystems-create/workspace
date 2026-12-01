@@ -12,6 +12,7 @@ import { insights, allMemory } from "./core/memory.js";
 import { runCareIfDue } from "./core/careJobs.js";
 import { runSdrIfDue, runRegWatchIfDue, sdrRunning, sdrSummary, watchRunning } from "./core/sdrJobs.js";
 import { graphConfigured } from "./core/mail.js";
+import { lines } from "./core/lines.js";
 import { parseInbound, verifyHandshake, verifySignature, waConfigured } from "./core/whatsapp.js";
 import { loadJson } from "./core/persist.js";
 import { llmConfigured, provider } from "./core/models.js";
@@ -35,7 +36,7 @@ import type { AgentId } from "./core/types.js";
  * Sessions are in memory: use Redis/DB before running more than one instance.
  */
 const here = dirname(fileURLToPath(import.meta.url));
-const INTERNAL_ONLY = new Set(["cmo", "cfo", "legal"]);
+const INTERNAL_ONLY = new Set(["cmo", "cfo", "legal", "travel-pa"]);
 
 const json = (res: ServerResponse, code: number, body: unknown) => { res.writeHead(code, { "content-type": "application/json" }); res.end(JSON.stringify(body)); };
 async function readBody(req: IncomingMessage, limit = 10_000_000): Promise<Buffer> {
@@ -63,7 +64,7 @@ createServer(async (req, res) => {
         const raw = await readBody(req, 2_000_000);
         if (!verifySignature(raw, String(req.headers["x-hub-signature-256"] ?? ""))) return json(res, 401, { error: "bad signature" });
         res.writeHead(200); res.end("ok"); // answer Meta immediately, process after
-        for (const m of parseInbound(JSON.parse(raw.toString()))) void handleWhatsApp(m.from, m.text, m.id).catch((e) => console.error("whatsapp inbound:", e));
+        for (const m of parseInbound(JSON.parse(raw.toString()))) void handleWhatsApp(m.from, m.text, m.id, { phoneId: m.phoneId, mediaId: m.mediaId }).catch((e) => console.error("whatsapp inbound:", e));
         return;
       }
     }
@@ -72,7 +73,7 @@ createServer(async (req, res) => {
     const s = getSettings();
     if (req.method === "GET" && path === "/api/state") {
       return json(res, 200, { ownerEmail: s.ownerEmail, timezone: s.timezone, voice: voiceEnabled(), care: s.care, sdr: s.sdr,
-        integrations: { llm: { provider: provider(), configured: llmConfigured() }, microsoft365: graphConfigured(), whatsapp: waConfigured(), fullenrich: fullenrichStatus, elevenlabs: voiceEnabled() },
+        whatsappLines: Object.values(lines()).length, integrations: { llm: { provider: provider(), configured: llmConfigured() }, microsoft365: graphConfigured(), whatsapp: waConfigured(), fullenrich: fullenrichStatus, elevenlabs: voiceEnabled() },
         prospects: loadJson<unknown[]>("prospects", []).length,
         agents: agents.map((a) => ({ id: a.id, name: a.name, audience: a.customerFacing ? "customer-facing" : "internal", model: a.model, tools: a.tools.length, canEmail: a.tools.some((t) => t.name === "send_email"), ...s.agents[a.id] })) });
     }

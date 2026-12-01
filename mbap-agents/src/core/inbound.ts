@@ -4,7 +4,9 @@ import { audit } from "./audit.js";
 import { getSession } from "./sessions.js";
 import { getSettings } from "./settings.js";
 import { sendMail, graphToken, graphConfigured } from "./mail.js";
-import { sendWhatsAppText, digits } from "./whatsapp.js";
+import { sendWhatsAppText, digits, fetchMedia } from "./whatsapp.js";
+import { agentForLine, chunk, isOwnerNumber, PRIVATE_AGENTS } from "./lines.js";
+import { speechToText, voiceEnabled } from "./voice.js";
 import { activeThread, updateMemory } from "./memory.js";
 import { suppress } from "./outreach.js";
 import { customers, type Customer } from "../data/store.js";
@@ -12,7 +14,7 @@ import { findProspectByContact, markDoNotContact, markReplied } from "./prospect
 import type { AgentDef } from "./types.js";
 
 const OPT_OUT = /^\s*(stop|unsubscribe|cancel|opt[\s-]?out|remove me)\b/i;
-const INTERNAL_ONLY = new Set(["cmo", "cfo", "legal"]);
+const INTERNAL_ONLY = new Set(["cmo", "cfo", "legal", "travel-pa"]);
 const seen = new Set<string>();
 const dedupe = (id: string) => { if (seen.has(id)) return true; seen.add(id); if (seen.size > 2000) seen.delete(seen.values().next().value as string); return false; };
 
@@ -28,17 +30,40 @@ function pickAgent(customerThread: boolean, message: string): Promise<AgentDef> 
   return route(pool, message);
 }
 
-export async function handleWhatsApp(from: string, text: string, msgId: string) {
+export async function handleWhatsApp(from: string, text: string, msgId: string, opts: { phoneId?: string; mediaId?: string; run?: typeof runAgent } = {}) {
   if (dedupe(msgId)) return;
-  const cust = byPhone(from), reply = (t: string) => sendWhatsAppText(from, t);
+  const run = opts.run ?? runAgent, phoneId = opts.phoneId;
+  const reply = async (t: string) => { for (const part of chunk(t)) await sendWhatsAppText(from, part, phoneId); };
+  const lineId = agentForLine(phoneId), lineDef = lineId ? agents.find((a) => a.id === lineId) : undefined;
+  const owner = isOwnerNumber(from);
+
+  if (lineDef) { // a dedicated chat for one agent, like a separate employee
+    if (PRIVATE_AGENTS.has(lineDef.id) && !owner) { audit({ type: "wa_private_line_blocked", line: lineDef.id }); return; } // silent: strangers learn nothing
+    if (!getSettings().agents[lineDef.id].enabled) { if (owner) await reply(`${lineDef.name} is switched off. Turn it on in the control panel.`); return; }
+  }
+  let message = text;
+  if (opts.mediaId) { // voice note: only the owner on an agent line
+    if (!owner || !lineDef) return;
+    if (!voiceEnabled()) return void (await reply("Voice notes need ElevenLabs to be set up. Please type your message."));
+    try { const m = await fetchMedia(opts.mediaId); message = await speechToText(m.data, m.mime); } catch (e) { audit({ type: "wa_voice_failed", error: String(e).slice(0, 120) }); return void (await reply("I could not read that voice note. Please try again or type it.")); }
+    if (!message) return void (await reply("I could not hear anything in that voice note."));
+  }
+  if (lineDef && owner) { // the owner talking to their agent: full powers, same as the control panel
+    const session = getSession(`wa-owner:${lineDef.id}:${digits(from)}`, { kind: "internal" });
+    const out = await run(lineDef, session, message);
+    return void (await reply(out.text || "(no reply)"));
+  }
+
+  // everyone else: a customer or prospect (restricted tools)
+  const cust = byPhone(from);
   const prospect = !cust ? findProspectByContact({ phone: from }) : undefined;
-  if (prospect) { OPT_OUT.test(text) ? markDoNotContact({ phone: from }, "asked to stop on WhatsApp") : markReplied({ phone: from }, `replied on WhatsApp: "${text.slice(0, 80)}"`); }
-  if (OPT_OUT.test(text)) { suppress("wa:" + digits(from), "stop on WhatsApp"); if (cust) updateMemory(cust.name, (m) => { m.optedOut = true; }); audit({ type: "opt_out", channel: "whatsapp", from }); return void (await reply("Understood: we will stop messaging you. Thank you for your time.")); }
+  if (prospect) { OPT_OUT.test(message) ? markDoNotContact({ phone: from }, "asked to stop on WhatsApp") : markReplied({ phone: from }, `replied on WhatsApp: "${message.slice(0, 80)}"`); }
+  if (OPT_OUT.test(message)) { suppress("wa:" + digits(from), "stop on WhatsApp"); if (cust) updateMemory(cust.name, (m) => { m.optedOut = true; }); audit({ type: "opt_out", channel: "whatsapp", from }); return void (await reply("Understood: we will stop messaging you. Thank you for your time.")); }
   const thread = activeThread("whatsapp", from);
   const sdr = prospect && agents.find((a) => a.id === "sdr-ae" && getSettings().agents["sdr-ae"].enabled);
-  const agent = sdr || (await pickAgent(!!thread && !!cust, text));
-  const session = getSession(`wa:${digits(from)}`, { kind: "external", contactId: cust?.name, name: cust?.contactName });
-  const out = await runAgent(agent, session, text);
+  const agent = lineDef || sdr || (await pickAgent(!!thread && !!cust, message));
+  const session = getSession(`wa:${lineDef?.id ?? "main"}:${digits(from)}`, { kind: "external", contactId: cust?.name, name: cust?.contactName });
+  const out = await run(agent, session, message);
   await reply(out.text);
 }
 

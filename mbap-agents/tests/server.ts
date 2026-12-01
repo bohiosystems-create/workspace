@@ -16,7 +16,7 @@ const call = (path: string, body?: unknown, auth = true) =>
 assert.equal((await call("/api/state", undefined, false)).status, 401);
 const ui = await fetch(base + "/"); assert.equal(ui.status, 200); assert.match(await ui.text(), /MBAP Agents/);
 const st = await (await call("/api/state")).json() as any;
-assert.equal(st.agents.length, 7); assert.ok(st.agents.every((a: any) => a.enabled && a.report.time === "07:00" && a.report.format.length > 20));
+assert.equal(st.agents.length, 8); assert.equal(st.agents.find((a: any) => a.id === "travel-pa").report.enabled, false, "no daily email for the chat-only travel assistant"); assert.equal(st.whatsappLines, 0); assert.ok(st.agents.every((a: any) => a.enabled && a.report.time === "07:00" && a.report.format.length > 20));
 assert.equal(st.timezone, "Asia/Dubai");
 
 // select which agents you want
@@ -28,7 +28,8 @@ assert.equal(st2.agents.find((a: any) => a.id === "legal").enabled, false);
 assert.equal(st2.agents.find((a: any) => a.id === "cfo").report.time, "06:30");
 // a switched-off agent can't be talked to (rejected before any model call)
 assert.equal((await call("/api/chat", { session: "s", message: "hello", agent: "legal" })).status, 409);
-// external contacts can never reach internal agents even if enabled
+// external contacts can never reach internal agents even if enabled (travel included)
+assert.equal((await call("/api/chat", { session: "e2", message: "hi", agent: "travel-pa", external: true })).status, 409);
 assert.equal((await call("/api/chat", { session: "e", message: "hi", agent: "cfo", external: true })).status, 409);
 
 // format editing + undo, with history

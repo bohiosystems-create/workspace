@@ -30,7 +30,7 @@ export interface AgentReply {
 }
 
 export async function runAgent(agent: AgentDef, session: Session, userMessage: string): Promise<AgentReply> {
-  return runCtx.run({ session, agentId: agent.id }, () => runAgentInner(agent, session, userMessage));
+  return runCtx.run({ session, agentId: agent.id, userMessage }, () => runAgentInner(agent, session, userMessage));
 }
 
 async function runAgentViaOpenRouter(agent: AgentDef, session: Session, userMessage: string): Promise<AgentReply> {

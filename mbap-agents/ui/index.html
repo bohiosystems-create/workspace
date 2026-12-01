@@ -38,6 +38,8 @@ textarea{width:100%;min-height:240px;resize:vertical}
 .k{font-weight:700}
 #login{position:fixed;inset:0;background:var(--bg);display:flex;align-items:center;justify-content:center;z-index:9}
 #login form{display:flex;flex-direction:column;gap:12px;width:min(320px,90vw)}
+#picker{display:none}
+body.nomenu main{grid-template-columns:1fr}body.nomenu #agents{display:none}body.nomenu #picker{display:inline-block}body.nomenu #who{display:none}
 .hide{display:none!important}
 </style>
 </head>
@@ -49,6 +51,7 @@ textarea{width:100%;min-height:240px;resize:vertical}
 </form></div>
 
 <header>
+  <button id="menuBtn" aria-controls="agents">Hide menu</button>
   <h1>MBAP Agents</h1>
   <span id="missing"></span>
   <input id="owner" type="email" placeholder="Report email" size="26"><button id="saveOwner">Save</button>
@@ -60,7 +63,7 @@ textarea{width:100%;min-height:240px;resize:vertical}
     <div class="tabs"><button id="tChat" class="on">Chat</button><button id="tReport">Report</button><button id="tDrafts">Drafts</button><button id="tProspects">Prospects</button><button id="tMemory">Customers</button></div>
 
     <div class="view" id="chatView">
-      <div class="row"><b id="who"></b><label class="sp hide" id="modeBox">Email <select id="mode"><option value="send">send</option><option value="ask">draft</option></select></label></div>
+      <div class="row"><b id="who"></b><select id="picker" aria-label="Agent"></select><label class="sp hide" id="modeBox">Email <select id="mode"><option value="send">send</option><option value="ask">draft</option></select></label></div>
       <div id="log"></div>
       <div class="compose"><button id="mic">Mic</button><input id="msg" type="text" placeholder="Message" autocomplete="off"><button class="primary" id="send">Send</button></div>
       <label><input type="checkbox" id="speak"> Speak replies</label>
@@ -139,6 +142,7 @@ function render() {
     d.append(el("span", "name", label(a)), l1, l2); box.append(d);
   }
   const a = state.agents.find((x) => x.id === sel);
+  $("picker").textContent = ""; for (const x of state.agents) { const o = el("option", "", label(x)); o.value = x.id; o.selected = x.id === sel; $("picker").append(o); }
   $("who").textContent = label(a);
   $("modeBox").classList.toggle("hide", !a.canEmail); $("mode").value = a.emailMode;
   $("msg").disabled = $("send").disabled = !a.enabled;
@@ -149,6 +153,10 @@ function render() {
 }
 async function update(id, body) { try { await post("/api/agents/" + id, body); await load(); } catch (e) { alert(e.message); } }
 $("saveOwner").onclick = async () => { try { await post("/api/settings", { ownerEmail: $("owner").value.trim() }); await load(); } catch (e) { alert(e.message); } };
+function setMenu(hidden) { document.body.classList.toggle("nomenu", hidden); $("menuBtn").textContent = hidden ? "Show menu" : "Hide menu"; try { localStorage.setItem("mbap_nomenu", hidden ? "1" : "0"); } catch {} }
+$("menuBtn").onclick = () => setMenu(!document.body.classList.contains("nomenu"));
+try { setMenu(localStorage.getItem("mbap_nomenu") === "1"); } catch {}
+$("picker").onchange = () => { sel = $("picker").value; render(); };
 $("mode").onchange = () => update(sel, { emailMode: $("mode").value });
 
 const TABS = { Chat: "chatView", Report: "reportView", Drafts: "draftsView", Prospects: "prospectsView", Memory: "memoryView" };

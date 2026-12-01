@@ -8,24 +8,25 @@ import { DATA_DIR } from "./persist.js";
  * WHATSAPP_VERIFY_TOKEN (webhook setup), WHATSAPP_FEEDBACK_TEMPLATE (+ WHATSAPP_TEMPLATE_LANG). Not configured => messages go to data-out/wa-outbox.jsonl.
  * Business-initiated messages MUST use an approved template; free text is only allowed within 24h of the customer's last message.
  */
-export const waConfigured = () => !!(process.env.WHATSAPP_TOKEN && process.env.WHATSAPP_PHONE_ID) && process.env.MAIL_DRY_RUN !== "1";
+export const waConfigured = () => !!(process.env.WHATSAPP_TOKEN && (process.env.WHATSAPP_PHONE_ID || process.env.WHATSAPP_LINES)) && process.env.MAIL_DRY_RUN !== "1";
 export const digits = (n: string) => n.replace(/\D/g, "");
 
-async function post(payload: Record<string, unknown>, label: string): Promise<string> {
+async function post(payload: Record<string, unknown>, label: string, phoneId?: string): Promise<string> {
+  const from = phoneId ?? process.env.WHATSAPP_PHONE_ID;
   const id = `WA-${Date.now().toString(36)}`;
   if (!waConfigured()) {
     mkdirSync(DATA_DIR(), { recursive: true });
-    appendFileSync(`${DATA_DIR()}/wa-outbox.jsonl`, JSON.stringify({ id, ts: new Date().toISOString(), ...payload }) + "\n");
+    appendFileSync(`${DATA_DIR()}/wa-outbox.jsonl`, JSON.stringify({ id, ts: new Date().toISOString(), line: from, ...payload }) + "\n");
     audit({ type: "whatsapp_sent", via: "outbox-stub", id, to: payload.to, label }); return id;
   }
-  const res = await fetch(`https://graph.facebook.com/${process.env.WHATSAPP_API_VERSION ?? "v23.0"}/${process.env.WHATSAPP_PHONE_ID}/messages`, {
+  const res = await fetch(`https://graph.facebook.com/${process.env.WHATSAPP_API_VERSION ?? "v23.0"}/${from}/messages`, {
     method: "POST", headers: { authorization: `Bearer ${process.env.WHATSAPP_TOKEN}`, "content-type": "application/json" }, body: JSON.stringify({ messaging_product: "whatsapp", ...payload }),
   });
   if (!res.ok) throw new Error(`WhatsApp send failed (${res.status}): ${(await res.text()).slice(0, 300)}`);
   audit({ type: "whatsapp_sent", via: "meta", id, to: payload.to, label }); return id;
 }
 
-export const sendWhatsAppText = (to: string, body: string) => post({ to: digits(to), type: "text", text: { body: body.slice(0, 4000) } }, "text");
+export const sendWhatsAppText = (to: string, body: string, phoneId?: string) => post({ to: digits(to), type: "text", text: { body: body.slice(0, 4000) } }, "text", phoneId);
 export function sendWhatsAppTemplate(to: string, params: string[]) {
   const name = process.env.WHATSAPP_FEEDBACK_TEMPLATE;
   if (!name) throw new Error("WHATSAPP_FEEDBACK_TEMPLATE is not set: create and get a feedback-request template approved in Meta Business Manager first");
@@ -42,11 +43,24 @@ export function verifySignature(raw: Buffer, header: string | undefined, secret 
   const want = Buffer.from(createHmac("sha256", secret).update(raw).digest("hex")), got = Buffer.from(header.slice(7));
   return want.length === got.length && timingSafeEqual(want, got);
 }
-export interface InboundWA { from: string; id: string; text: string }
+export interface InboundWA { from: string; id: string; text: string; /** the business number that received it (identifies the agent line) */ phoneId?: string; mediaId?: string }
 export function parseInbound(payload: any): InboundWA[] {
   const out: InboundWA[] = [];
   for (const e of payload?.entry ?? []) for (const c of e?.changes ?? []) for (const m of c?.value?.messages ?? []) {
-    if (m?.type === "text" && m.text?.body && m.from && m.id) out.push({ from: String(m.from), id: String(m.id), text: String(m.text.body) });
+    const phoneId = c?.value?.metadata?.phone_number_id ? String(c.value.metadata.phone_number_id) : undefined;
+    if (m?.type === "text" && m.text?.body && m.from && m.id) out.push({ from: String(m.from), id: String(m.id), text: String(m.text.body), phoneId });
+    else if (m?.type === "audio" && m.audio?.id && m.from && m.id) out.push({ from: String(m.from), id: String(m.id), text: "", mediaId: String(m.audio.id), phoneId });
   }
   return out;
+}
+
+/** Download a voice note: two steps (media id -> short-lived URL -> bytes), both with the access token. */
+export async function fetchMedia(mediaId: string): Promise<{ data: Buffer; mime: string }> {
+  const h = { authorization: `Bearer ${process.env.WHATSAPP_TOKEN}` };
+  const meta = await fetch(`https://graph.facebook.com/${process.env.WHATSAPP_API_VERSION ?? "v23.0"}/${encodeURIComponent(mediaId)}`, { headers: h });
+  if (!meta.ok) throw new Error(`media lookup failed (${meta.status})`);
+  const { url, mime_type } = (await meta.json()) as { url: string; mime_type: string };
+  const bin = await fetch(url, { headers: h });
+  if (!bin.ok) throw new Error(`media download failed (${bin.status})`);
+  return { data: Buffer.from(await bin.arrayBuffer()), mime: mime_type };
 }
