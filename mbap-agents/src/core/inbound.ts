@@ -8,6 +8,7 @@ import { sendWhatsAppText, digits } from "./whatsapp.js";
 import { activeThread, updateMemory } from "./memory.js";
 import { suppress } from "./outreach.js";
 import { customers, type Customer } from "../data/store.js";
+import { findProspectByContact, markDoNotContact, markReplied } from "./prospectStore.js";
 import type { AgentDef } from "./types.js";
 
 const OPT_OUT = /^\s*(stop|unsubscribe|cancel|opt[\s-]?out|remove me)\b/i;
@@ -30,9 +31,12 @@ function pickAgent(customerThread: boolean, message: string): Promise<AgentDef> 
 export async function handleWhatsApp(from: string, text: string, msgId: string) {
   if (dedupe(msgId)) return;
   const cust = byPhone(from), reply = (t: string) => sendWhatsAppText(from, t);
-  if (OPT_OUT.test(text)) { if (cust) updateMemory(cust.name, (m) => { m.optedOut = true; }); audit({ type: "opt_out", channel: "whatsapp", from }); return void (await reply("Understood: we will stop messaging you. Thank you for your time.")); }
+  const prospect = !cust ? findProspectByContact({ phone: from }) : undefined;
+  if (prospect) { OPT_OUT.test(text) ? markDoNotContact({ phone: from }, "asked to stop on WhatsApp") : markReplied({ phone: from }, `replied on WhatsApp: "${text.slice(0, 80)}"`); }
+  if (OPT_OUT.test(text)) { suppress("wa:" + digits(from), "stop on WhatsApp"); if (cust) updateMemory(cust.name, (m) => { m.optedOut = true; }); audit({ type: "opt_out", channel: "whatsapp", from }); return void (await reply("Understood: we will stop messaging you. Thank you for your time.")); }
   const thread = activeThread("whatsapp", from);
-  const agent = await pickAgent(!!thread && !!cust, text);
+  const sdr = prospect && agents.find((a) => a.id === "sdr-ae" && getSettings().agents["sdr-ae"].enabled);
+  const agent = sdr || (await pickAgent(!!thread && !!cust, text));
   const session = getSession(`wa:${digits(from)}`, { kind: "external", contactId: cust?.name, name: cust?.contactName });
   const out = await runAgent(agent, session, text);
   await reply(out.text);
@@ -52,7 +56,12 @@ export async function pollInbox(): Promise<number> {
   let handled = 0;
   for (const m of value) {
     const addr = m.from?.emailAddress.address?.toLowerCase() ?? "";
-    const cust = byEmail(addr), thread = cust && activeThread("email", cust.email ?? addr) ;
+    const cust = byEmail(addr), thread = cust && activeThread("email", cust.email ?? addr);
+    if (addr && !cust && findProspectByContact({ email: addr })) { // a prospect answered: stop follow-ups now, leave the mail unread for the owner
+      if (OPT_OUT.test(stripQuoted(m.body.content))) { suppress(addr, "unsubscribed by email reply"); markDoNotContact({ email: addr }, "asked to stop by email"); }
+      else markReplied({ email: addr }, `replied by email: "${(m.subject ?? "").slice(0, 80)}"`);
+      continue;
+    }
     if (!addr || !cust || !thread || AUTO.test(m.subject ?? "") || ROBOT.test(addr) || dedupe("em:" + m.id)) continue; // leave other mail for a human
     await fetch(`https://graph.microsoft.com/v1.0/users/${box}/messages/${m.id}`, { method: "PATCH", headers: { ...auth, "content-type": "application/json" }, body: JSON.stringify({ isRead: true }) });
     const day = new Date().toISOString().slice(0, 10) + addr;

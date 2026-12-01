@@ -68,6 +68,17 @@ assert.equal((await fetch(base + "/webhooks/whatsapp", { method: "POST", body: "
 assert.equal((await fetch(base + "/webhooks/whatsapp", { method: "POST", headers: { "x-hub-signature-256": "sha256=deadbeef" }, body: "{}" })).status, 401);
 { const { createHmac } = await import("node:crypto"); const b = JSON.stringify({ entry: [] });
   assert.equal((await fetch(base + "/webhooks/whatsapp", { method: "POST", headers: { "x-hub-signature-256": "sha256=" + createHmac("sha256", "appsecret").update(b).digest("hex") }, body: b })).status, 200); }
+// SDR daily scan settings
+assert.equal((await call("/api/sdr", { enabled: true, time: "05:30", newPerDay: 8, followupsPerDay: 12, autoSend: true })).status, 200);
+assert.equal((await call("/api/sdr", { time: "7pm" })).status, 400);
+assert.equal((await call("/api/sdr", { newPerDay: 500 })).status, 200);                        // out of range: ignored
+const sd = (await (await call("/api/state")).json() as any).sdr;
+assert.deepEqual([sd.enabled, sd.time, sd.newPerDay, sd.followupsPerDay, sd.autoSend], [true, "05:30", 8, 12, true]);
+const sum = await (await call("/api/sdr")).json() as any;
+assert.deepEqual([sum.running, sum.due, sum.prospects, sum.intel.length, sum.last], [false, 0, 0, 0, null]);
+assert.equal((await call("/api/agents/sdr-ae", { enabled: false })).status, 200);
+assert.equal((await call("/api/sdr/run-now", {})).status, 409);                                // switched-off agent never runs
+assert.equal((await call("/api/agents/sdr-ae", { enabled: true })).status, 200);
 // reports refuse to run without an API key, but never crash the server
 assert.equal((await call("/api/reports/nope/run", {})).status, 404);
 console.log("server ok");

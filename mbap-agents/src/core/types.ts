@@ -16,6 +16,8 @@ export interface AgentDef {
   tools: BetaRunnableTool<any>[];
   /** Enable Anthropic-hosted web search (market intel, competitor prices, regulation updates). */
   webSearch?: boolean;
+  /** Max web searches per run (default 5). The daily scan needs more. */
+  webSearchUses?: number;
   /** Customer-facing agents get a shorter reply budget and a handoff-first posture. */
   customerFacing: boolean;
 }

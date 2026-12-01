@@ -40,6 +40,17 @@ Revisit Managed Agents later for scheduled back-office jobs (e.g. nightly AR rev
 - **Email on your behalf**: `send_email`, only when you (the authenticated owner) instruct the agent; per-agent mode "send when I ask" or "draft, I approve"; daily cap, per-recipient cooldown, opt-out footer, suppression list, cost/margin leak block (`src/core/outreach.ts`).
 - **Customer care**: outreach job + inbound WhatsApp/email replies; every reply is analysed into a structured `record_feedback` (sentiment, themes, issues, rating) and a maintained per-customer profile in `data-out/care-memory.json`; customers can only ever read or write their own record (enforced in code).
 
+## Sales daily scan (SDR)
+Every morning (Prospects tab: time, new per day, follow-ups per day; off by default) the sales agent runs three phases with separate toolsets (`src/core/sdrJobs.ts`):
+1. **Research**: web search for new airports, jet-fuel market news, operator news and new operators in Africa and Central Asia; findings saved with source links (`market-intel.json`).
+2. **Discovery**: FullEnrich search for new companies and decision-makers (credit cap enforced); saved as prospects.
+3. **Outreach**: personalised first messages and the day's follow-ups (follow-up 1 after 4 days, follow-up 2 nine days later, then stop) by email and WhatsApp, anchored to a market item only when it is genuinely relevant.
+The phases are isolated on purpose: the phase that reads untrusted web pages has no messaging tools, and the phase that queues messages has no web access. Recipients can only be contacts saved on a prospect. Emails wait in Drafts unless "Send emails automatically" is on. WhatsApp to prospects is never sent by API (Meta requires prior opt-in and approved templates): it is a draft with a click-to-chat link you send from your own phone. A reply or an opt-out from a prospect stops all follow-ups immediately.
+Customer-facing agents (WhatsApp, public API) cannot read prospects, CRM leads, other customers' orders, partner accounts, stock levels or MBAP's cost and margin: enforced in code per tool.
+
+## Model choice
+All agents use Claude through the Messages API (`claude-opus-5-5`; the router uses `claude-haiku-5-5`). Override per agent or per SDR phase with `MODEL_<AGENT>` / `MODEL_SDR_RESEARCH|DISCOVERY|OUTREACH`. The daily scan is roughly 0.75M input and 0.1M output tokens (an estimate, before web-search fees): about $5 a day on Opus 5.5, about $2.5 on Sonnet 5.5. Measure with `usage` in the audit log before deciding anything on cost.
+
 ## CFO: invoicing & collections
 `create_invoice` (price-validated, drafts only) -> `issue_invoice` (emails the billing contact) -> daily `get_overdue_invoices` -> `send_collection_email`.
 Chasing schedule (`src/core/dunning.ts`, **assumed defaults, CFO to confirm**): friendly 1-6 days overdue, firm 7-20, final 21-44, escalation 45+. Enforced in code, not just the prompt:

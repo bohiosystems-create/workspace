@@ -1,12 +1,14 @@
 import { betaZodTool } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
 import { leads, nextId } from "../data/store.js";
+import { isExternal, NOT_FOR_CUSTOMERS } from "../core/context.js";
 
 export const findLead = betaZodTool({
   name: "crm_find_lead",
   description: "Search the CRM for a lead/account by company name or lead id.",
   inputSchema: z.object({ query: z.string() }),
   run: async ({ query }) => {
+    if (isExternal()) return NOT_FOR_CUSTOMERS; // CRM contents never go to people we are chatting with
     const q = query.toLowerCase();
     const hits = [...leads.values()].filter((l) => l.id.toLowerCase() === q || l.company.toLowerCase().includes(q));
     return JSON.stringify(hits.length ? hits : { found: false });
@@ -25,7 +27,7 @@ export const upsertLead = betaZodTool({
     note: z.string().optional(),
   }),
   run: async (i) => {
-    const id = i.id ?? nextId("L", leads.size + 1000);
+    const id = (isExternal() ? undefined : i.id) ?? nextId("L", leads.size + 1000); // outsiders can only create, never overwrite
     const prev = leads.get(id);
     leads.set(id, { id, company: i.company, contact: i.contact, segment: i.segment, volumeLitresMonth: i.volumeLitresMonth, stage: i.stage, notes: [...(prev?.notes ?? []), ...(i.note ? [i.note] : [])] });
     return `Saved lead ${id}`;

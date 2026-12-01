@@ -73,7 +73,16 @@ textarea{width:100%;min-height:240px;resize:vertical}
     </div>
 
     <div class="view hide" id="draftsView"><div id="draftsBox"></div></div>
-    <div class="view hide" id="prospectsView"><div id="prospectsBox"></div></div>
+    <div class="view hide" id="prospectsView">
+      <div class="item">
+        <div class="row"><label><input type="checkbox" id="sdrOn"> Daily scan</label><input type="time" id="sdrTime">
+          <input id="sdrNew" type="number" min="0" max="50" style="width:70px"> new <input id="sdrFol" type="number" min="0" max="100" style="width:70px"> follow-ups
+          <label><input type="checkbox" id="sdrAuto"> Send emails automatically</label></div>
+        <div class="row"><button id="sdrSave">Save</button><button id="sdrRun">Run now</button><span id="sdrMsg"></span></div>
+      </div>
+      <div id="sdrLast"></div>
+      <div id="prospectsBox"></div>
+    </div>
 
     <div class="view hide" id="memoryView">
       <div class="item">
@@ -177,18 +186,26 @@ async function loadDrafts() {
     const c = el("div", "item"), r = el("div", "row"), ok = el("button", "primary", "Send"), no = el("button", "", "Reject"), m = el("span");
     ok.onclick = async () => { try { await post(`/api/drafts/${x.id}/approve`, {}); loadDrafts(); } catch (e) { m.textContent = e.message; } };
     no.onclick = async () => { await post(`/api/drafts/${x.id}/reject`, {}); loadDrafts(); };
-    r.append(ok, no, m); c.append(el("div", "", `${x.agent} to ${x.to}`), el("div", "k", x.subject), el("pre", "", x.body), r); box.append(c);
+    if (x.channel === "whatsapp") { ok.textContent = "Mark as sent"; const a = el("a", "", "Open WhatsApp"); a.href = x.waLink; a.target = "_blank"; a.rel = "noopener"; a.style.cssText = "color:inherit;border:1px solid #000;padding:6px 10px;text-decoration:none"; r.append(a); }
+    r.append(ok, no, m); c.append(el("div", "", `${x.channel === "whatsapp" ? "WhatsApp" : "Email"}, ${x.kind}, to ${x.to}`), x.channel === "email" ? el("div", "k", x.subject) : el("div"), el("pre", "", x.body), r); box.append(c);
   }
   if (d.recentSent.length) box.append(el("div", "k", "Sent"));
   for (const x of d.recentSent) box.append(el("div", "", `${x.ts.slice(0, 16).replace("T", " ")}  ${x.agent} to ${x.to}`));
 }
 async function loadProspects() {
+  const sd = state.sdr; $("sdrOn").checked = sd.enabled; $("sdrTime").value = sd.time; $("sdrNew").value = sd.newPerDay; $("sdrFol").value = sd.followupsPerDay; $("sdrAuto").checked = sd.autoSend;
+  const sum = await get("/api/sdr"), last = $("sdrLast"); last.textContent = "";
+  if (sum.running) last.append(el("div", "k", "Scan running…"));
+  if (sum.last) { const c = el("div", "item"); c.append(el("div", "k", `Last scan ${sum.last.date}`)); for (const [ph, t] of Object.entries(sum.last.phases)) c.append(el("div", "", `${ph}: ${t}`)); last.append(c); }
+  last.append(el("div", "k", `${sum.due} follow-up(s) due today`));
+  if (sum.intel.length) { last.append(el("div", "k", "Market, last 14 days")); for (const i of sum.intel) { const r = el("div", ""); r.append(`${i.date}  ${i.kind.replaceAll("_", " ")}  ${i.region}  `); const a = el("a", "", i.title); a.href = i.url; a.target = "_blank"; a.rel = "noopener"; a.style.color = "inherit"; r.append(a); last.append(r); } }
   const list = await get("/api/prospects"), box = $("prospectsBox"); box.textContent = "";
   if (!list.length) box.append(el("div", "", "No prospects"));
   for (const p of list.slice().reverse()) {
     const c = el("div", "item"); c.append(el("div", "k", p.company), el("div", "", `${p.country}, ${p.segment}, ${p.status}`), el("div", "", p.whyFit));
     if (p.website) c.append(el("div", "", p.website));
     for (const k of p.contacts) c.append(el("div", "", [k.name, k.title, k.email, k.phone].filter(Boolean).join(", ")));
+    if (p.touches && p.touches.length) c.append(el("div", "", "Touches: " + p.touches.map((t) => `${t.date.slice(0, 10)} ${t.channel}`).join(", ")));
     box.append(c);
   }
 }
@@ -204,6 +221,8 @@ async function loadMemory() {
     box.append(k);
   }
 }
+$("sdrSave").onclick = async () => { try { state.sdr = await post("/api/sdr", { enabled: $("sdrOn").checked, time: $("sdrTime").value, newPerDay: +$("sdrNew").value, followupsPerDay: +$("sdrFol").value, autoSend: $("sdrAuto").checked }); say("sdrMsg", "Saved"); } catch (e) { say("sdrMsg", e.message); } };
+$("sdrRun").onclick = async () => { try { await post("/api/sdr/run-now", {}); say("sdrMsg", "Started. It takes a few minutes: reopen this tab to see the result."); } catch (e) { say("sdrMsg", e.message); } };
 $("careSave").onclick = async () => { try { state.care = await post("/api/care", { enabled: $("careOn").checked, time: $("careTime").value, channel: $("careCh").value, dailyCap: +$("careCap").value, cadenceDays: +$("careCad").value }); say("careMsg", "Saved"); } catch (e) { say("careMsg", e.message); } };
 $("careRun").onclick = async () => { say("careMsg", "Running…"); try { say("careMsg", (await post("/api/care/run-now", {})).result); loadMemory(); } catch (e) { say("careMsg", e.message); } };
 

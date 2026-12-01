@@ -46,6 +46,7 @@ export const campaignMetrics = betaZodTool({
 });
 
 import { PRICING as P, type ContractYear } from "../knowledge/pricing.js";
+import { isExternal } from "../core/context.js";
 
 /** Pure function so it can be unit-tested and reused by any agent. */
 export function priceCheck(pricePerLitre: number, litres: number, year: ContractYear) {
@@ -67,5 +68,9 @@ export const priceCheckTool = betaZodTool({
   name: "price_check",
   description: "Check a proposed jet fuel sell price (USD/L) against MBAP's buy cost, list price and the contract-year average. Returns margin and whether it is within authority, needs approval, or must be rejected. Use for EVERY quote.",
   inputSchema: z.object({ pricePerLitre: z.number(), litres: z.number().positive(), contractYear: z.enum(["Y1", "Y2", "Y3"]) }),
-  run: async (i) => JSON.stringify(priceCheck(i.pricePerLitre, i.litres, i.contractYear)),
+  run: async (i) => {
+    const r = priceCheck(i.pricePerLitre, i.litres, i.contractYear);
+    // Customers must never see MBAP's cost, margin or negotiation floor: they only learn the verdict.
+    return JSON.stringify(isExternal() ? { status: r.status, pricePerLitre: r.pricePerLitre, listPrice: r.listPrice } : r);
+  },
 });

@@ -31,7 +31,7 @@ export async function runAgent(agent: AgentDef, session: Session, userMessage: s
 }
 
 async function runAgentInner(agent: AgentDef, session: Session, userMessage: string): Promise<AgentReply> {
-  const server = agent.webSearch ? [{ type: "web_search_20260209", name: "web_search", max_uses: 5 } as const] : [];
+  const server = agent.webSearch ? [{ type: "web_search_20260209", name: "web_search", max_uses: agent.webSearchUses ?? 5 } as const] : [];
 
   const runner = client.beta.messages.toolRunner({
     model: agent.model,

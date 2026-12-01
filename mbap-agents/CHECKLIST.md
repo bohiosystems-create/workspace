@@ -49,6 +49,16 @@
 - [ ] `FULLENRICH_DAILY_CAP` set (default 25 contacts per day)
 - [ ] Sales agent: "find 3 cargo operators in Kazakhstan and get me contacts": they appear in Prospects
 
+## 6b. Sales daily scan
+- [ ] Sales agent switched on; Prospects tab: set the time (before the daily report), new per day and follow-ups per day
+- [ ] "Send emails automatically" left OFF for the first week: every message waits in Drafts
+- [ ] Run now once; after a few minutes reopen the tab: market findings with links, new prospects, drafts
+- [ ] Open 10 drafts and read them as the prospect would: specific, true, no invented facts, no prices
+- [ ] Every market finding link opens and says what the summary says
+- [ ] WhatsApp drafts: click "Open WhatsApp", send from your own phone, press "Mark as sent"
+- [ ] Reply to one email from a test prospect address: follow-ups for that prospect stop
+- [ ] Decide the sanctions screening rule before any prospect gets a quote
+
 ## 7. WhatsApp
 - [ ] Create a feedback-request message template in Meta and wait for approval
 - [ ] `WHATSAPP_TOKEN`, `WHATSAPP_PHONE_ID`, `WHATSAPP_APP_SECRET`, `WHATSAPP_VERIFY_TOKEN`, `WHATSAPP_FEEDBACK_TEMPLATE`, `WHATSAPP_TEMPLATE_LANG` set
