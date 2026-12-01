@@ -6,6 +6,7 @@ import { replyToMessage } from "./graph.js";
 import { mailboxOf } from "./mailboxes.js";
 import { getSettings } from "./settings.js";
 import { PRICING } from "../knowledge/pricing.js";
+import { looksLikePnl } from "./pnlGuard.js";
 import { MAX_TOUCHES, FOLLOWUP_GAPS, digits, isOpen, loadProspects, recordTouch } from "./prospectStore.js";
 import type { AgentId } from "./types.js";
 
@@ -46,6 +47,7 @@ const WA_FOOTER = "\n\nReply STOP and we won't message again.";
 const LEAK = new RegExp(`${PRICING.buyCost.toFixed(3)}|buy cost|our margin|cost price|partner (fee|rate)|depot (fee|rate)`, "i");
 const content = (subject: string, body: string): string | null =>
   LEAK.test(subject + " " + body) ? "message mentions MBAP's internal cost/margin figures, which are never shared externally: rewrite without them"
+  : looksLikePnl(subject + "\n" + body) ? "the message contains P&L lines: P&Ls are issued only as Excel files (send_pnl_excel)"
   : subject.length < 3 || body.length < 20 ? "subject or body too short" : body.length > 1500 ? "message too long: keep it short" : null;
 
 export function checkSendable(a: { to: string; subject: string; body: string; kind: DraftKind }, now = new Date()): string | null {

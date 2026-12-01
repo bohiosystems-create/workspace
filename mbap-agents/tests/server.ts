@@ -92,11 +92,11 @@ assert.equal((await call("/api/chat", { session: "e3", message: "hi", agent: "ma
 assert.equal((await call("/api/agents/market-researcher", { enabled: false })).status, 200); assert.equal((await call("/api/market/run-now", {})).status, 409); assert.equal((await call("/api/agents/market-researcher", { enabled: true })).status, 200);
 // finance: P&L, sensitivity, expenses
 const fin = await (await call("/api/finance?period=2026-11")).json() as any;
-assert.deepEqual([fin.current.period, fin.prior.months.length, typeof fin.markdown, Array.isArray(fin.sensitivity.sweeps), fin.categories.includes("people")], ["2026-11", 1, "string", true, true]);
+assert.deepEqual([typeof fin.costs.opexTotal, Array.isArray(fin.sensitivity.sweeps), fin.categories.includes("people"), "current" in fin, "prior" in fin, "markdown" in fin], ["number", true, true, false, false, false], "the finance API carries no P&L figures: P&Ls are Excel files only");
 assert.equal((await call("/api/finance?period=someday")).status, 400);
 const ex = await call("/api/finance/expense", { date: "2026-11-03", category: "travel", vendor: "Airline", description: "NBO trip", amountUsd: 750, recurring: "" }); assert.equal(ex.status, 200); const exId = (await ex.json() as any).id;
 assert.equal((await call("/api/finance/expense", { date: "03/11/2026", category: "travel", vendor: "Airline", amountUsd: 5 })).status, 400); assert.equal((await call("/api/finance/expense", { date: "2026-11-03", category: "bogus", vendor: "Airline", amountUsd: 5 })).status, 400); assert.equal((await call("/api/finance/expense", { date: "2026-11-03", category: "travel", vendor: "Airline", amountUsd: 0 })).status, 400);
-assert.equal(((await (await call("/api/finance?period=2026-11")).json()) as any).current.opex.lines.find((l: any) => l.category === "travel").usd, 750);
+{ const ExcelJS = (await import("exceljs")).default, wbx = new ExcelJS.Workbook(); await wbx.xlsx.load(Buffer.from(await (await call("/api/finance/pnl.xlsx?period=2026-11")).arrayBuffer()) as any); const w = wbx.getWorksheet("P&L")!; let t: any; w.eachRow((r) => { if (r.getCell(1).value === "travel") t = (r.getCell(2).value as any).result; }); assert.equal(t, 750, "travel opex in the Excel P&L"); }
 assert.equal((await call("/api/finance/expense", { remove: exId })).status, 200); assert.equal((await call("/api/finance/expense", { remove: "EX-nope" })).status, 404);
 // plan: opex and capex forecast, capex register, budgets
 const pl = await (await call("/api/plan?months=6&growth=2&inflation=3&openingCash=50000")).json() as any;

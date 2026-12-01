@@ -5,7 +5,7 @@ import { recordUsage } from "./usage.js";
 
 export interface Mail { to: string; subject: string; body: string; html?: boolean; kind: "invoice" | "collection" | "report" | "outreach" | "onbehalf" | "care"; ref: string;
   /** Mailbox to send from (the owner's, for on-behalf mail). Defaults to MAIL_SENDER. Must be inside the app's Exchange access policy. */
-  from?: string; bcc?: string[] }
+  from?: string; bcc?: string[]; attachments?: { name: string; contentType: string; bytes: Buffer }[] }
 
 /**
  * Mail adapter. Sends through Microsoft 365 (Microsoft Graph, app-only) when configured:
@@ -39,14 +39,14 @@ export async function sendMail(m: Mail): Promise<string> {
     const res = await fetch(`https://graph.microsoft.com/v1.0/users/${encodeURIComponent(m.from ?? process.env.MAIL_SENDER!)}/sendMail`, {
       method: "POST",
       headers: { authorization: `Bearer ${await graphToken()}`, "content-type": "application/json" },
-      body: JSON.stringify({ message: { subject: m.subject, body: { contentType: m.html ? "HTML" : "Text", content: m.body }, toRecipients: [{ emailAddress: { address: m.to } }], ...(m.bcc?.length ? { bccRecipients: m.bcc.map((a) => ({ emailAddress: { address: a } })) } : {}) }, saveToSentItems: true }),
+      body: JSON.stringify({ message: { subject: m.subject, body: { contentType: m.html ? "HTML" : "Text", content: m.body }, toRecipients: [{ emailAddress: { address: m.to } }], ...(m.attachments?.length ? { attachments: m.attachments.map((a) => ({ "@odata.type": "#microsoft.graph.fileAttachment", name: a.name, contentType: a.contentType, contentBytes: a.bytes.toString("base64") })) } : {}), ...(m.bcc?.length ? { bccRecipients: m.bcc.map((a) => ({ emailAddress: { address: a } })) } : {}) }, saveToSentItems: true }),
     });
     if (res.status !== 202) throw new Error(`Microsoft Graph sendMail failed (${res.status}): ${(await res.text()).slice(0, 300)}`);
     audit({ type: "email_sent", via: "m365", id, to: m.to, kind: m.kind, ref: m.ref, subject: m.subject });
     return id;
   }
   mkdirSync(DATA_DIR(), { recursive: true });
-  appendFileSync(`${DATA_DIR()}/outbox.jsonl`, JSON.stringify({ id, ts: new Date().toISOString(), ...m }) + "\n");
+  appendFileSync(`${DATA_DIR()}/outbox.jsonl`, JSON.stringify({ id, ts: new Date().toISOString(), ...m, attachments: m.attachments?.map((a) => ({ name: a.name, bytes: a.bytes.length })) }) + "\n");
   audit({ type: "email_sent", via: "outbox-stub", id, to: m.to, kind: m.kind, ref: m.ref, subject: m.subject });
   return id;
 }

@@ -10,7 +10,8 @@ import { handleWhatsApp } from "./core/inbound.js";
 import { listDrafts, resolveDraft } from "./core/outreach.js";
 import { insights, allMemory } from "./core/memory.js";
 import { runCareIfDue } from "./core/careJobs.js";
-import { addExpense, allExpenses, analyzeCosts, baseFromActuals, pnlCompare, pnlMarkdown, removeExpense, sensitivity, ALL_CATS } from "./core/ledger.js";
+import { addExpense, allExpenses, analyzeCosts, baseFromActuals, removeExpense, sensitivity, ALL_CATS } from "./core/ledger.js";
+import { buildPnl, readExport } from "./core/pnlExcel.js";
 import { advise, costForMonth, forecast, inventory, upsertItem } from "./core/itcosts.js";
 import { itRunning, itSummary, runItIfDue } from "./core/itJobs.js";
 import { loadCatalog } from "./core/modelCatalog.js";
@@ -139,10 +140,18 @@ createServer(async (req, res) => {
       if (String(b.name ?? "").length < 3 || !(Number(b.year) >= 2025 && Number(b.year) <= 2035)) return json(res, 400, { error: "a name and a year (2025-2035) are required" });
       return json(res, 200, saveBudget(String(b.name).slice(0, 60), Number(b.year), { inflationPctAnnual: Number(b.inflationPctAnnual) || 0 }));
     }
+    if (req.method === "GET" && path === "/api/finance/pnl.xlsx") {
+      try { const f = await buildPnl(url.searchParams.get("period") || "last-month", { compare: url.searchParams.get("compare") !== "0" });
+        res.writeHead(200, { "content-type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "content-disposition": `attachment; filename="${f.file}"`, "x-file-name": f.file }); return res.end(readExport(f.file)!); }
+      catch (e) { return json(res, 400, { error: String((e as Error).message) }); }
+    }
+    const fl = /^\/api\/files\/([^/]+)$/.exec(path);
+    if (req.method === "GET" && fl) { const bytes = readExport(decodeURIComponent(fl[1])); if (!bytes) return json(res, 404, { error: "no such file" }); res.writeHead(200, { "content-type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "content-disposition": `attachment; filename="${decodeURIComponent(fl[1])}"` }); return res.end(bytes); }
     if (req.method === "GET" && path === "/api/finance") {
       const period = url.searchParams.get("period") || "last-month";
-      try { const c = pnlCompare(period), { base, source } = baseFromActuals(url.searchParams.get("baseline") || "last-quarter");
-        return json(res, 200, { period, ...c, markdown: pnlMarkdown(c.current, c.prior), costs: analyzeCosts(period), sensitivity: { source, ...sensitivity(base) }, expenses: allExpenses().slice(-60).reverse(), categories: ALL_CATS }); }
+      // No P&L figures here on purpose: P&Ls are issued only as Excel files (/api/finance/pnl.xlsx).
+      try { const { base, source } = baseFromActuals(url.searchParams.get("baseline") || "last-quarter");
+        return json(res, 200, { period, costs: analyzeCosts(period), sensitivity: { source, ...sensitivity(base) }, expenses: allExpenses().slice(-60).reverse(), categories: ALL_CATS }); }
       catch (e) { return json(res, 400, { error: String((e as Error).message) }); }
     }
     if (req.method === "POST" && path === "/api/finance/expense") {

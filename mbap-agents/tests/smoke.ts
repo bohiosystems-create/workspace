@@ -1,3 +1,4 @@
+import "./isolate.js";
 import assert from "node:assert/strict";
 import { agents } from "../src/agents/index.js";
 import { buildSystem } from "../src/core/agent.js";
@@ -40,7 +41,7 @@ assert.deepEqual([stageFor(0), stageFor(3), stageFor(7), stageFor(30), stageFor(
 assert.match(await sendCollectionEmail({ invoiceId: "INV-0001", stage: "final_reminder", subject: "s", message: "m" }), /strongest allowed stage is firm_reminder/);
 assert.match(await sendCollectionEmail({ invoiceId: "INV-0001", stage: "firm_reminder", subject: "Payment overdue", message: "Please settle." }), /^Sent firm_reminder/);
 assert.match(await sendCollectionEmail({ invoiceId: "INV-0001", stage: "friendly_reminder", subject: "s", message: "m" }), /wait at least 5 days/);
-const mail = readFileSync("data-out/outbox.jsonl", "utf8").trim().split("\n").map((l) => JSON.parse(l)).pop();
+const mail = readFileSync(process.env.MBAP_DATA_DIR + "/outbox.jsonl", "utf8").trim().split("\n").map((l) => JSON.parse(l)).pop();
 assert.equal(mail.to, "ap@demo-charter.example");
 assert.ok(mail.body.includes("USD 170,850.00") && mail.body.includes("INV-0001"));
 // 47 days overdue => escalation is queued, never emailed

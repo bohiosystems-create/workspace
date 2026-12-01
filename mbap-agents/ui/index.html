@@ -97,7 +97,7 @@ body.nomenu main{grid-template-columns:1fr}body.nomenu #agents{display:none}body
       <div id="mkLast"></div><div id="mkBox"></div>
     </div>
     <div class="view hide" id="financeView">
-      <div class="row"><input id="fnPeriod" type="text" value="last-month" style="width:170px" aria-label="Period"><button id="fnLoad">Show</button><span id="fnMsg"></span></div>
+      <div class="row"><input id="fnPeriod" type="text" value="last-month" style="width:170px" aria-label="Period"><button id="fnLoad">Show</button><button id="fnXlsx" class="primary">Download P&amp;L (Excel)</button><span id="fnMsg"></span></div>
       <div id="fnBox"></div>
       <div class="item"><div class="k">Add an expense</div>
         <div class="row"><input id="exDate" type="date"><select id="exCat"></select><input id="exVendor" type="text" placeholder="Vendor"><input id="exDesc" type="text" placeholder="Description" style="flex:1;min-width:140px"></div>
@@ -202,7 +202,7 @@ function add(text, cls) { const d = el("div", "msg " + cls, text); $("log").appe
 async function send(override) {
   const text = (override ?? $("msg").value).trim(); if (!text) return;
   $("msg").value = ""; add(text, "me"); const wait = add("…", "");
-  try { const r = await post("/api/chat", { session: sid + ":" + sel, message: text, agent: sel }); wait.textContent = r.text; await load(); if ($("speak").checked && state.voice) speak(r.text); }
+  try { const r = await post("/api/chat", { session: sid + ":" + sel, message: text, agent: sel }); wait.textContent = r.text; linkFiles(wait); await load(); if ($("speak").checked && state.voice) speak(r.text); }
   catch (e) { wait.textContent = e.message; wait.classList.add("err"); }
 }
 $("send").onclick = () => send(); $("msg").onkeydown = (e) => { if (e.key === "Enter") send(); };
@@ -256,15 +256,8 @@ const usd = (n) => (n === null || n === undefined ? "n/a" : (n < 0 ? "-$" : "$")
 async function loadFinance() {
   const box = $("fnBox"); box.textContent = ""; say("fnMsg", "");
   let d; try { d = await get("/api/finance?period=" + encodeURIComponent($("fnPeriod").value.trim() || "last-month")); } catch (e) { say("fnMsg", e.message); return; }
-  const c = d.current, p = d.prior, pc = (x) => (x === null ? "n/a" : (x > 0 ? "+" : "") + x + "%");
   if (!$("exCat").options.length) for (const k of d.categories) { const o = el("option", "", k); o.value = k; $("exCat").append(o); }
-  const t = el("div", "item"); t.append(el("div", "k", `P&L ${c.period}   vs ${p.period}`));
-  const row = (n, a, b) => t.append(el("div", "", `${n.padEnd(34, " ")} ${String(a).padStart(12)} ${String(b).padStart(12)}`));
-  t.style.fontFamily = "ui-monospace,Menlo,monospace"; t.style.whiteSpace = "pre";
-  row("Litres", c.litres.toLocaleString("en-US"), p.litres.toLocaleString("en-US")); row("Revenue", usd(c.revenue), usd(p.revenue)); row(`COGS (${c.cogs.basis})`, usd(-c.cogs.total), usd(-p.cogs.total)); row("Gross profit", usd(c.grossProfit), usd(p.grossProfit));
-  for (const l of c.opex.lines) row("  " + l.category, usd(-l.usd), usd(-(p.opex.lines.find((x) => x.category === l.category)?.usd ?? 0))); row("EBITDA", usd(c.ebitda), usd(p.ebitda));
-  box.append(t); box.append(el("div", "", `Gross margin ${c.grossMarginPct ?? "n/a"}%, EBITDA margin ${c.ebitdaMarginPct ?? "n/a"}%, EBITDA per litre ${c.ebitdaPerLitre ?? "n/a"}. EBITDA change ${pc(d.change.ebitda.pct)}. Receivables over 45 days overdue ${usd(c.receivablesAtRisk)}.`));
-  for (const n of c.notes) box.append(el("div", "", "Note: " + n));
+  box.append(el("div", "", "P&Ls are issued only as Excel files: use the download button above, or ask the CFO in chat."));
   const s = d.sensitivity, be = s.breakEven, sw = s.sweeps[0].rows; const si = el("div", "item"); si.append(el("div", "k", `Price sensitivity (baseline: ${s.source})`), el("div", "", `Base ${s.base.litresPerMonth.toLocaleString("en-US", { maximumFractionDigits: 0 })} L/month at ${s.base.sellPerLitre}/L, cost ${s.base.buyPerLitre.toFixed(3)}/L: EBITDA ${usd(s.base.ebitda)} per month. Break-even sell price ${be.sellPricePerLitreForEbitdaZero}/L (cushion ${be.pricePointCushionVsNow}/L).`));
   for (const r of sw) si.append(el("div", "", `sell price ${r.change > 0 ? "+" : ""}${r.change}/L: EBITDA ${usd(r.ebitda)} (${r.deltaEbitda >= 0 ? "+" : ""}${usd(r.deltaEbitda)})`)); box.append(si);
   const co = d.costs; const ci = el("div", "item"); ci.append(el("div", "k", `Operating costs ${usd(co.opexTotal)}${co.opexPerLitre !== null ? `, ${co.opexPerLitre}/L` : ""}`));
@@ -272,6 +265,14 @@ async function loadFinance() {
   if (d.expenses.length) { box.append(el("div", "k", "Recent expenses")); for (const e of d.expenses.slice(0, 15)) { const r = el("div", "row"), b = el("button", "", "Remove"); b.onclick = async () => { await post("/api/finance/expense", { remove: e.id }); loadFinance(); }; r.append(`${e.date}  ${e.category}  ${e.vendor}  ${usd(e.amountUsd)}${e.recurring ? " " + e.recurring : ""}`, b); box.append(r); } }
 }
 $("fnLoad").onclick = loadFinance;
+async function download(path, fallback) { const r = await api(path), blob = await r.blob(), a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = (r.headers.get("x-file-name") || fallback); document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); }
+$("fnXlsx").onclick = async () => { say("fnMsg", "Preparing…"); try { await download("/api/finance/pnl.xlsx?period=" + encodeURIComponent($("fnPeriod").value.trim() || "last-month"), "pnl.xlsx"); say("fnMsg", "Downloaded"); } catch (e) { say("fnMsg", e.message); } };
+// An Excel file named in a reply (pnl-....xlsx) becomes a download button.
+function linkFiles(node) {
+  const re = /\bpnl-[A-Za-z0-9._-]{3,80}\.xlsx\b/g, text = node.textContent; if (!re.test(text)) return; re.lastIndex = 0; node.textContent = ""; let last = 0, m;
+  while ((m = re.exec(text))) { node.append(text.slice(last, m.index)); const b = el("button", "", "Download " + m[0]), name = m[0]; b.onclick = () => download("/api/files/" + encodeURIComponent(name), name).catch((e) => alert(e.message)); node.append(b); last = m.index + name.length; }
+  node.append(text.slice(last));
+}
 $("exAdd").onclick = async () => { try { await post("/api/finance/expense", { date: $("exDate").value, category: $("exCat").value, vendor: $("exVendor").value, description: $("exDesc").value, amountUsd: +$("exAmt").value, recurring: $("exRec").value }); say("exMsg", "Added"); $("exVendor").value = $("exDesc").value = $("exAmt").value = ""; loadFinance(); } catch (e) { say("exMsg", e.message); } };
 async function loadPlan() {
   const box = $("plBox"); box.textContent = ""; say("plMsg", "");

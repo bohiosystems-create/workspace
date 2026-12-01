@@ -49,6 +49,9 @@ assert.equal(L.pnl("2026-Q4", NOW).revenue, 172200 + 92000);
 // actual purchase invoices replace standard cost
 const a1 = E({ date: "2026-11-15", category: "cogs_fuel", vendor: "Partner", amountUsd: 150000 }), a2 = E({ date: "2026-11-15", category: "cogs_depot", vendor: "Depot", amountUsd: 4000 });
 const act = L.pnl("2026-11", NOW); assert.deepEqual([act.cogs.basis, act.cogs.total, act.grossProfit, act.ebitda], ["actual", 154000, 18200, 13800]); assert.ok(!act.notes.some((n) => /standard cost/.test(n)));
+// partial purchase invoices: COGS is decided month by month (Oct has no purchase entries so it stays at standard cost, Nov is actual, Dec has no sales)
+const q4 = L.pnl("2026-Q4", NOW); assert.equal(q4.cogs.basis, "mixed"); assert.deepEqual([q4.cogs.standard.partner, q4.cogs.standard.depot, q4.cogs.actualByCategory.cogs_fuel, q4.cogs.actualByCategory.cogs_depot], [87200, 2400, 150000, 4000]); assert.equal(q4.cogs.total, 243600);
+assert.ok(q4.notes.some((n) => /actual purchase invoices for 1 of 3 months/.test(n)), "a partially-recorded quarter says so"); assert.equal(q4.revenue, 172200 + 92000);
 L.removeExpense(a1.id); L.removeExpense(a2.id); assert.equal(L.pnl("2026-11", NOW).cogs.basis, "standard cost");
 // measured cost of the agents flows into opex (same numbers as the IT manager)
 recordUsage({ type: "llm", agent: "cfo", model: "m", qty: 1, costUsd: 5, ts: "2026-11-15T10:00:00Z" }); recordUsage({ type: "llm", agent: "cfo", model: "m", qty: 1, costUsd: 2.5, ts: "2026-11-16T10:00:00Z" });
@@ -59,7 +62,7 @@ invoices.set("OLD", { ...invoices.get("I1")!, id: "OLD", due: "2026-09-01", stat
 const empty = L.pnl("2025-01", NOW); assert.deepEqual([empty.revenue, empty.ebitda === 0 ? 0 : empty.ebitda], [0, 0].map((x, i) => (i === 0 ? 0 : empty.ebitda))); assert.ok(empty.notes.some((n) => /No invoices/.test(n)));
 // comparison + markdown
 const cmp = L.pnlCompare("2026-11", NOW); assert.equal(cmp.prior.period, "prior 1 month(s)"); assert.deepEqual([cmp.change.revenue.abs, cmp.change.revenue.pct], [80200, 87.2]); assert.equal(cmp.change.litres.abs, 70000);
-const md = L.pnlMarkdown(cmp.current, cmp.prior); assert.ok(md.includes("# P&L 2026-11") && md.includes("| EBITDA |") && md.includes("COGS (standard cost)") && md.includes("Note: COGS is at standard cost"));
+assert.equal((L as any).pnlMarkdown, undefined, "there is no text renderer for P&Ls any more: they are issued only as Excel files");
 
 // ---- sensitivity (hand-computed)
 const B = { litresPerMonth: 100000, sellPerLitre: 1.15, buyPerLitre: 1.12, opexPerMonth: 2000, creditDays: 30, costOfCapitalPct: 8, elasticity: 0 };
@@ -89,8 +92,8 @@ assert.equal(L.cutImpact("2026-11", [{ category: "agents_and_infrastructure (mea
 // ---- tools: staff only; ledger changes owner only; schemas strict
 const as = (kind: "internal" | "external" | "system", fn: () => Promise<any>) => runCtx.run({ session: { id: "t", actor: { kind }, history: [] }, agentId: "cfo", userMessage: "x" }, fn);
 const run = (t: any, i: any) => t.run(i);
-const g = JSON.parse(await as("internal", () => run(F.generatePnlTool, { period: "2026-11", compare: true }))); assert.equal(g.current.revenue, 172200); assert.ok(g.markdown.includes("# P&L 2026-11"));
-assert.equal(JSON.parse(await as("system", () => run(F.generatePnlTool, { period: "2026-11", compare: false }))).pnl.ebitda, withIt.ebitda);
+const g = JSON.parse(await as("internal", () => run(F.generatePnlTool, { period: "2026-11", compare: true }))); assert.match(g.file, /^pnl-2026-11-[0-9a-f]{6}\.xlsx$/); assert.equal(g.headline.revenue, 172200); assert.equal(g.headline.ebitda, withIt.ebitda); assert.ok(!("markdown" in g) && !("current" in g) && !("pnl" in g), "the tool returns a file and a headline, never P&L lines");
+assert.equal(JSON.parse(await as("system", () => run(F.generatePnlTool, { period: "2026-11", compare: false }))).headline.ebitda, withIt.ebitda);
 assert.match(await as("internal", () => run(F.generatePnlTool, { period: "someday" })), /^Error: unknown period/);
 for (const [t, i] of [[F.generatePnlTool, { period: "2026-11" }], [F.runSensitivityTool, {}], [F.analyzeCostsTool, { period: "2026-11" }], [F.costCutImpactTool, { period: "2026-11", cuts: [{ category: "travel", cutPct: 10 }] }], [F.listExpensesTool, {}]] as any[]) assert.match(await as("external", () => run(t, i)), /REFUSED/, t.name);
 const ss = JSON.parse(await as("internal", () => run(F.runSensitivityTool, { fromPeriod: "2026-11", elasticity: -1.5, priceDeltas: [-0.01, 0.01] }))); assert.match(ss.baselineSource, /actuals for 2026-11/); assert.equal(ss.base.elasticity, -1.5); assert.deepEqual(ss.sweeps[0].rows.map((r: any) => r.change), [-0.01, 0.01]);

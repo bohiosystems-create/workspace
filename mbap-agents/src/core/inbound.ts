@@ -5,7 +5,8 @@ import { getSession } from "./sessions.js";
 import { getSettings } from "./settings.js";
 import { sendMail, graphToken, graphConfigured } from "./mail.js";
 import { mailboxOf, pollTargets } from "./mailboxes.js";
-import { sendWhatsAppText, digits, fetchMedia } from "./whatsapp.js";
+import { sendWhatsAppText, sendWhatsAppDocument, digits, fetchMedia } from "./whatsapp.js";
+import { FILE_TOKEN, readExport } from "./pnlExcel.js";
 import { agentForLine, chunk, isOwnerNumber, PRIVATE_AGENTS } from "./lines.js";
 import { speechToText, voiceEnabled } from "./voice.js";
 import { activeThread, updateMemory } from "./memory.js";
@@ -52,7 +53,10 @@ export async function handleWhatsApp(from: string, text: string, msgId: string, 
   if (lineDef && owner) { // the owner talking to their agent: full powers, same as the control panel
     const session = getSession(`wa-owner:${lineDef.id}:${digits(from)}`, { kind: "internal" });
     const out = await run(lineDef, session, message);
-    return void (await reply(out.text || "(no reply)"));
+    // An Excel P&L named in the reply is delivered as a WhatsApp document, not as text.
+    const names = [...new Set(out.text.match(FILE_TOKEN) ?? [])], text = out.text.replace(FILE_TOKEN, "(attached)");
+    for (const n of names) { const bytes = readExport(n); if (bytes) await sendWhatsAppDocument(from, bytes, n, n, phoneId); else await reply(`I could not find ${n}.`); }
+    return void (await reply(text.trim() || (names.length ? "Here is the file." : "(no reply)")));
   }
 
   // everyone else: a customer or prospect (restricted tools)

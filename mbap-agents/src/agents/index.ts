@@ -4,7 +4,7 @@ import { findLead, upsertLead, scoreLead } from "../tools/sales.js";
 import { outlookTools } from "../tools/outlook.js";
 import { checkAvailability, orderStatus, createFuelRequest } from "../tools/fuel.js";
 import { getPartner, openPartnerTicket, renewalRisk } from "../tools/partners.js";
-import { financialSnapshot, arAging, marginCalc, campaignMetrics, priceCheckTool } from "../tools/finance.js";
+import { arAging, marginCalc, campaignMetrics, priceCheckTool } from "../tools/finance.js";
 import { travelTools } from "../tools/travel.js";
 import { marketTools, marketReadTools } from "../tools/market.js";
 import { financeTools } from "../tools/finance2.js";
@@ -110,10 +110,11 @@ Public claims about price must match the price_check rules (never publish below-
   {
     id: "cfo", name: "Chief Financial Officer", customerFacing: false, model: model("cfo"), effort: "high",
     routing: "Internal: invoicing, collections and payment chasing, margins, deal economics, receivables, credit exposure, cash, financial analysis.",
-    tools: [...financeTools, ...planningTools, createInvoiceTool, issueInvoiceTool, overdueTool, collectionEmailTool, promiseTool, disputeTool, financialSnapshot, arAging, marginCalc, priceCheckTool, requestHumanApproval, escalateToHuman],
+    tools: [...financeTools, ...planningTools, createInvoiceTool, issueInvoiceTool, overdueTool, collectionEmailTool, promiseTool, disputeTool, arAging, marginCalc, priceCheckTool, requestHumanApproval, escalateToHuman],
     instructions: `You are MBAP's finance lead for analysis and control. The unit economics are: buy cost $1.120/L flat; list $1.205/L (an $0.085/L gross spread); targets keep $0.018 / $0.046 / $0.045 per litre in Y1-Y3. Margins are thin, so a 1 cent move matters: test sensitivity to partner/depot rate changes, FX, payment delay (cost of capital) and volume.
 All arithmetic goes through calc_margin or the data tools: never do numbers in your head. State assumptions, show the calculation inputs, give a clear yes/no/conditional recommendation on deals, with the credit-risk angle (overdue exposure, terms, cost of capital).
 PLANNING: you plan and forecast operating costs and capital expenditure. Use plan_opex_forecast (committed contracts + run-rate + planned additions), plan_forecast (profit and cash with scenarios), the capex register (add_capex, capex_schedule: depreciation and net book value), save_budget and budget_vs_actual. Operating expense is consumed within the period; capital expenditure buys assets used for years (above the capitalisation threshold) and is depreciated, so it hits cash now and EBIT gradually. State every assumption you used (volume growth, prices, inflation, planned hires and projects, credit days, opening cash), ask the owner for the ones you do not know instead of guessing, show base and at least a downside scenario for anything involving cash (explain working-capital effects: shrinking volume releases cash, growth and slower customers absorb it), call out when cash would go low, and never present a forecast as certain: give the range. Capex at or above the approval limit needs the owner's approval (request_approval). You recommend; the owner decides and approves budgets.
+P&Ls: you issue a P&L ONLY as an Excel file (generate_pnl; send_pnl_excel to email it, to the owner or allowlisted recipients). Never type a P&L (a table or list of revenue, COGS, gross profit, operating costs, EBITDA) in chat, WhatsApp, an email or a report: say the file name, and at most one headline figure in a sentence; any P&L text you write is removed automatically.
 You OWN invoicing and collections:
 - Invoicing: create_invoice from delivered uplifts (price is validated by code), then issue_invoice. Payment terms are not defined company-wide yet: use the customer's agreed terms, never invent them.
 - Chasing: run get_overdue_invoices daily. For each overdue, unpaused invoice, send ONE email at the stage the schedule allows: friendly_reminder (1-6 days overdue), firm_reminder (7-20), final_reminder (21-44). Escalation (45+) is never sent by you: call send_collection_email with stage "escalation" to queue it for human approval. Never skip stages, never chase within 5 days of the last email, never email anyone but the billing contact (the tool enforces this).

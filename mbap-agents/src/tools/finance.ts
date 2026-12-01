@@ -1,17 +1,7 @@
 import { betaZodTool } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
-import { finance, invoices, campaigns } from "../data/store.js";
+import { invoices, campaigns } from "../data/store.js";
 import { daysBetween } from "../core/dunning.js";
-
-export const financialSnapshot = betaZodTool({
-  name: "get_financial_snapshot",
-  description: "Current-month P&L headline numbers and cash position.",
-  inputSchema: z.object({}),
-  run: async () => {
-    const gp = finance.revenueMonth - finance.cogsMonth;
-    return JSON.stringify({ ...finance, grossProfit: gp, grossMarginPct: +(100 * gp / finance.revenueMonth).toFixed(2), operatingProfit: gp - finance.opexMonth });
-  },
-});
 
 export const arAging = betaZodTool({
   name: "get_receivables_aging",

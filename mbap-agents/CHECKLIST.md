@@ -69,6 +69,8 @@
 - [ ] Finance tab: add your real expenses (payroll, rent, insurance, travel, marketing, professional fees) with category and recurring (monthly or annual). Remove the demo invoices (see section 8) or the P&L will include them
 - [ ] Add your actual partner and depot invoices as `cogs_fuel`, `cogs_logistics`, `cogs_depot` entries: without them COGS is standard cost ($1.120/L) and margins are only approximate
 - [ ] Compare the P&L for a month you know (revenue, litres, gross profit) with your accounting: differences mean invoices or expenses are missing
+- [ ] P&Ls come only as Excel: open the downloaded workbook for that month, check the Invoices and Ledger sheets against your accounting and the Assumptions sheet (standard cost per litre)
+- [ ] Set `PNL_RECIPIENTS` (comma-separated emails) if the CFO may send the workbook to anyone besides you, then ask "email me the P&L for November" and confirm the attachment arrives (email and WhatsApp document delivery are tested only against mocks)
 - [ ] Chat with the CFO: "P&L for November against October", "what if we cut our price by 2 cents and lose 5% volume?", "what happens if the partner raises its fee by 1 cent?", "where can we cut costs?": answers come from the tools and show the numbers
 - [ ] Give the CFO your volume-response assumption (price elasticity). Default is zero (volume ignores price), which flatters price cuts
 - [ ] Decide whether to connect your accounting system (Xero, QuickBooks, Zoho): until then the ledger is only as complete as what is entered

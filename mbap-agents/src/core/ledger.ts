@@ -50,7 +50,7 @@ const r2 = (n: number) => +n.toFixed(2) || 0, r4 = (n: number) => +n.toFixed(4) 
 
 export interface Pnl {
   period: string; months: string[]; litres: number; invoices: number; revenue: number; avgPriceUsdPerLitre: number | null;
-  cogs: { basis: "actual" | "standard cost"; lines: { name: string; usd: number }[]; total: number };
+  cogs: { basis: "actual" | "standard cost" | "mixed"; lines: { name: string; usd: number }[]; total: number; actualByCategory: Record<string, number>; standard: { partner: number; depot: number } };
   grossProfit: number; grossMarginPct: number | null; grossPerLitre: number | null;
   opex: { lines: { category: string; usd: number; pctRevenue: number | null }[]; total: number };
   ebitda: number; ebitdaMarginPct: number | null; ebitdaPerLitre: number | null; receivablesAtRisk: number; notes: string[];
@@ -59,10 +59,20 @@ export function pnl(spec: string | Period, now = new Date()): Pnl {
   const p = typeof spec === "string" ? parsePeriod(spec, now) : spec, set = new Set(p.months), notes: string[] = [];
   const inv = [...invoices.values()].filter((v) => v.status !== "draft" && v.issued && set.has(v.issued.slice(0, 7)) && v.currency === "USD");
   const revenue = r2(inv.reduce((t, v) => t + v.amount, 0)), litres = inv.reduce((t, v) => t + v.litres, 0);
-  const ex = p.months.flatMap(monthExpenses), cogsActual = ex.filter((e) => (COGS_CATS as readonly string[]).includes(e.category));
-  let cogs: Pnl["cogs"];
-  if (cogsActual.length) { const by = new Map<string, number>(); for (const e of cogsActual) by.set(e.category, (by.get(e.category) ?? 0) + e.monthUsd); cogs = { basis: "actual", lines: [...by].map(([name, usd]) => ({ name, usd: r2(usd) })), total: r2([...by.values()].reduce((a, b) => a + b, 0)) }; }
-  else { const a = litres * PRICING.partner.price, b = litres * PRICING.depotIntoPlane; cogs = { basis: "standard cost", lines: [{ name: `partner fuel and logistics (${PRICING.partner.price}/L)`, usd: r2(a) }, { name: `airport depot and into-plane (${PRICING.depotIntoPlane}/L)`, usd: r2(b) }], total: r2(a + b) }; notes.push("COGS is at standard cost (no purchase invoices recorded): record actual partner and depot invoices for exact margins."); }
+  const ex = p.months.flatMap(monthExpenses);
+  // COGS is decided MONTH BY MONTH: actual purchase entries where the month has any, standard cost on that month's litres where it has none.
+  const litresBy = new Map<string, number>(); for (const v of inv) litresBy.set(v.issued!.slice(0, 7), (litresBy.get(v.issued!.slice(0, 7)) ?? 0) + v.litres);
+  const actBy = new Map<string, number>(); let stdP = 0, stdD = 0, actMonths = 0;
+  for (const m of p.months) {
+    const cx = monthExpenses(m).filter((e) => (COGS_CATS as readonly string[]).includes(e.category));
+    if (cx.length) { actMonths++; for (const e of cx) actBy.set(e.category, (actBy.get(e.category) ?? 0) + e.monthUsd); }
+    else { const l = litresBy.get(m) ?? 0; stdP += l * PRICING.partner.price; stdD += l * PRICING.depotIntoPlane; }
+  }
+  const basis: Pnl["cogs"]["basis"] = actMonths === 0 ? "standard cost" : actMonths === p.months.length ? "actual" : "mixed";
+  const cogsLines = [...[...actBy].map(([name, usd]) => ({ name, usd: r2(usd) })), ...(stdP + stdD > 0 ? [{ name: `partner fuel and logistics (${PRICING.partner.price}/L, standard cost)`, usd: r2(stdP) }, { name: `airport depot and into-plane (${PRICING.depotIntoPlane}/L, standard cost)`, usd: r2(stdD) }] : [])];
+  const cogs: Pnl["cogs"] = { basis, lines: cogsLines, total: r2([...actBy.values()].reduce((a, b) => a + b, 0) + stdP + stdD), actualByCategory: Object.fromEntries([...actBy].map(([k, v]) => [k, r2(v)])), standard: { partner: r2(stdP), depot: r2(stdD) } };
+  if (basis === "standard cost") notes.push("COGS is at standard cost (no purchase invoices recorded): record actual partner and depot invoices for exact margins.");
+  if (basis === "mixed") notes.push(`COGS uses actual purchase invoices for ${actMonths} of ${p.months.length} months and standard cost for the rest: record the missing purchase invoices for exact margins.`);
   const by = new Map<string, number>();
   for (const e of ex) if (!(COGS_CATS as readonly string[]).includes(e.category)) by.set(e.category, (by.get(e.category) ?? 0) + e.monthUsd);
   let unpricedIt = false; let agentsInfra = 0; for (const m of p.months) { const c = costForMonth(m); agentsInfra += c.totalUsd; if (c.unpriced.length) unpricedIt = true; }
@@ -78,15 +88,6 @@ export function pnlCompare(spec: string, now = new Date()) {
   const d = (a: number, b: number) => ({ abs: r2(a - b), pct: b ? +(100 * (a - b) / Math.abs(b)).toFixed(1) : null });
   return { current: cur, prior: prev, change: { revenue: d(cur.revenue, prev.revenue), litres: d(cur.litres, prev.litres), grossProfit: d(cur.grossProfit, prev.grossProfit), opex: d(cur.opex.total, prev.opex.total), ebitda: d(cur.ebitda, prev.ebitda) } };
 }
-const money = (n: number) => (n < 0 ? "-" : "") + "$" + Math.abs(n).toLocaleString("en-US", { maximumFractionDigits: 0 });
-export function pnlMarkdown(x: Pnl, prior?: Pnl): string {
-  const col = (cur: string, pr?: string) => (prior ? `| ${cur} | ${pr} |` : `| ${cur} |`), head = prior ? "| | " + x.period + " | " + prior.period + " |\n|---|---|---|" : "| | " + x.period + " |\n|---|---|";
-  const row = (name: string, a: number, b?: number, fmt: (n: number) => string = money) => `| ${name} ${col(fmt(a), b === undefined ? "" : fmt(b))}`;
-  return [`# P&L ${x.period}`, "", head, row("Litres", x.litres, prior?.litres, (n) => n.toLocaleString("en-US")), row("Revenue", x.revenue, prior?.revenue), row(`COGS (${x.cogs.basis})`, -x.cogs.total, prior ? -prior.cogs.total : undefined), row("Gross profit", x.grossProfit, prior?.grossProfit),
-    ...x.opex.lines.map((l) => row(`  ${l.category}`, -l.usd, prior ? -(prior.opex.lines.find((p) => p.category === l.category)?.usd ?? 0) : undefined)), row("EBITDA", x.ebitda, prior?.ebitda),
-    "", `Gross margin ${x.grossMarginPct ?? "n/a"}%, EBITDA margin ${x.ebitdaMarginPct ?? "n/a"}%, per litre: gross ${x.grossPerLitre ?? "n/a"}, EBITDA ${x.ebitdaPerLitre ?? "n/a"}. Receivables over 45 days overdue: ${money(x.receivablesAtRisk)}.`, ...x.notes.map((n) => `Note: ${n}`)].join("\n");
-}
-
 // ---- price sensitivity
 export interface Base { litresPerMonth: number; sellPerLitre: number; buyPerLitre: number; opexPerMonth: number; creditDays: number; costOfCapitalPct: number; elasticity: number }
 export interface Delta { price?: number; buy?: number; litresPct?: number; creditDays?: number; opexPct?: number }

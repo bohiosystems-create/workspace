@@ -66,3 +66,20 @@ export async function fetchMedia(mediaId: string): Promise<{ data: Buffer; mime:
   if (!bin.ok) throw new Error(`media download failed (${bin.status})`);
   return { data: Buffer.from(await bin.arrayBuffer()), mime: mime_type };
 }
+
+/** Send a file (an Excel P&L) as a WhatsApp document: upload the media, then message it. */
+export async function sendWhatsAppDocument(to: string, bytes: Buffer, filename: string, caption: string, phoneId?: string): Promise<string> {
+  const from = phoneId ?? process.env.WHATSAPP_PHONE_ID, id = `WA-${Date.now().toString(36)}`;
+  recordUsage({ type: "whatsapp_text", qty: 1 });
+  if (!waConfigured()) {
+    mkdirSync(DATA_DIR(), { recursive: true });
+    appendFileSync(`${DATA_DIR()}/wa-outbox.jsonl`, JSON.stringify({ id, ts: new Date().toISOString(), line: from, to: digits(to), type: "document", filename, bytes: bytes.length, caption }) + "\n");
+    audit({ type: "whatsapp_sent", via: "outbox-stub", id, to: digits(to), label: "document" }); return id;
+  }
+  const v = process.env.WHATSAPP_API_VERSION ?? "v23.0", h = { authorization: `Bearer ${process.env.WHATSAPP_TOKEN}` };
+  const fd = new FormData(); fd.append("messaging_product", "whatsapp"); fd.append("type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"); fd.append("file", new Blob([new Uint8Array(bytes)], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }), filename);
+  const up = await fetch(`https://graph.facebook.com/${v}/${from}/media`, { method: "POST", headers: h, body: fd });
+  if (!up.ok) throw new Error(`WhatsApp media upload failed (${up.status})`);
+  const mediaId = ((await up.json()) as { id: string }).id;
+  return post({ to: digits(to), type: "document", document: { id: mediaId, filename, caption: caption.slice(0, 1000) } }, "document", phoneId);
+}
