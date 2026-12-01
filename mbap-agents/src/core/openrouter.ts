@@ -1,6 +1,7 @@
 import { audit } from "./audit.js";
 import { ctx } from "./context.js";
 import { ROUTER_MODEL } from "./models.js";
+import { recordUsage } from "./usage.js";
 import type { AgentDef, Session } from "./types.js";
 
 /**
@@ -17,7 +18,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 type ToolCall = { id: string; type: "function"; function: { name: string; arguments: string } };
 type Msg = { role: "system" | "user" | "assistant" | "tool"; content: unknown; tool_calls?: ToolCall[]; tool_call_id?: string; reasoning_details?: unknown };
 
-export interface OrReply { text: string; model: string; stopReason: string; usage: { input: number; output: number; cacheRead: number }; costUsd?: number }
+export interface OrReply { text: string; model: string; stopReason: string; usage: { input: number; output: number; cacheRead: number }; costUsd?: number; searches?: number }
 
 async function post(body: Record<string, unknown>): Promise<any> {
   const key = process.env.OPENROUTER_API_KEY;
@@ -59,7 +60,7 @@ export async function runOpenRouter(agent: AgentDef, system: string, history: Se
   if (agent.webSearch) { const n = agent.webSearchUses ?? 5; tools.push({ type: "openrouter:web_search", parameters: { max_results: 5, max_total_results: n * 5 } }); }
   const sys: Msg = { role: "system", content: agent.model.startsWith("anthropic/") ? [{ type: "text", text: system, cache_control: { type: "ephemeral" } }] : system };
   const messages: Msg[] = [sys, ...history, { role: "user", content: userMessage }];
-  const u = { input: 0, output: 0, cacheRead: 0 }; let cost = 0, served = agent.model;
+  const u = { input: 0, output: 0, cacheRead: 0 }; let cost = 0, searches = 0, served = agent.model, priced = true;
 
   for (let step = 0; step < 12; step++) {
     const r = await post({
@@ -68,11 +69,11 @@ export async function runOpenRouter(agent: AgentDef, system: string, history: Se
     });
     const ch = r.choices?.[0]; if (!ch?.message) throw new Error("OpenRouter returned no message");
     served = r.model ?? served;
-    u.input += r.usage?.prompt_tokens ?? 0; u.output += r.usage?.completion_tokens ?? 0; u.cacheRead += r.usage?.prompt_tokens_details?.cached_tokens ?? 0; cost += r.usage?.cost ?? 0;
+    u.input += r.usage?.prompt_tokens ?? 0; u.output += r.usage?.completion_tokens ?? 0; u.cacheRead += r.usage?.prompt_tokens_details?.cached_tokens ?? 0; if (typeof r.usage?.cost === "number") cost += r.usage.cost; else priced = false; searches += r.usage?.server_tool_use_details?.web_search_requests ?? 0;
     const m = ch.message, calls: ToolCall[] = m.tool_calls ?? [];
     if (!calls.length) {
       const fin = ch.finish_reason;
-      return { text: textOf(m.content).trim(), model: served, usage: u, costUsd: cost || undefined, stopReason: fin === "content_filter" ? "refusal" : fin === "length" ? "max_tokens" : "end_turn" };
+      return { text: textOf(m.content).trim(), model: served, usage: u, costUsd: priced ? cost : undefined, searches, stopReason: fin === "content_filter" ? "refusal" : fin === "length" ? "max_tokens" : "end_turn" };
     }
     messages.push({ role: "assistant", content: m.content ?? null, tool_calls: calls, ...(m.reasoning_details ? { reasoning_details: m.reasoning_details } : {}) });
     const results = await Promise.all(calls.map(async (c): Promise<Msg> => {
@@ -90,11 +91,12 @@ export async function runOpenRouter(agent: AgentDef, system: string, history: Se
     }));
     messages.push(...results);
   }
-  return { text: "I could not finish this within the step limit. A colleague will follow up.", model: served, usage: u, costUsd: cost || undefined, stopReason: "max_iterations" };
+  return { text: "I could not finish this within the step limit. A colleague will follow up.", model: served, usage: u, costUsd: priced ? cost : undefined, searches, stopReason: "max_iterations" };
 }
 
 export async function routeWithOpenRouter(menu: string, message: string): Promise<string> {
   const r = await post({ ...modelFields(ROUTER_MODEL()), max_tokens: 300, reasoning: { effort: "low" }, provider: providerPrefs(),
     messages: [{ role: "system", content: `Route the inbound message to exactly one agent. Reply with ONLY the agent id.\n${menu}` }, { role: "user", content: message }] });
+  recordUsage({ type: "llm", agent: "router", model: r.model ?? ROUTER_MODEL(), qty: 1, costUsd: typeof r.usage?.cost === "number" ? r.usage.cost : undefined, inTok: r.usage?.prompt_tokens, outTok: r.usage?.completion_tokens });
   return textOf(r.choices?.[0]?.message?.content).trim();
 }

@@ -2,6 +2,7 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import { appendFileSync, mkdirSync } from "node:fs";
 import { audit } from "./audit.js";
 import { DATA_DIR } from "./persist.js";
+import { recordUsage } from "./usage.js";
 
 /**
  * WhatsApp Business Cloud API adapter (Meta). Env: WHATSAPP_TOKEN, WHATSAPP_PHONE_ID, WHATSAPP_APP_SECRET (webhook signature),
@@ -13,6 +14,7 @@ export const digits = (n: string) => n.replace(/\D/g, "");
 
 async function post(payload: Record<string, unknown>, label: string, phoneId?: string): Promise<string> {
   const from = phoneId ?? process.env.WHATSAPP_PHONE_ID;
+  recordUsage({ type: label === "template" ? "whatsapp_template" : "whatsapp_text", qty: 1 });
   const id = `WA-${Date.now().toString(36)}`;
   if (!waConfigured()) {
     mkdirSync(DATA_DIR(), { recursive: true });

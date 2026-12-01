@@ -5,6 +5,8 @@ import { companyProfile } from "../knowledge/profile.js";
 import { runCtx } from "./context.js";
 import { provider, ROUTER_MODEL } from "./models.js";
 import { routeWithOpenRouter, runOpenRouter } from "./openrouter.js";
+import { recordUsage } from "./usage.js";
+import { estimateCost } from "./modelCatalog.js";
 
 let _client: Anthropic | null = null;
 const client = () => (_client ??= new Anthropic()); // direct-Anthropic path only; credentials from ANTHROPIC_API_KEY
@@ -36,6 +38,7 @@ export async function runAgent(agent: AgentDef, session: Session, userMessage: s
 async function runAgentViaOpenRouter(agent: AgentDef, session: Session, userMessage: string): Promise<AgentReply> {
   const r = await runOpenRouter(agent, buildSystem(agent), session.history, userMessage);
   audit({ type: "reply", agent: agent.id, session: session.id, model: r.model, stop: r.stopReason, via: "openrouter", cost: r.costUsd });
+  recordUsage({ type: "llm", agent: agent.id, model: r.model, qty: 1, costUsd: r.costUsd ?? estimateCost(r.model, r.usage.input, r.usage.output), est: r.costUsd === undefined || undefined, inTok: r.usage.input, outTok: r.usage.output, cacheRead: r.usage.cacheRead, searches: r.searches });
   session.history.push({ role: "user", content: userMessage }, { role: "assistant", content: r.text });
   return { text: r.stopReason === "refusal" ? "I can't help with that here. A team member will follow up." : r.text, agent: agent.id, model: r.model, stopReason: r.stopReason, usage: r.usage };
 }
@@ -62,6 +65,7 @@ async function runAgentInner(agent: AgentDef, session: Session, userMessage: str
   const final = await runner;
   const text = final.content.flatMap((b) => (b.type === "text" ? [b.text] : [])).join("\n").trim();
 
+  recordUsage({ type: "llm", agent: agent.id, model: final.model, qty: 1, costUsd: estimateCost(final.model, final.usage.input_tokens, final.usage.output_tokens), est: true, inTok: final.usage.input_tokens, outTok: final.usage.output_tokens, cacheRead: final.usage.cache_read_input_tokens ?? 0 });
   audit({ type: "reply", agent: agent.id, session: session.id, model: final.model, stop: final.stop_reason });
   session.history.push({ role: "user", content: userMessage }, { role: "assistant", content: text });
 

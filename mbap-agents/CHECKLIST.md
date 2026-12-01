@@ -65,6 +65,22 @@
 - [ ] Reply to one email from a test prospect address: follow-ups for that prospect stop
 - [ ] Decide the sanctions screening rule before any prospect gets a quote
 
+## 6a. CFO: P&L, sensitivity, cost cuts
+- [ ] Finance tab: add your real expenses (payroll, rent, insurance, travel, marketing, professional fees) with category and recurring (monthly or annual). Remove the demo invoices (see section 8) or the P&L will include them
+- [ ] Add your actual partner and depot invoices as `cogs_fuel`, `cogs_logistics`, `cogs_depot` entries: without them COGS is standard cost ($1.120/L) and margins are only approximate
+- [ ] Compare the P&L for a month you know (revenue, litres, gross profit) with your accounting: differences mean invoices or expenses are missing
+- [ ] Chat with the CFO: "P&L for November against October", "what if we cut our price by 2 cents and lose 5% volume?", "what happens if the partner raises its fee by 1 cent?", "where can we cut costs?": answers come from the tools and show the numbers
+- [ ] Give the CFO your volume-response assumption (price elasticity). Default is zero (volume ignores price), which flatters price cuts
+- [ ] Decide whether to connect your accounting system (Xero, QuickBooks, Zoho): until then the ledger is only as complete as what is entered
+
+## 6a2. IT manager
+- [ ] IT costs tab: set a monthly budget, the check time and the weekday for the market scan, tick "Daily cost check", Save
+- [ ] Enter the real cost of every unpriced line (hosting, domain, Microsoft licences, ElevenLabs plan, WhatsApp and FullEnrich unit prices, Duffel fees): totals and the P&L exclude what is unpriced
+- [ ] Set a spending limit on the OpenRouter key itself as a hard backstop
+- [ ] After a week of usage: read the savings list. Treat model swaps as price-only until a test on 20 real tasks passes
+- [ ] Scan market now; open three findings' links and check the pricing they quote
+- [ ] A budget overrun, a spend spike or a price change on a model in use arrives by email from itmgr@
+
 ## 6b2. Market researcher
 - [ ] Market tab: choose the airports to watch (ICAO codes), set the time (before the 07:00 report), tick "Daily market scan", Save
 - [ ] Run now; after a few minutes reopen the tab: prices with date, 7-day and 30-day change and a source link

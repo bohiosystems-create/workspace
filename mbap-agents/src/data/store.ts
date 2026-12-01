@@ -17,6 +17,7 @@ export const partners = new Map<string, { id: string; name: string; type: string
   ["P-3001", { id: "P-3001", name: "Demo Supply Partner", type: "fuel-supplier", openTickets: 1, salesLitresMonth: 410000, contractEnd: "2027-06-30" }],
   ["P-3002", { id: "P-3002", name: "Demo Airport Depot", type: "depot-into-plane", openTickets: 0, salesLitresMonth: 410000, contractEnd: "2027-12-31" }],
 ]);
+import { loadJson, saveJson } from "../core/persist.js";
 const daysAgo = (n: number) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 10);
 export interface Customer { name: string; billingEmail: string; segment: string; contactName?: string; email?: string; whatsapp?: string; language?: string }
 export const customers = new Map<string, Customer>([
@@ -32,6 +33,10 @@ export const invoices = new Map<string, Invoice>([
   ["INV-0001", { id: "INV-0001", customer: "Demo Charter Ltd", billingEmail: "ap@demo-charter.example", litres: 150000, pricePerLitre: 1.139, amount: 170850, currency: "USD", termsDays: 30, issued: daysAgo(42), due: daysAgo(12), status: "issued", notes: [] }],
   ["INV-0002", { id: "INV-0002", customer: "Demo Mining Co", billingEmail: "accounts@demo-mining.example", litres: 50000, pricePerLitre: 1.166, amount: 58300, currency: "USD", termsDays: 30, issued: daysAgo(77), due: daysAgo(47), status: "issued", notes: [] }],
 ]);
+/** Invoices persist across restarts (they are the revenue side of the P&L). Demo invoices are only the starting seed. */
+const savedInvoices = loadJson<Invoice[] | null>("invoices", null);
+if (savedInvoices) { invoices.clear(); for (const v of savedInvoices) invoices.set(v.id, v); }
+export const saveInvoices = () => saveJson("invoices", [...invoices.values()]);
 export const finance = { revenueMonth: 9_800_000, cogsMonth: 9_150_000, opexMonth: 310_000, cash: 2_400_000, currency: "USD" };
 export const campaigns = [
   { name: "Charter operators outreach", spend: 40000, leads: 52, won: 4 },

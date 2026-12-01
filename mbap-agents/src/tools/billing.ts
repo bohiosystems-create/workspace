@@ -1,6 +1,6 @@
 import { betaZodTool } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
-import { customers, invoices, nextId, type Invoice } from "../data/store.js";
+import { customers, invoices, nextId, saveInvoices, type Invoice } from "../data/store.js";
 import { priceCheck } from "./finance.js";
 import { sendMail } from "../core/mail.js";
 import { mailboxOf } from "../core/mailboxes.js";
@@ -24,7 +24,7 @@ export function createInvoice(i: { customer: string; litres: number; pricePerLit
   if (chk.status === "NEEDS_APPROVAL_BELOW_YEAR_AVERAGE") return "REFUSED: price is below the contract-year average. A human must approve it (request_approval) and issue this invoice.";
   const id = nextId("INV", invoices.size);
   invoices.set(id, { id, customer: c.name, billingEmail: c.billingEmail, orderId: i.orderId, litres: i.litres, pricePerLitre: i.pricePerLitre, amount: +(i.litres * i.pricePerLitre).toFixed(2), currency: "USD", termsDays: i.termsDays, status: "draft", notes: [] });
-  audit({ type: "invoice_created", id, customer: c.name });
+  saveInvoices(); audit({ type: "invoice_created", id, customer: c.name });
   return `Draft ${id} created for ${fmt(+(i.litres * i.pricePerLitre).toFixed(2), "USD")}. Issue it with issue_invoice.`;
 }
 
@@ -32,7 +32,7 @@ export async function issueInvoice(invoiceId: string, now = new Date()) {
   const v = invoices.get(invoiceId);
   if (!v) return "Unknown invoice.";
   if (v.status !== "draft") return `REFUSED: ${v.id} is ${v.status}, only drafts can be issued.`;
-  v.issued = iso(now); v.due = iso(new Date(now.getTime() + v.termsDays * 864e5)); v.status = "issued";
+  v.issued = iso(now); v.due = iso(new Date(now.getTime() + v.termsDays * 864e5)); v.status = "issued"; saveInvoices();
   const body = `Dear ${v.customer} accounts team,\n\nPlease find our invoice for your recent jet fuel supply. Payment is due ${v.due} (${v.termsDays} days). Please quote ${v.id} as the payment reference.\n\nThank you for flying with MBAP.` + facts(v);
   const mail = await sendMail({ to: v.billingEmail, subject: `MBAP invoice ${v.id}: due ${v.due}`, body, kind: "invoice", ref: v.id, from: mailboxOf("cfo") });
   return `Issued ${v.id}, due ${v.due}, emailed to billing contact (${mail}).`;
@@ -82,7 +82,7 @@ export async function sendCollectionEmail(i: { invoiceId: string; stage: Stage; 
   if (v.lastChased && daysBetween(v.lastChased, now) < COOLDOWN_DAYS) return `REFUSED: chased on ${v.lastChased}; wait at least ${COOLDOWN_DAYS} days between emails.`;
   const body = `Dear ${v.customer} accounts team,\n\n${i.message}` + facts(v) + "\n\nIf you have already paid, please send the remittance advice and ignore this message. If you dispute any part of this invoice, reply and tell us what and why.";
   const mail = await sendMail({ to: v.billingEmail, subject: i.subject, body, kind: "collection", ref: v.id, from: mailboxOf("cfo") });
-  v.lastChased = iso(now); v.stageSent = i.stage;
+  v.lastChased = iso(now); v.stageSent = i.stage; saveInvoices();
   return `Sent ${i.stage} for ${v.id} to the billing contact on file (${mail}).`;
 }
 
@@ -97,12 +97,12 @@ export const promiseTool = betaZodTool({
   name: "log_payment_promise",
   description: "Record that a customer promised to pay on a date; pauses chasing until then.",
   inputSchema: z.object({ invoiceId: z.string(), promisedDate: z.string().describe("YYYY-MM-DD"), note: z.string().optional() }),
-  run: async (i) => { const v = invoices.get(i.invoiceId); if (!v) return "Unknown invoice."; v.promisedPayDate = i.promisedDate; if (i.note) v.notes.push(i.note); return `Chasing ${v.id} paused until ${i.promisedDate}.`; },
+  run: async (i) => { const v = invoices.get(i.invoiceId); if (!v) return "Unknown invoice."; v.promisedPayDate = i.promisedDate; if (i.note) v.notes.push(i.note); saveInvoices(); return `Chasing ${v.id} paused until ${i.promisedDate}.`; },
 });
 
 export const disputeTool = betaZodTool({
   name: "flag_dispute",
   description: "Mark an invoice disputed (quality claim, price disagreement, wrong volume). Stops all chasing and hands it to a human.",
   inputSchema: z.object({ invoiceId: z.string(), reason: z.string() }),
-  run: async (i) => { const v = invoices.get(i.invoiceId); if (!v) return "Unknown invoice."; v.status = "disputed"; v.notes.push(i.reason); return requestApproval("invoice_dispute_review", `${v.id} ${v.customer}: ${i.reason}`); },
+  run: async (i) => { const v = invoices.get(i.invoiceId); if (!v) return "Unknown invoice."; v.status = "disputed"; v.notes.push(i.reason); saveInvoices(); return requestApproval("invoice_dispute_review", `${v.id} ${v.customer}: ${i.reason}`); },
 });

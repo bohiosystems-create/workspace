@@ -16,7 +16,7 @@ const call = (path: string, body?: unknown, auth = true) =>
 assert.equal((await call("/api/state", undefined, false)).status, 401);
 const ui = await fetch(base + "/"); assert.equal(ui.status, 200); assert.match(await ui.text(), /MBAP Agents/);
 const st = await (await call("/api/state")).json() as any;
-assert.equal(st.agents.length, 9); assert.equal(st.agents.find((a: any) => a.id === "travel-pa").report.enabled, false, "no daily email for the chat-only travel assistant"); assert.equal(st.whatsappLines, 0); assert.ok(st.agents.every((a: any) => a.enabled && a.report.time === "07:00" && a.report.format.length > 20));
+assert.equal(st.agents.length, 10); assert.equal(st.agents.find((a: any) => a.id === "travel-pa").report.enabled, false, "no daily email for the chat-only travel assistant"); assert.equal(st.whatsappLines, 0); assert.ok(st.agents.every((a: any) => a.enabled && a.report.time === "07:00" && a.report.format.length > 20));
 assert.equal(st.timezone, "Asia/Dubai");
 
 // select which agents you want
@@ -90,6 +90,22 @@ const mk = (await (await call("/api/market")).json() as any).settings; assert.de
 assert.equal((await call("/api/market", { airports: ["XXXX"] })).status, 400); assert.equal((await call("/api/market", { time: "5am" })).status, 400);
 assert.equal((await call("/api/chat", { session: "e3", message: "hi", agent: "market-researcher", external: true })).status, 409);
 assert.equal((await call("/api/agents/market-researcher", { enabled: false })).status, 200); assert.equal((await call("/api/market/run-now", {})).status, 409); assert.equal((await call("/api/agents/market-researcher", { enabled: true })).status, 200);
+// finance: P&L, sensitivity, expenses
+const fin = await (await call("/api/finance?period=2026-11")).json() as any;
+assert.deepEqual([fin.current.period, fin.prior.months.length, typeof fin.markdown, Array.isArray(fin.sensitivity.sweeps), fin.categories.includes("people")], ["2026-11", 1, "string", true, true]);
+assert.equal((await call("/api/finance?period=someday")).status, 400);
+const ex = await call("/api/finance/expense", { date: "2026-11-03", category: "travel", vendor: "Airline", description: "NBO trip", amountUsd: 750, recurring: "" }); assert.equal(ex.status, 200); const exId = (await ex.json() as any).id;
+assert.equal((await call("/api/finance/expense", { date: "03/11/2026", category: "travel", vendor: "Airline", amountUsd: 5 })).status, 400); assert.equal((await call("/api/finance/expense", { date: "2026-11-03", category: "bogus", vendor: "Airline", amountUsd: 5 })).status, 400); assert.equal((await call("/api/finance/expense", { date: "2026-11-03", category: "travel", vendor: "Airline", amountUsd: 0 })).status, 400);
+assert.equal(((await (await call("/api/finance?period=2026-11")).json()) as any).current.opex.lines.find((l: any) => l.category === "travel").usd, 750);
+assert.equal((await call("/api/finance/expense", { remove: exId })).status, 200); assert.equal((await call("/api/finance/expense", { remove: "EX-nope" })).status, 404);
+// IT manager
+const itd = await (await call("/api/it")).json() as any; assert.deepEqual([itd.settings.enabled, itd.settings.budgetMonthlyUsd, itd.inventory.length, Array.isArray(itd.advice), itd.catalogue], [false, 0, 8, true, null]);
+assert.equal((await call("/api/it", { enabled: true, time: "05:15", budgetMonthlyUsd: 250, scanDay: 3 })).status, 200); assert.equal((await call("/api/it", { time: "5am" })).status, 400); assert.equal((await call("/api/it", { scanDay: 9, budgetMonthlyUsd: -4 })).status, 200);
+const its = (await (await call("/api/it")).json() as any).settings; assert.deepEqual([its.enabled, its.time, its.budgetMonthlyUsd, its.scanDay], [true, "05:15", 250, 3]);
+assert.equal((await call("/api/it/item", { id: "hosting", costUsd: 24 })).status, 200); assert.equal((await call("/api/it/item", { id: "nope", costUsd: 1 })).status, 404); assert.equal((await call("/api/it/item", { id: "fullenrich", unitCostUsd: 0.4 })).status, 200); assert.equal((await call("/api/it/item", { id: "hosting", costUsd: -5 })).status, 200);
+const inv2 = ((await (await call("/api/it")).json()) as any).inventory; assert.deepEqual([inv2.find((x: any) => x.id === "hosting").costUsd, inv2.find((x: any) => x.id === "fullenrich").unitCostUsd], [24, 0.4], "invalid values are ignored");
+assert.equal((await call("/api/chat", { session: "e4", message: "hi", agent: "it-manager", external: true })).status, 409);
+assert.equal((await call("/api/agents/it-manager", { enabled: false })).status, 200); assert.equal((await call("/api/it/run-now", {})).status, 409); assert.equal((await call("/api/it/scan-now", {})).status, 409); assert.equal((await call("/api/agents/it-manager", { enabled: true })).status, 200);
 // reports refuse to run without an API key, but never crash the server
 assert.equal((await call("/api/reports/nope/run", {})).status, 404);
 console.log("server ok");

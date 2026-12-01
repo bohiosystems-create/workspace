@@ -5,6 +5,7 @@ import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import { mcpTool } from "@anthropic-ai/sdk/helpers/beta/mcp";
 import { audit } from "./audit.js";
 import { loadJson, saveJson } from "./persist.js";
+import { recordUsage } from "./usage.js";
 import type { AgentDef } from "./types.js";
 
 /**
@@ -62,7 +63,7 @@ export async function attachFullEnrich(agents: AgentDef[], forAgents = ["sdr-ae"
             const n = countContacts(input), u = usageToday();
             if (u.count + n > DAILY_CAP()) return `REFUSED: daily enrichment cap (${DAILY_CAP()} contacts) would be exceeded (${u.count} used today). Ask the owner to raise FULLENRICH_DAILY_CAP or wait until tomorrow.`;
             saveJson("fullenrich-usage", { date: u.date, count: u.count + n });
-            audit({ type: "fullenrich_spend", tool: t.name, contacts: n });
+            audit({ type: "fullenrich_spend", tool: t.name, contacts: n }); recordUsage({ type: "fullenrich_contacts", agent: "sdr-ae", qty: n });
           } else audit({ type: "fullenrich_call", tool: t.name });
           return run(input as never);
         },

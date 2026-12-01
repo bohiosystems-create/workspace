@@ -1,6 +1,7 @@
 import { appendFileSync, mkdirSync } from "node:fs";
 import { audit } from "./audit.js";
 import { DATA_DIR } from "./persist.js";
+import { recordUsage } from "./usage.js";
 
 export interface Mail { to: string; subject: string; body: string; html?: boolean; kind: "invoice" | "collection" | "report" | "outreach" | "onbehalf" | "care"; ref: string;
   /** Mailbox to send from (the owner's, for on-behalf mail). Defaults to MAIL_SENDER. Must be inside the app's Exchange access policy. */
@@ -32,6 +33,7 @@ export async function graphToken(): Promise<string> {
 export function resetMailTokenForTests() { token = null; }
 
 export async function sendMail(m: Mail): Promise<string> {
+  recordUsage({ type: "email_sent", qty: 1 });
   const id = `MAIL-${Date.now().toString(36)}`;
   if (configured()) {
     const res = await fetch(`https://graph.microsoft.com/v1.0/users/${encodeURIComponent(m.from ?? process.env.MAIL_SENDER!)}/sendMail`, {

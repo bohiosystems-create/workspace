@@ -10,6 +10,11 @@ import { handleWhatsApp } from "./core/inbound.js";
 import { listDrafts, resolveDraft } from "./core/outreach.js";
 import { insights, allMemory } from "./core/memory.js";
 import { runCareIfDue } from "./core/careJobs.js";
+import { addExpense, allExpenses, analyzeCosts, baseFromActuals, pnlCompare, pnlMarkdown, removeExpense, sensitivity, ALL_CATS } from "./core/ledger.js";
+import { advise, costForMonth, forecast, inventory, upsertItem } from "./core/itcosts.js";
+import { itRunning, itSummary, runItIfDue } from "./core/itJobs.js";
+import { loadCatalog } from "./core/modelCatalog.js";
+import { listFindings } from "./core/toolFindings.js";
 import { runMarketIfDue, marketRunning, marketSummary } from "./core/marketJobs.js";
 import { runSdrIfDue, runRegWatchIfDue, sdrRunning, sdrSummary, watchRunning } from "./core/sdrJobs.js";
 import { graphConfigured } from "./core/mail.js";
@@ -39,7 +44,7 @@ import type { AgentId } from "./core/types.js";
  * Sessions are in memory: use Redis/DB before running more than one instance.
  */
 const here = dirname(fileURLToPath(import.meta.url));
-const INTERNAL_ONLY = new Set(["cmo", "cfo", "legal", "travel-pa", "market-researcher"]);
+const INTERNAL_ONLY = new Set(["cmo", "cfo", "legal", "travel-pa", "market-researcher", "it-manager"]);
 
 const json = (res: ServerResponse, code: number, body: unknown) => { res.writeHead(code, { "content-type": "application/json" }); res.end(JSON.stringify(body)); };
 async function readBody(req: IncomingMessage, limit = 10_000_000): Promise<Buffer> {
@@ -110,6 +115,44 @@ createServer(async (req, res) => {
     const dr = /^\/api\/drafts\/(DR-[a-f0-9]+)\/(approve|reject)$/.exec(path);
     if (req.method === "POST" && dr) { try { return json(res, 200, { result: await resolveDraft(dr[1], dr[2] === "approve") }); } catch (e) { return json(res, 409, { error: String((e as Error).message) }); } }
     if (req.method === "GET" && path === "/api/memory") return json(res, 200, { insights: insights(30), customers: allMemory().map((m) => ({ customer: m.customer, profile: m.profile, preferences: m.preferences, optedOut: !!m.optedOut, lastAsked: m.lastAsked, feedback: m.feedback.slice(-5) })) });
+    if (req.method === "GET" && path === "/api/finance") {
+      const period = url.searchParams.get("period") || "last-month";
+      try { const c = pnlCompare(period), { base, source } = baseFromActuals(url.searchParams.get("baseline") || "last-quarter");
+        return json(res, 200, { period, ...c, markdown: pnlMarkdown(c.current, c.prior), costs: analyzeCosts(period), sensitivity: { source, ...sensitivity(base) }, expenses: allExpenses().slice(-60).reverse(), categories: ALL_CATS }); }
+      catch (e) { return json(res, 400, { error: String((e as Error).message) }); }
+    }
+    if (req.method === "POST" && path === "/api/finance/expense") {
+      const b = JSON.parse((await readBody(req, 100_000)).toString() || "{}");
+      if (b.remove) return json(res, removeExpense(String(b.remove)) ? 200 : 404, { ok: true });
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(b.date) || !ALL_CATS.includes(b.category) || !(Number(b.amountUsd) > 0) || String(b.vendor ?? "").length < 2) return json(res, 400, { error: "date (YYYY-MM-DD), category, vendor and a positive amount are required" });
+      return json(res, 200, addExpense({ date: b.date, category: b.category, vendor: String(b.vendor).slice(0, 80), description: String(b.description ?? "").slice(0, 200), amountUsd: Number(b.amountUsd), recurring: b.recurring === "monthly" || b.recurring === "annual" ? b.recurring : null, endDate: /^\d{4}-\d{2}-\d{2}$/.test(b.endDate ?? "") ? b.endDate : undefined }));
+    }
+    if (req.method === "GET" && path === "/api/it") {
+      const month = new Date().toISOString().slice(0, 7);
+      return json(res, 200, { settings: s.it, month: costForMonth(month), forecast: forecast(), advice: advise(), inventory: inventory(), findings: listFindings(60), catalogue: loadCatalog().fetched || null, ...itSummary() });
+    }
+    if (req.method === "POST" && path === "/api/it") {
+      const b = JSON.parse((await readBody(req, 100_000)).toString() || "{}") as Partial<typeof s.it>;
+      if (typeof b.enabled === "boolean") s.it.enabled = b.enabled;
+      if (b.time) { if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(b.time)) return json(res, 400, { error: "time must be HH:MM" }); s.it.time = b.time; }
+      if (typeof b.budgetMonthlyUsd === "number" && b.budgetMonthlyUsd >= 0 && b.budgetMonthlyUsd <= 1_000_000) s.it.budgetMonthlyUsd = b.budgetMonthlyUsd;
+      if (Number.isInteger(b.scanDay) && b.scanDay! >= 1 && b.scanDay! <= 7) s.it.scanDay = b.scanDay!;
+      saveSettings(); return json(res, 200, s.it);
+    }
+    if (req.method === "POST" && path === "/api/it/item") {
+      const b = JSON.parse((await readBody(req, 100_000)).toString() || "{}"), cur = inventory().find((x) => x.id === b.id);
+      if (!cur) return json(res, 404, { error: "unknown item" });
+      const num = (v: unknown) => (v === null ? null : typeof v === "number" && v >= 0 ? v : undefined), c = num(b.costUsd), u = num(b.unitCostUsd);
+      return json(res, 200, upsertItem({ ...cur, ...(c !== undefined ? { costUsd: c } : {}), ...(u !== undefined ? { unitCostUsd: u } : {}), ...(["monthly", "annual", "usage", "free"].includes(b.billing) ? { billing: b.billing } : {}) }));
+    }
+    if (req.method === "POST" && path === "/api/it/run-now") { // code only: fast
+      if (itRunning()) return json(res, 409, { error: "already running" }); if (!s.agents["it-manager"].enabled) return json(res, 409, { error: "the IT manager is switched off" });
+      return json(res, 200, { result: await runItIfDue(new Date(), { daily: true }) });
+    }
+    if (req.method === "POST" && path === "/api/it/scan-now") {
+      if (itRunning()) return json(res, 409, { error: "already running" }); if (!s.agents["it-manager"].enabled) return json(res, 409, { error: "the IT manager is switched off" });
+      void runItIfDue(new Date(), { scan: true }).catch((e) => console.error("it scan:", e)); return json(res, 200, { started: true });
+    }
     if (req.method === "GET" && path === "/api/market") return json(res, 200, { ...marketSummary(), settings: s.market });
     if (req.method === "POST" && path === "/api/market") {
       const b = JSON.parse((await readBody(req, 100_000)).toString() || "{}") as { enabled?: boolean; time?: string; airports?: string[] };
