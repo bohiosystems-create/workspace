@@ -10,10 +10,11 @@ import { handleWhatsApp } from "./core/inbound.js";
 import { listDrafts, resolveDraft } from "./core/outreach.js";
 import { insights, allMemory } from "./core/memory.js";
 import { runCareIfDue } from "./core/careJobs.js";
-import { runSdrIfDue, sdrRunning, sdrSummary } from "./core/sdrJobs.js";
+import { runSdrIfDue, runRegWatchIfDue, sdrRunning, sdrSummary, watchRunning } from "./core/sdrJobs.js";
 import { graphConfigured } from "./core/mail.js";
 import { parseInbound, verifyHandshake, verifySignature, waConfigured } from "./core/whatsapp.js";
 import { loadJson } from "./core/persist.js";
+import { llmConfigured, provider } from "./core/models.js";
 import { route, runAgent } from "./core/agent.js";
 import { runDueReports, runReport, startScheduler } from "./core/reports.js";
 import { ALL_AGENT_IDS, getSettings, saveSettings, setReportFormat, undoReportFormat } from "./core/settings.js";
@@ -71,7 +72,7 @@ createServer(async (req, res) => {
     const s = getSettings();
     if (req.method === "GET" && path === "/api/state") {
       return json(res, 200, { ownerEmail: s.ownerEmail, timezone: s.timezone, voice: voiceEnabled(), care: s.care, sdr: s.sdr,
-        integrations: { microsoft365: graphConfigured(), whatsapp: waConfigured(), fullenrich: fullenrichStatus, elevenlabs: voiceEnabled() },
+        integrations: { llm: { provider: provider(), configured: llmConfigured() }, microsoft365: graphConfigured(), whatsapp: waConfigured(), fullenrich: fullenrichStatus, elevenlabs: voiceEnabled() },
         prospects: loadJson<unknown[]>("prospects", []).length,
         agents: agents.map((a) => ({ id: a.id, name: a.name, audience: a.customerFacing ? "customer-facing" : "internal", model: a.model, tools: a.tools.length, canEmail: a.tools.some((t) => t.name === "send_email"), ...s.agents[a.id] })) });
     }
@@ -105,15 +106,22 @@ createServer(async (req, res) => {
     const dr = /^\/api\/drafts\/(DR-[a-f0-9]+)\/(approve|reject)$/.exec(path);
     if (req.method === "POST" && dr) { try { return json(res, 200, { result: await resolveDraft(dr[1], dr[2] === "approve") }); } catch (e) { return json(res, 409, { error: String((e as Error).message) }); } }
     if (req.method === "GET" && path === "/api/memory") return json(res, 200, { insights: insights(30), customers: allMemory().map((m) => ({ customer: m.customer, profile: m.profile, preferences: m.preferences, optedOut: !!m.optedOut, lastAsked: m.lastAsked, feedback: m.feedback.slice(-5) })) });
-    if (req.method === "GET" && path === "/api/sdr") return json(res, 200, { ...sdrSummary(), running: sdrRunning() });
+    if (req.method === "GET" && path === "/api/sdr") return json(res, 200, { ...sdrSummary(), running: sdrRunning() || watchRunning() });
     if (req.method === "POST" && path === "/api/sdr") {
       const b = JSON.parse((await readBody(req, 100_000)).toString() || "{}") as Partial<typeof s.sdr>;
       if (typeof b.enabled === "boolean") s.sdr.enabled = b.enabled;
       if (typeof b.autoSend === "boolean") s.sdr.autoSend = b.autoSend;
       if (b.time) { if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(b.time)) return json(res, 400, { error: "time must be HH:MM" }); s.sdr.time = b.time; }
+      if (Number.isInteger(b.watchHours) && b.watchHours! >= 0 && b.watchHours! <= 24) s.sdr.watchHours = b.watchHours!;
       if (Number.isInteger(b.newPerDay) && b.newPerDay! >= 0 && b.newPerDay! <= 50) s.sdr.newPerDay = b.newPerDay!;
       if (Number.isInteger(b.followupsPerDay) && b.followupsPerDay! >= 0 && b.followupsPerDay! <= 100) s.sdr.followupsPerDay = b.followupsPerDay!;
       saveSettings(); return json(res, 200, s.sdr);
+    }
+    if (req.method === "POST" && path === "/api/sdr/watch-now") {
+      if (watchRunning()) return json(res, 409, { error: "already running" });
+      if (!s.agents["sdr-ae"].enabled) return json(res, 409, { error: "the sales agent is switched off" });
+      void runRegWatchIfDue(new Date(), true).catch((e) => console.error("reg watch:", e));
+      return json(res, 200, { started: true });
     }
     if (req.method === "POST" && path === "/api/sdr/run-now") {
       if (sdrRunning()) return json(res, 409, { error: "already running" });

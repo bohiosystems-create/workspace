@@ -77,8 +77,9 @@ textarea{width:100%;min-height:240px;resize:vertical}
       <div class="item">
         <div class="row"><label><input type="checkbox" id="sdrOn"> Daily scan</label><input type="time" id="sdrTime">
           <input id="sdrNew" type="number" min="0" max="50" style="width:70px"> new <input id="sdrFol" type="number" min="0" max="100" style="width:70px"> follow-ups
+          <input id="sdrWatch" type="number" min="0" max="24" style="width:70px"> h regulation watch
           <label><input type="checkbox" id="sdrAuto"> Send emails automatically</label></div>
-        <div class="row"><button id="sdrSave">Save</button><button id="sdrRun">Run now</button><span id="sdrMsg"></span></div>
+        <div class="row"><button id="sdrSave">Save</button><button id="sdrRun">Run now</button><button id="sdrWatchNow">Check regulation now</button><span id="sdrMsg"></span></div>
       </div>
       <div id="sdrLast"></div>
       <div id="prospectsBox"></div>
@@ -117,7 +118,7 @@ async function doLogin(e) { e.preventDefault(); token = $("tok").value.trim(); t
 async function load() {
   state = await get("/api/state");
   $("owner").value = state.ownerEmail || "";
-  const i = state.integrations, off = [["Microsoft 365", i.microsoft365], ["WhatsApp", i.whatsapp], ["FullEnrich", i.fullenrich.connected], ["Voice", i.elevenlabs]].filter((x) => !x[1]).map((x) => x[0]);
+  const i = state.integrations, off = [[`LLM key (${i.llm.provider})`, i.llm.configured], ["Microsoft 365", i.microsoft365], ["WhatsApp", i.whatsapp], ["FullEnrich", i.fullenrich.connected], ["Voice", i.elevenlabs]].filter((x) => !x[1]).map((x) => x[0]);
   $("missing").textContent = off.length ? "Not connected: " + off.join(", ") : "";
   $("mic").disabled = $("speak").disabled = !state.voice;
   if (!sel || !state.agents.find((a) => a.id === sel)) sel = (state.agents.find((a) => a.enabled) || state.agents[0]).id;
@@ -193,12 +194,16 @@ async function loadDrafts() {
   for (const x of d.recentSent) box.append(el("div", "", `${x.ts.slice(0, 16).replace("T", " ")}  ${x.agent} to ${x.to}`));
 }
 async function loadProspects() {
-  const sd = state.sdr; $("sdrOn").checked = sd.enabled; $("sdrTime").value = sd.time; $("sdrNew").value = sd.newPerDay; $("sdrFol").value = sd.followupsPerDay; $("sdrAuto").checked = sd.autoSend;
+  const sd = state.sdr; $("sdrOn").checked = sd.enabled; $("sdrTime").value = sd.time; $("sdrNew").value = sd.newPerDay; $("sdrFol").value = sd.followupsPerDay; $("sdrAuto").checked = sd.autoSend; $("sdrWatch").value = sd.watchHours;
   const sum = await get("/api/sdr"), last = $("sdrLast"); last.textContent = "";
   if (sum.running) last.append(el("div", "k", "Scan running…"));
   if (sum.last) { const c = el("div", "item"); c.append(el("div", "k", `Last scan ${sum.last.date}`)); for (const [ph, t] of Object.entries(sum.last.phases)) c.append(el("div", "", `${ph}: ${t}`)); last.append(c); }
   last.append(el("div", "k", `${sum.due} follow-up(s) due today`));
-  if (sum.intel.length) { last.append(el("div", "k", "Market, last 14 days")); for (const i of sum.intel) { const r = el("div", ""); r.append(`${i.date}  ${i.kind.replaceAll("_", " ")}  ${i.region}  `); const a = el("a", "", i.title); a.href = i.url; a.target = "_blank"; a.rel = "noopener"; a.style.color = "inherit"; r.append(a); last.append(r); } }
+  if (sum.waves.length) {
+    last.append(el("div", "k", "Regulation, last 30 days"));
+    for (const w of sum.waves) { const c = el("div", "item"), r = el("div", ""); r.append(`${w.date}  ${w.reg.urgency.replaceAll("_", " ")}  ${w.reg.impact}  ${w.reg.jurisdiction}  `); const a = el("a", "k", w.title); a.href = w.url; a.target = "_blank"; a.rel = "noopener"; a.style.color = "inherit"; r.append(a); c.append(r, el("div", "", w.reg.opportunityForMbap)); last.append(c); }
+  }
+  if (sum.intel.length) { last.append(el("div", "k", "Market, last 14 days")); for (const i of sum.intel.filter((x) => x.kind !== "regulation")) { const r = el("div", ""); r.append(`${i.date}  ${i.kind.replaceAll("_", " ")}  ${i.region}  `); const a = el("a", "", i.title); a.href = i.url; a.target = "_blank"; a.rel = "noopener"; a.style.color = "inherit"; r.append(a); last.append(r); } }
   const list = await get("/api/prospects"), box = $("prospectsBox"); box.textContent = "";
   if (!list.length) box.append(el("div", "", "No prospects"));
   for (const p of list.slice().reverse()) {
@@ -221,7 +226,8 @@ async function loadMemory() {
     box.append(k);
   }
 }
-$("sdrSave").onclick = async () => { try { state.sdr = await post("/api/sdr", { enabled: $("sdrOn").checked, time: $("sdrTime").value, newPerDay: +$("sdrNew").value, followupsPerDay: +$("sdrFol").value, autoSend: $("sdrAuto").checked }); say("sdrMsg", "Saved"); } catch (e) { say("sdrMsg", e.message); } };
+$("sdrSave").onclick = async () => { try { state.sdr = await post("/api/sdr", { enabled: $("sdrOn").checked, time: $("sdrTime").value, newPerDay: +$("sdrNew").value, followupsPerDay: +$("sdrFol").value, autoSend: $("sdrAuto").checked, watchHours: +$("sdrWatch").value }); say("sdrMsg", "Saved"); } catch (e) { say("sdrMsg", e.message); } };
+$("sdrWatchNow").onclick = async () => { try { await post("/api/sdr/watch-now", {}); say("sdrMsg", "Started. Urgent findings are emailed to you; reopen this tab in a few minutes."); } catch (e) { say("sdrMsg", e.message); } };
 $("sdrRun").onclick = async () => { try { await post("/api/sdr/run-now", {}); say("sdrMsg", "Started. It takes a few minutes: reopen this tab to see the result."); } catch (e) { say("sdrMsg", e.message); } };
 $("careSave").onclick = async () => { try { state.care = await post("/api/care", { enabled: $("careOn").checked, time: $("careTime").value, channel: $("careCh").value, dailyCap: +$("careCap").value, cadenceDays: +$("careCad").value }); say("careMsg", "Saved"); } catch (e) { say("careMsg", e.message); } };
 $("careRun").onclick = async () => { say("careMsg", "Running…"); try { say("careMsg", (await post("/api/care/run-now", {})).result); loadMemory(); } catch (e) { say("careMsg", e.message); } };

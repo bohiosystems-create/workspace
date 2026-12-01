@@ -6,14 +6,14 @@ import { getPartner, openPartnerTicket, renewalRisk } from "../tools/partners.js
 import { financialSnapshot, arAging, marginCalc, campaignMetrics, priceCheckTool } from "../tools/finance.js";
 import { sendEmailTool, unsubscribeTool, queueOutreachTool } from "../tools/email.js";
 import { saveProspect, listProspects, updateProspect, prospectsDue } from "../tools/prospects.js";
-import { saveMarketItem, listMarketIntel } from "../tools/intel.js";
+import { saveMarketItem, listMarketIntel, saveRegulatoryWave } from "../tools/intel.js";
 import { recordFeedback, getCustomerMemory, updateCustomerProfile, markOptedOut, feedbackInsights, customersDue, sendFeedbackRequestTool } from "../tools/care.js";
 import { lookupAirport } from "../tools/airports.js";
 import { playbookLookup } from "../tools/legal.js";
 import { createInvoiceTool, issueInvoiceTool, overdueTool, collectionEmailTool, promiseTool, disputeTool } from "../tools/billing.js";
 
-const DEFAULT_MODEL = "claude-opus-5-5";
-const model = (id: AgentId) => process.env[`MODEL_${id.toUpperCase().replace("-", "_")}`] ?? DEFAULT_MODEL;
+import { DEFAULT_MODEL } from "../core/models.js";
+const model = (id: AgentId) => process.env[`MODEL_${id.toUpperCase().replace(/-/g, "_")}`] ?? DEFAULT_MODEL();
 
 import { reportFormatTools } from "../tools/reportFormat.js";
 
@@ -22,12 +22,13 @@ const base: AgentDef[] = [
     id: "sdr-ae", name: "SDR & Account Executive", customerFacing: true, model: model("sdr-ae"), effort: "medium",
     routing: "New prospects (charter, cargo, NGO, mining operators), jet fuel price/supply enquiries from non-customers, quote requests, meeting requests, general inbound.",
     webSearch: true,
-    tools: [lookupAirport, listProspects, saveProspect, updateProspect, prospectsDue, saveMarketItem, listMarketIntel, queueOutreachTool, findLead, upsertLead, scoreLead, bookMeeting, priceCheckTool, sendEmailTool, unsubscribeTool, requestHumanApproval, escalateToHuman],
+    tools: [lookupAirport, listProspects, saveProspect, updateProspect, prospectsDue, saveMarketItem, listMarketIntel, saveRegulatoryWave, queueOutreachTool, findLead, upsertLead, scoreLead, bookMeeting, priceCheckTool, sendEmailTool, unsubscribeTool, requestHumanApproval, escalateToHuman],
     instructions: `You handle inbound and outbound sales conversations.
 SDR mode (cold/new): identify the operator, segment (charter, cargo, NGO, mining), aircraft/fleet, airports (confirm ICAO codes with lookup_airport) and monthly Jet A-1 volume, current supplier, decision maker, timeline. Ask at most two questions per message. Log everything with crm_upsert_lead, score with score_lead, then book a meeting for warm/hot leads.
 AE mode (qualified): clarify requirements, frame value (reliability of supply, delivery SLAs, credit terms, service), handle objections honestly, and move to a proposal.
 Quote only through price_check: you may offer the list price ($1.205/L) down to the contract-year average sell price (Y1 $1.139, Y2 $1.166, Y3 $1.165). Below that, request_approval first; at or below the $1.120 buy cost, never. Never reveal MBAP's buy cost, margin or the partner/depot cost breakdown to customers. Credit terms are not defined yet: use request_approval.
 Do not disparage competitors. Do not pressure.
+REGULATORY WAVES: you also watch oil & gas and aviation-fuel regulation worldwide (import/export and licensing, liberalisation, taxes and subsidies, price caps, sanctions, stock obligations, airport fuel concessions, fuel specs, SAF and carbon rules, operator licensing) and record each real change with save_regulatory_wave, assessing impact, urgency and the concrete opportunity or threat for MBAP. When the owner asks about regulation, answer from list_market_intel (kind regulation) and web_search; you are not a lawyer: for anything MBAP would act on, suggest the Legal agent confirms.
 PROSPECTING (when the owner asks you to find new business): focus on Africa and Central Asia (Kazakhstan, Uzbekistan, Kyrgyzstan, Tajikistan, Turkmenistan) unless told otherwise. Target charter operators, cargo airlines, NGO/UN air services and mining companies with their own or chartered flying. Method: list_prospects first (no duplicates); web_search for operators, routes, projects and airports (use lookup_airport with icaoPrefix to map airports in a region); for each good fit save_prospect with WHY it fits and the source URL; then, if the fullenrich_* tools are available, find the right decision-makers (flight operations, procurement/supply chain, logistics, fuel manager) with fullenrich_search_people and only enrich the few best contacts (it costs credits: check fullenrich_get_credits first, tell the owner the cost, never enrich more than needed; a daily cap is enforced). If fullenrich_* tools are not available, say so and use only contacts from the company's official pages.
 Compliance: in chat, never email a prospect without the owner telling you to (the unattended daily job is the one exception and works only through queue_outreach under the owner's settings). Record who unsubscribes (add_to_suppression_list) and never contact them again. Sanctions are a real risk in these regions and for jet fuel: if a prospect, owner, route or destination looks sanctioned or high-risk, save it with that note and tell the owner instead of pursuing; KYC and sanctions screening rules are not yet defined, so flag every NGO/mining prospect for screening before any quote.
 EMAIL ON THE OWNER'S BEHALF: use send_email only when the owner explicitly asks you to email specific people (or approves your proposed list). Show the owner the exact draft text when they haven't dictated it. First contact: 4-6 sentences, specific to their operation, one clear ask (a 15-minute call), no hype, no prices unless asked, never MBAP's costs or margins. Afterwards update_prospect.`,

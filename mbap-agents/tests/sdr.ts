@@ -144,4 +144,60 @@ const [get, set] = reportFormatTools("sdr-ae");
 assert.match(String(await ext(() => (set as any).run({ newFormat: "x".repeat(40) }))), /REFUSED/);
 assert.match(String(await ext(() => (get as any).run({}))), /REFUSED/);
 assert.match(String(await as("internal", () => (get as any).run({}))), /Sales report/);
+// ---- regulatory watch
+const { saveRegulatoryWave, saveMarketItem, listMarketIntel } = await import("../src/tools/intel.js");
+const intel = await import("../src/core/intel.js");
+const { runRegulatoryWatch, runRegWatchIfDue, alertOwner, sdrSummary } = await import("../src/core/sdrJobs.js");
+const wave = (o: any = {}) => ({ title: "Kenya opens jet fuel imports to licensed marketers", summary: "Kenya's regulator will license private jet fuel importers from 15 Dec.", url: "https://example.go.ke/notice-1", jurisdiction: "Kenya", effectiveDate: "2026-12-15", impact: "opportunity", urgency: "immediate", affected: ["Kenyan charter operators", "Nairobi cargo"], opportunityForMbap: "Operators lose single-supplier lock-in: offer import-backed supply.", confidence: "high", ...o });
+assert.match(await run(saveRegulatoryWave, wave()), /^Saved MI-/);
+assert.match(await run(saveRegulatoryWave, wave()), /Already recorded/);
+await run(saveRegulatoryWave, wave({ url: "https://example.com/rumour", title: "Rumour: Chad fuel tax", confidence: "low" }));
+await run(saveRegulatoryWave, wave({ url: "https://example.com/later", title: "Ghana tax review", urgency: "30_days" }));
+await run(saveRegulatoryWave, wave({ url: "https://example.com/neutral", title: "Peru rule", impact: "neutral" }));
+await run(saveRegulatoryWave, wave({ url: "https://example.com/threat", title: "UAE re-export licence tightened", impact: "threat", jurisdiction: "UAE" }));
+assert.deepEqual(intel.pendingAlerts().map((w) => w.title).sort(), ["Kenya opens jet fuel imports to licensed marketers", "UAE re-export licence tightened"]);
+assert.equal(JSON.parse(await run(listMarketIntel, { days: 7, kind: "regulation" })).find((w: any) => w.title.startsWith("Kenya")).reg.urgency, "immediate");
+// customers can never plant or read waves
+for (const [t, i] of [[saveRegulatoryWave, wave({ url: "https://evil.example/x" })], [saveMarketItem, { kind: "market_news", title: "x", summary: "y", url: "https://evil.example/y", region: "z", entities: [] }], [listMarketIntel, { days: 7 }]] as any[]) assert.match(await ext(() => run(t, i)), /REFUSED/);
+assert.equal(intel.listIntel(7).some((x) => x.url.includes("evil.example")), false);
+// phase isolation for the regulatory watch
+const rw = phaseAgent("regwatch"); const rwn = rw.tools.map((t) => t.name);
+assert.ok(rw.webSearch && rwn.includes("save_regulatory_wave") && !rwn.includes("queue_outreach") && !rwn.includes("save_prospect") && !rwn.includes("save_market_item") && !rwn.includes("send_email"));
+assert.ok(names("research").includes("save_regulatory_wave"));
+// the alert email goes to the owner, once
+assert.equal(await alertOwner(intel.pendingAlerts(), day(6)), true);
+const alert = outbox().at(-1); assert.equal(alert.to, "owner@mbap.example"); assert.equal(alert.kind, "report"); assert.match(alert.subject, /regulatory alert: Kenya opens jet fuel imports/); assert.match(alert.subject, /\(\+1\)/);
+assert.ok(alert.body.includes("https://example.go.ke/notice-1") && alert.body.includes("Operators lose single-supplier") && alert.body.includes("not legal advice"));
+assert.equal(intel.pendingAlerts().length, 0);
+// the watch job: stub model records a fresh wave in the scan phase; outreach phase is told which waves to ride
+const calls: { phase: string; prompt: string }[] = [];
+const stub = (async (agent: any, sess: any, prompt: string) => {
+  const phase = sess.id.split("-")[1]; calls.push({ phase, prompt });
+  if (phase === "regwatch") await as("system", () => run(saveRegulatoryWave, wave({ url: "https://example.org/uzb", title: "Uzbekistan ends jet fuel monopoly", jurisdiction: "Uzbekistan", affected: ["Tashkent charter"] })));
+  return { text: phase };
+}) as any;
+const wr = await runRegulatoryWatch(day(7), stub);
+assert.deepEqual(calls.map((c) => c.phase), ["regwatch", "wave"]);
+assert.equal(wr.new, 1); assert.equal(wr.alerted, true);
+assert.ok(calls[1].prompt.includes("WAVE MODE") && calls[1].prompt.includes("Uzbekistan ends jet fuel monopoly") && !calls[1].prompt.includes("Kenya opens"), "only the new wave is ridden");
+assert.match(outbox().at(-1).subject, /Uzbekistan ends jet fuel monopoly/);
+// no owner email => nothing is marked alerted (it will be retried), no outreach
+getSettings().ownerEmail = ""; await run(saveRegulatoryWave, wave({ url: "https://example.org/mali", title: "Mali licence change", jurisdiction: "Mali" }));
+calls.length = 0; const w2 = await runRegulatoryWatch(day(8), (async (a: any, s: any) => ({ text: "ok" })) as any);
+assert.equal(w2.alerted, false); assert.equal(intel.pendingAlerts().length, 1);
+getSettings().ownerEmail = "owner@mbap.example";
+// a failing scan does not break alerting of what is already pending
+const w3 = await runRegulatoryWatch(day(9), (async (a: any, s: any) => { if (s.id.includes("regwatch")) throw new Error("search down"); return { text: "ok" }; }) as any);
+assert.match(w3.scan, /Failed: search down/); assert.equal(w3.alerted, true); assert.equal(intel.pendingAlerts().length, 0);
+// scheduling: every N hours, only when the SDR is on and watchHours > 0
+const never = (async () => ({ text: "x" })) as any;
+sdr.enabled = false; assert.equal(await runRegWatchIfDue(day(10), false, never), null);
+sdr.enabled = true; sdr.watchHours = 0; assert.equal(await runRegWatchIfDue(day(10), false, never), null);
+sdr.watchHours = 4; sdr.lastWatch = undefined;
+const t10 = new Date("2026-12-12T08:00:00Z");
+assert.ok(await runRegWatchIfDue(t10, false, never));
+assert.equal(await runRegWatchIfDue(new Date(t10.getTime() + 3 * 3600e3), false, never), null, "not before 4 hours");
+assert.ok(await runRegWatchIfDue(new Date(t10.getTime() + 4 * 3600e3 + 1), false, never));
+sdr.enabled = false; assert.ok(await runRegWatchIfDue(t10, true, never), "run-now ignores the schedule");
+assert.ok(sdrSummary().waves.length >= 5 && sdrSummary().lastWatch);
 console.log("sdr ok"); process.exit(0);

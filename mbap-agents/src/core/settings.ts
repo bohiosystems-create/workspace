@@ -8,7 +8,7 @@ export interface ReportCfg { enabled: boolean; time: string; format: string; his
 export type EmailMode = "ask" | "send";
 export interface AgentCfg { enabled: boolean; emailMode: EmailMode; report: ReportCfg }
 export interface CareCfg { enabled: boolean; time: string; dailyCap: number; cadenceDays: number; channel: "whatsapp" | "email"; lastRun?: string }
-export interface SdrCfg { enabled: boolean; time: string; newPerDay: number; followupsPerDay: number; autoSend: boolean; lastRun?: string }
+export interface SdrCfg { enabled: boolean; time: string; newPerDay: number; followupsPerDay: number; autoSend: boolean; lastRun?: string; /** regulatory watch every N hours (0 = off) */ watchHours: number; lastWatch?: string }
 export interface Settings { ownerEmail: string; timezone: string; agents: Record<AgentId, AgentCfg>; care: CareCfg; sdr: SdrCfg }
 
 const DIR = process.env.MBAP_DATA_DIR ?? "data-out";
@@ -16,7 +16,7 @@ const FILE = `${DIR}/settings.json`;
 
 /** Starting report format per agent. The owner changes these by talking to the agent or editing in the UI. */
 export const DEFAULT_FORMATS: Record<AgentId, string> = {
-  "sdr-ae": "Sales report. 1) Headline: new prospects found, drafts waiting for me, replies (one sentence). 2) Market news worth knowing from the last day (new airports, operators, fuel market), with links. 3) Table: prospect | country | segment | status | next step. 4) Follow-ups due today. 5) One recommended action. Keep under 300 words.",
+  "sdr-ae": "Sales report. 1) Headline: new prospects found, drafts waiting for me, replies (one sentence). 2) Regulatory waves from the last day (what changed, where, impact and urgency for MBAP, what we should do), then other market news (new airports, operators, fuel market), with links. 3) Table: prospect | country | segment | status | next step. 4) Follow-ups due today. 5) One recommended action. Keep under 300 words.",
   "fuel-desk": "Overnight desk report. 1) Headline: orders taken, urgent requests, incidents. 2) Table of open requests: order | customer | airport | litres | window | status. 3) Escalations raised and their status. 4) Anything needing a human today. Keep under 200 words.",
   partners: "Supply-side report. 1) Headline on the fuel partner and the airport depot/into-plane provider (rates vs agreed: partner $1.090/L, depot $0.030/L). 2) Open tickets and SLA breaches. 3) Contracts nearing renewal. 4) Risks to MBAP's margin. Keep under 200 words.",
   cmo: "Marketing report. 1) Headline: what moved since yesterday. 2) Table: campaign | spend | leads | won | cost per lead | cost per win. 3) Two market or competitor notes with sources and dates. 4) One recommendation. Keep under 250 words.",
@@ -29,7 +29,7 @@ function defaults(): Settings {
   const agents = {} as Record<AgentId, AgentCfg>;
   for (const id of ALL_AGENT_IDS) agents[id] = { enabled: true, emailMode: id === "sdr-ae" ? "send" : "ask", report: { enabled: true, time: "07:00", format: DEFAULT_FORMATS[id], history: [] } };
   return { ownerEmail: process.env.REPORT_TO ?? "", timezone: process.env.REPORT_TZ ?? "Asia/Dubai", agents, care: { enabled: false, time: "10:00", dailyCap: 10, cadenceDays: 30, channel: "whatsapp" },
-    sdr: { enabled: false, time: "06:00", newPerDay: 10, followupsPerDay: 15, autoSend: false } };
+    sdr: { enabled: false, time: "06:00", newPerDay: 10, followupsPerDay: 15, autoSend: false, watchHours: 4 } };
 }
 
 let cache: Settings | null = null;

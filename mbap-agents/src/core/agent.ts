@@ -3,8 +3,11 @@ import { audit } from "./audit.js";
 import type { AgentDef, Session } from "./types.js";
 import { companyProfile } from "../knowledge/profile.js";
 import { runCtx } from "./context.js";
+import { provider, ROUTER_MODEL } from "./models.js";
+import { routeWithOpenRouter, runOpenRouter } from "./openrouter.js";
 
-const client = new Anthropic(); // credentials from ANTHROPIC_API_KEY (or `ant auth login`)
+let _client: Anthropic | null = null;
+const client = () => (_client ??= new Anthropic()); // direct-Anthropic path only; credentials from ANTHROPIC_API_KEY
 
 const SHARED_RULES = `# Rules that apply to every MBAP agent
 - You act for MBAP. Never invent prices, stock levels, contract terms, regulations or account data: use tools or say you don't know.
@@ -30,10 +33,18 @@ export async function runAgent(agent: AgentDef, session: Session, userMessage: s
   return runCtx.run({ session, agentId: agent.id }, () => runAgentInner(agent, session, userMessage));
 }
 
+async function runAgentViaOpenRouter(agent: AgentDef, session: Session, userMessage: string): Promise<AgentReply> {
+  const r = await runOpenRouter(agent, buildSystem(agent), session.history, userMessage);
+  audit({ type: "reply", agent: agent.id, session: session.id, model: r.model, stop: r.stopReason, via: "openrouter", cost: r.costUsd });
+  session.history.push({ role: "user", content: userMessage }, { role: "assistant", content: r.text });
+  return { text: r.stopReason === "refusal" ? "I can't help with that here. A team member will follow up." : r.text, agent: agent.id, model: r.model, stopReason: r.stopReason, usage: r.usage };
+}
+
 async function runAgentInner(agent: AgentDef, session: Session, userMessage: string): Promise<AgentReply> {
+  if (provider() === "openrouter") return runAgentViaOpenRouter(agent, session, userMessage);
   const server = agent.webSearch ? [{ type: "web_search_20260209", name: "web_search", max_uses: agent.webSearchUses ?? 5 } as const] : [];
 
-  const runner = client.beta.messages.toolRunner({
+  const runner = client().beta.messages.toolRunner({
     model: agent.model,
     max_tokens: agent.customerFacing ? 4000 : 16000,
     thinking: { type: "adaptive" },
@@ -70,12 +81,16 @@ async function runAgentInner(agent: AgentDef, session: Session, userMessage: str
 /** Cheap first-hop classifier for inbound messages. Falls back to the SDR/AE inbox when unsure. */
 export async function route(agents: AgentDef[], message: string): Promise<AgentDef> {
   const menu = agents.map((a) => `- ${a.id}: ${a.routing}`).join("\n");
-  const res = await client.messages.create({
-    model: process.env.MODEL_ROUTER ?? "claude-haiku-5-5",
-    max_tokens: 50,
-    system: `Route the inbound message to exactly one agent. Reply with ONLY the agent id.\n${menu}`,
-    messages: [{ role: "user", content: message }],
-  });
-  const id = res.content.flatMap((b) => (b.type === "text" ? [b.text.trim()] : []))[0] ?? "";
+  let id: string;
+  if (provider() === "openrouter") id = await routeWithOpenRouter(menu, message);
+  else {
+    const res = await client().messages.create({
+      model: ROUTER_MODEL(),
+      max_tokens: 50,
+      system: `Route the inbound message to exactly one agent. Reply with ONLY the agent id.\n${menu}`,
+      messages: [{ role: "user", content: message }],
+    });
+    id = res.content.flatMap((b) => (b.type === "text" ? [b.text.trim()] : []))[0] ?? "";
+  }
   return agents.find((a) => id.includes(a.id)) ?? agents.find((a) => a.id === "sdr-ae")!;
 }

@@ -58,7 +58,7 @@ assert.deepEqual(await (await call("/api/drafts")).json(), { pending: [], recent
 assert.equal((await call("/api/drafts/DR-abc123/approve", {})).status, 409);
 assert.equal(((await (await call("/api/memory")).json()) as any).insights.current.count, 0);
 const integ = (await (await call("/api/state")).json() as any).integrations;
-assert.deepEqual([integ.microsoft365, integ.whatsapp, integ.elevenlabs], [false, false, false]);
+assert.deepEqual([integ.microsoft365, integ.whatsapp, integ.elevenlabs], [false, false, false]); assert.equal(integ.llm.provider, "openrouter");
 // WhatsApp webhook: public, but only Meta's signed requests are accepted
 process.env.WHATSAPP_VERIFY_TOKEN = "vt"; process.env.WHATSAPP_APP_SECRET = "appsecret";
 assert.equal((await fetch(base + "/webhooks/whatsapp?hub.mode=subscribe&hub.verify_token=vt&hub.challenge=42")).status, 200);
@@ -74,10 +74,12 @@ assert.equal((await call("/api/sdr", { time: "7pm" })).status, 400);
 assert.equal((await call("/api/sdr", { newPerDay: 500 })).status, 200);                        // out of range: ignored
 const sd = (await (await call("/api/state")).json() as any).sdr;
 assert.deepEqual([sd.enabled, sd.time, sd.newPerDay, sd.followupsPerDay, sd.autoSend], [true, "05:30", 8, 12, true]);
+assert.equal((await call("/api/sdr", { watchHours: 6 })).status, 200); assert.equal((await call("/api/sdr", { watchHours: 99 })).status, 200);
+assert.equal(((await (await call("/api/state")).json()) as any).sdr.watchHours, 6);
 const sum = await (await call("/api/sdr")).json() as any;
 assert.deepEqual([sum.running, sum.due, sum.prospects, sum.intel.length, sum.last], [false, 0, 0, 0, null]);
 assert.equal((await call("/api/agents/sdr-ae", { enabled: false })).status, 200);
-assert.equal((await call("/api/sdr/run-now", {})).status, 409);                                // switched-off agent never runs
+assert.equal((await call("/api/sdr/run-now", {})).status, 409); assert.equal((await call("/api/sdr/watch-now", {})).status, 409);                                // switched-off agent never runs
 assert.equal((await call("/api/agents/sdr-ae", { enabled: true })).status, 200);
 // reports refuse to run without an API key, but never crash the server
 assert.equal((await call("/api/reports/nope/run", {})).status, 404);

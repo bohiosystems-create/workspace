@@ -11,7 +11,8 @@
 - [ ] Put the answers in `src/knowledge/profile.ts` (OPEN section) and `src/knowledge/pricing.ts`
 
 ## 2. Accounts and keys
-- [ ] Anthropic API key
+- [ ] OpenRouter account, API key, and a spend limit set on that key
+- [ ] OpenRouter privacy settings checked (the app already asks for providers that do not store prompts)
 - [ ] Microsoft 365 admin access (Entra + Exchange Online)
 - [ ] ElevenLabs API key
 - [ ] FullEnrich account with credits
@@ -58,6 +59,13 @@
 - [ ] WhatsApp drafts: click "Open WhatsApp", send from your own phone, press "Mark as sent"
 - [ ] Reply to one email from a test prospect address: follow-ups for that prospect stop
 - [ ] Decide the sanctions screening rule before any prospect gets a quote
+
+## 6c. Regulatory watch
+- [ ] Prospects tab: set "h regulation watch" (4 means every four hours, 0 turns it off), Save
+- [ ] Check regulation now: after a few minutes, Regulation section shows changes with impact, urgency and the opportunity for MBAP
+- [ ] Open three source links and confirm each says what the summary says
+- [ ] An "immediate" opportunity arrives by email as a regulatory alert; matching drafts are waiting in Drafts
+- [ ] Ask Legal to confirm anything before you act on it or quote it to a customer
 
 ## 7. WhatsApp
 - [ ] Create a feedback-request message template in Meta and wait for approval
