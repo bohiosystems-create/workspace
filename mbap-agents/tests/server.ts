@@ -16,7 +16,7 @@ const call = (path: string, body?: unknown, auth = true) =>
 assert.equal((await call("/api/state", undefined, false)).status, 401);
 const ui = await fetch(base + "/"); assert.equal(ui.status, 200); assert.match(await ui.text(), /MBAP Agents/);
 const st = await (await call("/api/state")).json() as any;
-assert.equal(st.agents.length, 10); assert.equal(st.agents.find((a: any) => a.id === "travel-pa").report.enabled, false, "no daily email for the chat-only travel assistant"); assert.equal(st.whatsappLines, 0); assert.ok(st.agents.every((a: any) => a.enabled && a.report.time === "07:00" && a.report.format.length > 20));
+assert.equal(st.agents.length, 11); assert.equal(st.agents.find((a: any) => a.id === "travel-pa").report.enabled, false, "no daily email for the chat-only travel assistant"); assert.equal(st.whatsappLines, 0); assert.ok(st.agents.every((a: any) => a.enabled && a.report.time === "07:00" && a.report.format.length > 20));
 assert.equal(st.timezone, "Asia/Dubai");
 
 // select which agents you want
@@ -121,5 +121,22 @@ assert.equal((await call("/api/chat", { session: "e4", message: "hi", agent: "it
 assert.equal((await call("/api/agents/it-manager", { enabled: false })).status, 200); assert.equal((await call("/api/it/run-now", {})).status, 409); assert.equal((await call("/api/it/scan-now", {})).status, 409); assert.equal((await call("/api/agents/it-manager", { enabled: true })).status, 200);
 // reports refuse to run without an API key, but never crash the server
 assert.equal((await call("/api/reports/nope/run", {})).status, 404);
+// procurement: panel endpoints (auth, validation, the owner's decisions)
+assert.equal((await call("/api/procurement", undefined, false)).status, 401);
+const pr0 = await (await call("/api/procurement")).json() as any; assert.deepEqual([pr0.settings.enabled, pr0.settings.autoSend, pr0.tasks.length, pr0.gaps.gaps.length], [false, false, 0, 3]);
+assert.equal((await call("/api/procurement", { dailyCap: 0 })).status, 400); assert.equal((await call("/api/procurement", { time: "99:00" })).status, 400); assert.equal((await call("/api/procurement", { scanDay: 9 })).status, 400);
+assert.equal((await call("/api/procurement", { enabled: true, autoSend: true, dailyCap: 5, challengeEveryDays: 21 })).status, 200); assert.deepEqual(((await (await call("/api/procurement")).json()) as any).settings, { ...pr0.settings, enabled: true, autoSend: true, dailyCap: 5, challengeEveryDays: 21 });
+await call("/api/procurement", { autoSend: false });
+{ const P = await import("../src/core/procurement.js"); P.saveSupplier({ name: "Panel Fuels", category: "fuel_supply", country: "Oman", email: "p@panel.example" }, "system");
+  assert.equal((await call("/api/procurement/supplier", { id: "S-0001", status: "bogus" })).status, 400); assert.equal((await call("/api/procurement/supplier", { id: "S-9999", status: "approved" })).status, 400);
+  assert.equal((await call("/api/procurement/supplier", { id: "S-0001", status: "approved" })).status, 200); assert.equal(P.getSupplier("S-0001")!.status, "approved");
+  await P.addTask({ kind: "decision", title: "Renew?", details: "d", urgency: "normal", supplierId: "S-0001" });
+  const o = await (await call("/api/procurement")).json() as any; assert.deepEqual([o.tasks.length, o.suppliers.length], [1, 1]);
+  assert.equal((await call("/api/procurement/task", { id: "T-0099", approve: true })).status, 400); assert.equal((await call("/api/procurement/task", { id: "T-0001", approve: true })).status, 200); assert.equal((await call("/api/procurement/task", { id: "T-0001", approve: true })).status, 400, "already decided");
+  const m = await P.submitSupplierMessage({ supplierId: "S-0001", kind: "rfq", item: "fuel", subject: "Request for quote", body: "Please send your best delivered price in USD per litre for 100,000 litres a month of Jet A-1 at OOMS, 30 day payment, 12 months." }, "system");
+  assert.match(m, /^Draft M-0001/); assert.equal(((await (await call("/api/procurement")).json()) as any).messages.length, 1);
+  assert.equal((await call("/api/procurement/message", { id: "M-0001", approve: true })).status, 200); assert.equal((await call("/api/procurement/message", { id: "M-0001", approve: true })).status, 400);
+  { assert.equal((await call("/api/agents/procurement", { enabled: false })).status, 200); assert.equal((await call("/api/procurement/run-now", {})).status, 409); await call("/api/agents/procurement", { enabled: true }); } }
+assert.match(await (await fetch(base + "/")).text(), /id="tProc"/);
 console.log("server ok");
 process.exit(0);

@@ -1,6 +1,6 @@
 import type { BetaRunnableTool } from "@anthropic-ai/sdk/lib/tools/BetaRunnableTool";
 
-export type AgentId = "sdr-ae" | "fuel-desk" | "partners" | "cmo" | "cfo" | "legal" | "customer-care" | "travel-pa" | "market-researcher" | "it-manager";
+export type AgentId = "sdr-ae" | "fuel-desk" | "partners" | "cmo" | "cfo" | "legal" | "customer-care" | "travel-pa" | "market-researcher" | "it-manager" | "procurement";
 export type Effort = "low" | "medium" | "high" | "xhigh" | "max";
 
 export interface AgentDef {

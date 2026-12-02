@@ -18,6 +18,8 @@ import { loadCatalog } from "./core/modelCatalog.js";
 import { listFindings } from "./core/toolFindings.js";
 import { CAPEX_CATS, addCapex, budgetVsActual, capexSchedule, listBudgets, listCapex, opexForecast, planForecast, removeCapex, saveBudget, updateCapex } from "./core/planning.js";
 import { runMarketIfDue, marketRunning, marketSummary } from "./core/marketJobs.js";
+import { procurementOverview, procurementRunning, runProcurementIfDue } from "./core/procurementJobs.js";
+import { resolveMessage, resolveTask, setSupplierStatus } from "./core/procurement.js";
 import { runSdrIfDue, runRegWatchIfDue, sdrRunning, sdrSummary, watchRunning } from "./core/sdrJobs.js";
 import { graphConfigured } from "./core/mail.js";
 import { lines } from "./core/lines.js";
@@ -46,7 +48,7 @@ import type { AgentId } from "./core/types.js";
  * Sessions are in memory: use Redis/DB before running more than one instance.
  */
 const here = dirname(fileURLToPath(import.meta.url));
-const INTERNAL_ONLY = new Set(["cmo", "cfo", "legal", "travel-pa", "market-researcher", "it-manager"]);
+const INTERNAL_ONLY = new Set(["cmo", "cfo", "legal", "travel-pa", "market-researcher", "it-manager", "procurement"]);
 
 const json = (res: ServerResponse, code: number, body: unknown) => { res.writeHead(code, { "content-type": "application/json" }); res.end(JSON.stringify(body)); };
 async function readBody(req: IncomingMessage, limit = 10_000_000): Promise<Buffer> {
@@ -199,6 +201,34 @@ createServer(async (req, res) => {
       if (!s.agents["market-researcher"].enabled) return json(res, 409, { error: "the market researcher is switched off" });
       void runMarketIfDue(new Date(), true).catch((e) => console.error("market scan:", e)); // takes minutes: background
       return json(res, 200, { started: true });
+    }
+    if (req.method === "GET" && path === "/api/procurement") return json(res, 200, procurementOverview());
+    if (req.method === "POST" && path === "/api/procurement") {
+      const b = JSON.parse((await readBody(req, 100_000)).toString() || "{}") as Record<string, unknown>, c = s.procurement;
+      if (typeof b.enabled === "boolean") c.enabled = b.enabled; if (typeof b.autoSend === "boolean") c.autoSend = b.autoSend;
+      if (typeof b.time === "string") { if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(b.time)) return json(res, 400, { error: "time must be HH:MM" }); c.time = b.time; }
+      for (const [k, lo, hi] of [["dailyCap", 1, 50], ["challengeEveryDays", 7, 365], ["rfqEveryDays", 7, 365], ["escalateSavingsUsdYear", 0, 1e9], ["expiryWarnDays", 7, 365], ["scanDay", 1, 7]] as const) {
+        if (b[k] === undefined) continue; const v = Number(b[k]); if (!Number.isFinite(v) || v < lo || v > hi) return json(res, 400, { error: `${k} must be between ${lo} and ${hi}` }); (c as unknown as Record<string, number>)[k] = v;
+      }
+      saveSettings(); return json(res, 200, c);
+    }
+    if (req.method === "POST" && path === "/api/procurement/run-now") {
+      if (procurementRunning()) return json(res, 409, { error: "already running" });
+      if (!s.agents.procurement.enabled) return json(res, 409, { error: "the procurement agent is switched off" });
+      void runProcurementIfDue(new Date(), true).catch((e) => console.error("procurement:", e)); return json(res, 200, { started: true });
+    }
+    if (req.method === "POST" && path === "/api/procurement/task") {
+      const b = JSON.parse((await readBody(req, 20_000)).toString() || "{}") as { id?: string; approve?: boolean; note?: string };
+      const r = resolveTask(String(b.id ?? ""), b.approve === true, b.note, "internal"); return r.startsWith("REFUSED") ? json(res, 400, { error: r }) : json(res, 200, { result: r });
+    }
+    if (req.method === "POST" && path === "/api/procurement/message") {
+      const b = JSON.parse((await readBody(req, 20_000)).toString() || "{}") as { id?: string; approve?: boolean };
+      try { return json(res, 200, { result: await resolveMessage(String(b.id ?? ""), b.approve === true) }); } catch (e) { return json(res, 400, { error: String((e as Error).message) }); }
+    }
+    if (req.method === "POST" && path === "/api/procurement/supplier") {
+      const b = JSON.parse((await readBody(req, 20_000)).toString() || "{}") as { id?: string; status?: string };
+      if (!["incumbent", "approved", "prospect", "blocked"].includes(String(b.status))) return json(res, 400, { error: "bad status" });
+      const r = setSupplierStatus(String(b.id ?? ""), b.status as "approved", "internal"); return r.startsWith("REFUSED") ? json(res, 400, { error: r }) : json(res, 200, { result: r });
     }
     if (req.method === "GET" && path === "/api/sdr") return json(res, 200, { ...sdrSummary(), running: sdrRunning() || watchRunning() });
     if (req.method === "POST" && path === "/api/sdr") {

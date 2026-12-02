@@ -92,6 +92,15 @@
 - [ ] Scan market now; open three findings' links and check the pricing they quote
 - [ ] A budget overrun, a spend spike or a price change on a model in use arrives by email from itmgr@
 
+## 6a3. Procurement
+- [ ] Give the Procurement agent its own mailbox (`procurement=...` in `AGENT_MAILBOXES`) and, if you want it on WhatsApp, a line (`procurement=...` in `WHATSAPP_LINES`)
+- [ ] Tell it your suppliers in chat ("our fuel partner is X, contact y@x.com, we pay 1.090 per litre until 2027-06-30"): it saves them, you clear them, and record the contracts (only you can)
+- [ ] Procurement tab: leave "send without asking me" off for the first weeks and read every draft; set the cadence, the daily cap and the saving that flags an award as high priority
+- [ ] Turn on the daily review and press Run now; check what it asked suppliers for and that replies land in its mailbox
+- [ ] Clear (or block) the new suppliers it finds: check each against your sanctions and KYC process first
+- [ ] Never approve an award without reading the quote and the supplier's terms yourself: the agent has not verified supply quality or payment security
+- [ ] Supplier email and web quotes are tested only against mocks: try one real request for quote end to end
+
 ## 6b2. Market researcher
 - [ ] Market tab: choose the airports to watch (ICAO codes), set the time (before the 07:00 report), tick "Daily market scan", Save
 - [ ] Run now; after a few minutes reopen the tab: prices with date, 7-day and 30-day change and a source link

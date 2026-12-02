@@ -7,7 +7,7 @@
     "typecheck": "tsc --noEmit",
     "chat": "tsx src/cli.ts",
     "serve": "tsx src/server.ts",
-    "test": "tsx tests/smoke.ts && tsx tests/care_sales.ts && tsx tests/sdr.ts && tsx tests/openrouter.ts && tsx tests/travel.ts && tsx tests/finance.ts && tsx tests/pnl_excel.ts && tsx tests/planning.ts && tsx tests/it.ts && tsx tests/market.ts && tsx tests/outlook.ts && tsx tests/wa_lines.ts && tsx tests/server.ts",
+    "test": "tsx tests/smoke.ts && tsx tests/care_sales.ts && tsx tests/sdr.ts && tsx tests/openrouter.ts && tsx tests/travel.ts && tsx tests/finance.ts && tsx tests/pnl_excel.ts && tsx tests/planning.ts && tsx tests/it.ts && tsx tests/market.ts && tsx tests/procurement.ts && tsx tests/outlook.ts && tsx tests/wa_lines.ts && tsx tests/server.ts",
     "airports:refresh": "tsx scripts/fetch-airports.ts",
     "fullenrich:login": "tsx scripts/fullenrich-login.ts",
     "travel:passport": "tsx scripts/travel-passport.ts"

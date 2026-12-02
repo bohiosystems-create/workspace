@@ -60,7 +60,7 @@ body.nomenu main{grid-template-columns:1fr}body.nomenu #agents{display:none}body
 <main>
   <section id="agents"></section>
   <section>
-    <div class="tabs"><button id="tChat" class="on">Chat</button><button id="tReport">Report</button><button id="tDrafts">Drafts</button><button id="tProspects">Prospects</button><button id="tMarket">Market</button><button id="tFinance">Finance</button><button id="tPlan">Plan</button><button id="tIt">IT costs</button><button id="tMemory">Customers</button></div>
+    <div class="tabs"><button id="tChat" class="on">Chat</button><button id="tReport">Report</button><button id="tDrafts">Drafts</button><button id="tProspects">Prospects</button><button id="tMarket">Market</button><button id="tFinance">Finance</button><button id="tPlan">Plan</button><button id="tProc">Procurement</button><button id="tIt">IT costs</button><button id="tMemory">Customers</button></div>
 
     <div class="view" id="chatView">
       <div class="row"><b id="who"></b><select id="picker" aria-label="Agent"></select><label class="sp hide" id="modeBox">Email <select id="mode"><option value="send">send</option><option value="ask">draft</option></select></label></div>
@@ -110,6 +110,14 @@ body.nomenu main{grid-template-columns:1fr}body.nomenu #agents{display:none}body
         <div class="row"><input id="cxName" type="text" placeholder="Name" style="flex:1;min-width:160px"><select id="cxCat"></select><input id="cxAmt" type="number" min="0" placeholder="USD" style="width:110px"><input id="cxDate" type="date"><select id="cxStat"><option value="planned">planned</option><option value="committed">committed</option><option value="spent">spent</option></select><button id="cxAdd">Add</button><span id="cxMsg"></span></div></div>
       <div class="item"><div class="k">Save this opex forecast as a budget</div>
         <div class="row"><input id="bgName" type="text" placeholder="Budget name" style="flex:1;min-width:160px"><input id="bgYear" type="number" min="2025" max="2035" style="width:90px"><button id="bgSave">Save budget</button><span id="bgMsg"></span></div></div>
+    </div>
+    <div class="view hide" id="procView">
+      <div class="item">
+        <div class="row"><label><input type="checkbox" id="prOn"> Daily procurement review</label><input type="time" id="prTime"><label><input type="checkbox" id="prAuto"> Send to cleared suppliers without asking me</label></div>
+        <div class="row"><input id="prCap" type="number" min="1" max="50" style="width:70px"> messages a day <input id="prChal" type="number" min="7" style="width:70px"> days between challenges <input id="prRfq" type="number" min="7" style="width:70px"> days between quote requests <input id="prSave$" type="number" min="0" style="width:110px"> USD a year flags an award as high priority</div>
+        <div class="row"><button id="prSave">Save</button><button id="prRun">Run now</button><span id="prMsg"></span></div>
+      </div>
+      <div id="prBox"></div>
     </div>
     <div class="view hide" id="itView">
       <div class="item">
@@ -189,9 +197,9 @@ try { setMenu(localStorage.getItem("mbap_nomenu") === "1"); } catch {}
 $("picker").onchange = () => { sel = $("picker").value; render(); };
 $("mode").onchange = () => update(sel, { emailMode: $("mode").value });
 
-const TABS = { Chat: "chatView", Report: "reportView", Drafts: "draftsView", Prospects: "prospectsView", Market: "marketView", Finance: "financeView", Plan: "planView", It: "itView", Memory: "memoryView" };
+const TABS = { Chat: "chatView", Report: "reportView", Drafts: "draftsView", Prospects: "prospectsView", Market: "marketView", Proc: "procView", Finance: "financeView", Plan: "planView", It: "itView", Memory: "memoryView" };
 for (const k of Object.keys(TABS)) $("t" + k).onclick = () => tab(k);
-function tab(k) { for (const [n, v] of Object.entries(TABS)) { $(v).classList.toggle("hide", n !== k); $("t" + n).classList.toggle("on", n === k); } ({ Drafts: loadDrafts, Prospects: loadProspects, Market: loadMarket, Finance: loadFinance, Plan: loadPlan, It: loadIt, Memory: loadMemory })[k]?.(); }
+function tab(k) { for (const [n, v] of Object.entries(TABS)) { $(v).classList.toggle("hide", n !== k); $("t" + n).classList.toggle("on", n === k); } ({ Drafts: loadDrafts, Prospects: loadProspects, Market: loadMarket, Proc: loadProc, Finance: loadFinance, Plan: loadPlan, It: loadIt, Memory: loadMemory })[k]?.(); }
 
 const say = (id, t) => { $(id).textContent = t; };
 $("saveFmt").onclick = async () => { await update(sel, { report: { format: $("fmt").value } }); say("rMsg", "Saved"); };
@@ -330,6 +338,30 @@ async function loadMarket() {
 }
 $("mkSave").onclick = async () => { try { await post("/api/market", { enabled: $("mkOn").checked, time: $("mkTime").value, airports: $("mkAir").value.split(",").map((x) => x.trim()).filter(Boolean) }); say("mkMsg", "Saved"); } catch (e) { say("mkMsg", e.message); } };
 $("mkRun").onclick = async () => { try { await post("/api/market/run-now", {}); say("mkMsg", "Started. It takes a few minutes: reopen this tab to see prices."); } catch (e) { say("mkMsg", e.message); } };
+async function loadProc() {
+  const d = await get("/api/procurement"), s = d.settings, box = $("prBox"); box.textContent = "";
+  $("prOn").checked = s.enabled; $("prTime").value = s.time; $("prAuto").checked = s.autoSend; $("prCap").value = s.dailyCap; $("prChal").value = s.challengeEveryDays; $("prRfq").value = s.rfqEveryDays; $("prSave$").value = s.escalateSavingsUsdYear;
+  if (d.running) box.append(el("div", "k", "Review running…"));
+  const act = async (path, body, msg) => { try { const r = await post(path, body); if (r.error) throw new Error(r.error); say("prMsg", msg || "Done"); loadProc(); } catch (e) { say("prMsg", e.message); } };
+  const sec = (title, n) => { const h = el("div", "k", `${title} (${n})`); h.style.marginTop = "18px"; box.append(h); };
+  sec("Waiting for you", d.tasks.length + d.messages.length);
+  for (const t of d.tasks) { const c = el("div", "item"); c.style.whiteSpace = "pre-wrap"; c.append(el("div", "k", `${t.urgency === "normal" ? "" : t.urgency.toUpperCase() + "  "}${t.title}`), el("div", "", t.details));
+    const r = el("div", "row"), a = el("button", "primary", "Approve"), x = el("button", "", "Reject"); a.onclick = () => act("/api/procurement/task", { id: t.id, approve: true }, "Approved"); x.onclick = () => act("/api/procurement/task", { id: t.id, approve: false }, "Rejected"); r.append(a, x); c.append(r); box.append(c); }
+  for (const m of d.messages) { const sup = d.suppliers.find((x) => x.id === m.supplierId); const c = el("div", "item"); c.style.whiteSpace = "pre-wrap"; c.append(el("div", "k", `${m.kind} to ${sup ? sup.name : m.supplierId} (${m.to}): ${m.subject}`), el("div", "", m.body));
+    const r = el("div", "row"), a = el("button", "primary", "Send"), x = el("button", "", "Discard"); a.onclick = () => act("/api/procurement/message", { id: m.id, approve: true }, "Sent"); x.onclick = () => act("/api/procurement/message", { id: m.id, approve: false }, "Discarded"); r.append(a, x); c.append(r); box.append(c); }
+  const g = d.gaps; sec("What we pay against the best live quote", g.gaps.length);
+  box.append(el("div", "", g.note || `Sized on ${g.monthlyLitres.toLocaleString()} litres a month. Total saving at stake: ${usd(g.totalSavingsUsdYear)} a year.`));
+  for (const x of g.gaps) box.append(el("div", "", `${x.item}${x.airport ? " @ " + x.airport : ""}   we pay ${x.current ?? "n/a"} USD/L   best quote ${x.best ? x.best.usdPerLitre + " (" + x.best.supplier + ")" : "none"}   saving ${x.savingsUsdYear === null ? "n/a" : usd(x.savingsUsdYear) + " a year"}`));
+  sec("Negotiations", d.negotiations.length);
+  for (const n of d.negotiations) { const sup = d.suppliers.find((x) => x.id === n.supplierId); const l = n.rounds.at(-1); box.append(el("div", "", `${sup ? sup.name : n.supplierId}   ${n.item}${n.airport ? " @ " + n.airport : ""}   ${n.status.replace("_", " ")}   ${l ? "last: " + l.direction + " " + l.ts.slice(0, 10) + (l.usdPerLitre ? " at " + l.usdPerLitre : "") : "no messages yet"}`)); }
+  sec("Suppliers", d.suppliers.length);
+  for (const x of d.suppliers) { const c = el("div", "item"), r = el("div", "row"); r.append(`${x.name}, ${x.country}   ${x.category.replace(/_/g, " ")}   ${x.status}   ${x.email || "no email"}`); if (x.sourceUrl) { const a = el("a", "", "source"); a.href = x.sourceUrl; a.target = "_blank"; a.rel = "noopener"; a.style.color = "inherit"; r.append(a); }
+    if (x.status === "prospect") { const a = el("button", "", "Clear for contact"), b = el("button", "", "Block"); a.onclick = () => act("/api/procurement/supplier", { id: x.id, status: "approved" }, "Cleared"); b.onclick = () => act("/api/procurement/supplier", { id: x.id, status: "blocked" }, "Blocked"); r.append(a, b); }
+    c.append(r); if (x.notes) c.append(el("div", "", x.notes)); box.append(c); }
+  if (d.last) { const c = el("div", "item"); c.style.whiteSpace = "pre-wrap"; c.append(el("div", "k", `Last review ${d.last.date}: ${d.last.flagged} expiring contract(s) flagged`)); for (const [ph, t] of Object.entries(d.last.phases)) c.append(el("div", "", `${ph}: ${t}`)); box.append(c); }
+}
+$("prSave").onclick = async () => { try { const r = await post("/api/procurement", { enabled: $("prOn").checked, time: $("prTime").value, autoSend: $("prAuto").checked, dailyCap: +$("prCap").value, challengeEveryDays: +$("prChal").value, rfqEveryDays: +$("prRfq").value, escalateSavingsUsdYear: +$("prSave$").value }); say("prMsg", r.error || "Saved"); } catch (e) { say("prMsg", e.message); } };
+$("prRun").onclick = async () => { try { const r = await post("/api/procurement/run-now", {}); say("prMsg", r.error || "Started. It takes a few minutes: reopen this tab to see results."); } catch (e) { say("prMsg", e.message); } };
 async function loadMemory() {
   const c = state.care; $("careOn").checked = c.enabled; $("careTime").value = c.time; $("careCh").value = c.channel; $("careCap").value = c.dailyCap; $("careCad").value = c.cadenceDays;
   const m = await get("/api/memory"), box = $("memoryBox"), cur = m.insights.current; box.textContent = "";

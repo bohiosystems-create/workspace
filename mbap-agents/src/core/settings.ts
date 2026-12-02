@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import type { AgentId } from "./types.js";
 
-export const ALL_AGENT_IDS: AgentId[] = ["sdr-ae", "fuel-desk", "partners", "customer-care", "cmo", "cfo", "legal", "travel-pa", "market-researcher", "it-manager"];
+export const ALL_AGENT_IDS: AgentId[] = ["sdr-ae", "fuel-desk", "partners", "customer-care", "cmo", "cfo", "legal", "travel-pa", "market-researcher", "it-manager", "procurement"];
 
 export interface ReportCfg { enabled: boolean; time: string; format: string; history: string[]; lastSent?: string }
 /** ask = drafts wait for your approval in the panel; send = the agent sends when you tell it to. */
@@ -11,7 +11,8 @@ export interface CareCfg { enabled: boolean; time: string; dailyCap: number; cad
 export interface SdrCfg { enabled: boolean; time: string; newPerDay: number; followupsPerDay: number; autoSend: boolean; lastRun?: string; /** regulatory watch every N hours (0 = off) */ watchHours: number; lastWatch?: string }
 export interface MarketCfg { enabled: boolean; time: string; /** airports whose fuel prices are watched (ICAO) */ airports: string[]; lastRun?: string }
 export interface ItCfg { enabled: boolean; time: string; /** monthly budget for agents + infrastructure, USD (0 = no budget) */ budgetMonthlyUsd: number; /** weekday for the tools market scan: 1 = Monday */ scanDay: number; lastRun?: string; lastScan?: string }
-export interface Settings { ownerEmail: string; timezone: string; agents: Record<AgentId, AgentCfg>; care: CareCfg; sdr: SdrCfg; market: MarketCfg; it: ItCfg }
+export interface ProcCfg { enabled: boolean; time: string; /** messages to suppliers are sent without waiting for your approval (only to suppliers you cleared) */ autoSend: boolean; dailyCap: number; challengeEveryDays: number; rfqEveryDays: number; /** savings (USD a year) above which an award is flagged high priority */ escalateSavingsUsdYear: number; expiryWarnDays: number; /** weekday for the search for new suppliers: 1 = Monday */ scanDay: number; lastRun?: string; lastScan?: string }
+export interface Settings { ownerEmail: string; timezone: string; agents: Record<AgentId, AgentCfg>; care: CareCfg; sdr: SdrCfg; market: MarketCfg; it: ItCfg; procurement: ProcCfg }
 
 const DIR = process.env.MBAP_DATA_DIR ?? "data-out";
 const FILE = `${DIR}/settings.json`;
@@ -25,6 +26,7 @@ export const DEFAULT_FORMATS: Record<AgentId, string> = {
   "customer-care": "Customer care report. 1) Headline: feedback received since yesterday, average rating, sentiment mix. 2) Table: customer | channel | rating | sentiment | main issue. 3) Top recurring themes this month vs last. 4) Open complaints needing a human. 5) Customers not contacted in over 30 days. Keep under 250 words.",
   "market-researcher": "Market brief. 1) Headline: what moved in fuel and oil since yesterday and what it means for MBAP (two sentences). 2) Table: airport | latest jet fuel price (USD/L) | change 7d | change 30d | source. 3) Benchmarks (IATA Jet Fuel Price Monitor by region) and where MBAP's buy cost and list price sit against them. 4) Commodities: Brent, ULSD/heating oil, jet crack spread, USD FX: latest, 7d and 30d change, direction. 5) Two or three market stories worth knowing, with links. 6) What I could not find. Keep under 350 words.",
   "it-manager": "IT and cost report. 1) Headline: spend this month so far, forecast and budget (one sentence). 2) Table by agent: model | calls | cost | share cached. 3) Cost lines still unpriced. 4) Top three savings with estimated USD per month, confidence and how to verify. 5) Market: new or cheaper models and tools this week, with links. Keep under 300 words.",
+  procurement: "Procurement report. 1) Headline: what we pay now against the best live quotes and the yearly saving at stake (one sentence). 2) Table: item | we pay (USD/L) | best live quote (USD/L) | supplier | saving per year. 3) Negotiations: supplier | item | last move | waiting on whom. 4) Decisions waiting for me (awards, price increases, new suppliers, expiring contracts), most urgent first. 5) New suppliers found this week. Keep under 250 words.",
   "travel-pa": "Travel report. 1) Upcoming trips with dates and references. 2) Anything that needs a decision (unconfirmed plans, visa or passport issues). Keep under 120 words.",
   cfo: "Finance & collections report. 1) Headline: collections and cash in one sentence. Do NOT list P&L lines: the month-to-date P&L is attached as an Excel file. 2) Table of overdue invoices: invoice | customer | amount | days overdue | last chase stage | next allowed stage. 3) Disputes and promises to pay. 4) Margin watch: any price below year average or near cost. 5) Plan: opex and capex versus budget year to date, and cash outlook (lowest cash month). 6) Decisions needed from me. Keep under 300 words.",
   legal: "Legal & compliance report. 1) Headline: contracts awaiting review, approvals pending. 2) Table: item | counterparty | risk (red/amber/green) | next step. 3) Regulatory or sanctions items worth knowing, with sources and dates. Keep under 200 words.",
@@ -36,7 +38,8 @@ function defaults(): Settings {
   return { ownerEmail: process.env.REPORT_TO ?? "", timezone: process.env.REPORT_TZ ?? "Asia/Dubai", agents, care: { enabled: false, time: "10:00", dailyCap: 10, cadenceDays: 30, channel: "whatsapp" },
     sdr: { enabled: false, time: "06:00", newPerDay: 10, followupsPerDay: 15, autoSend: false, watchHours: 4 },
     market: { enabled: false, time: "05:30", airports: ["OMDB", "OMDW", "HKJK", "DNMM", "FAOR", "HAAB", "UAAA", "UTTT"] },
-    it: { enabled: false, time: "06:30", budgetMonthlyUsd: 0, scanDay: 1 } };
+    it: { enabled: false, time: "06:30", budgetMonthlyUsd: 0, scanDay: 1 },
+    procurement: { enabled: false, time: "06:45", autoSend: false, dailyCap: 10, challengeEveryDays: 30, rfqEveryDays: 60, escalateSavingsUsdYear: 25000, expiryWarnDays: 90, scanDay: 3 } };
 }
 
 let cache: Settings | null = null;
@@ -48,7 +51,7 @@ export function getSettings(): Settings {
       const saved = JSON.parse(readFileSync(FILE, "utf8")) as Partial<Settings>;
       d.ownerEmail = saved.ownerEmail || d.ownerEmail; d.timezone = saved.timezone || d.timezone;
       for (const id of ALL_AGENT_IDS) { const a = saved.agents?.[id]; if (a) d.agents[id] = { enabled: a.enabled ?? true, emailMode: a.emailMode ?? d.agents[id].emailMode, report: { ...d.agents[id].report, ...a.report } }; }
-      d.care = { ...d.care, ...saved.care }; d.sdr = { ...d.sdr, ...saved.sdr }; d.market = { ...d.market, ...saved.market }; d.it = { ...d.it, ...saved.it };
+      d.care = { ...d.care, ...saved.care }; d.sdr = { ...d.sdr, ...saved.sdr }; d.market = { ...d.market, ...saved.market }; d.it = { ...d.it, ...saved.it }; d.procurement = { ...d.procurement, ...saved.procurement };
     } catch { /* corrupt file: fall back to defaults */ }
   }
   return (cache = d);
