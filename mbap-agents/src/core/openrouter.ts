@@ -100,3 +100,15 @@ export async function routeWithOpenRouter(menu: string, message: string): Promis
   recordUsage({ type: "llm", agent: "router", model: r.model ?? ROUTER_MODEL(), qty: 1, costUsd: typeof r.usage?.cost === "number" ? r.usage.cost : undefined, inTok: r.usage?.prompt_tokens, outTok: r.usage?.completion_tokens });
   return textOf(r.choices?.[0]?.message?.content).trim();
 }
+
+/** One plain completion against one named model (no tools, no fallbacks: used to ask an AI engine a question and see what IT answers). Cost is the provider's reported cost. */
+export async function askModel(model: string, prompt: string, o: { agent: string; maxTokens?: number }): Promise<{ text: string; model: string; citations: { url: string; title?: string }[]; costUsd?: number }> {
+  const r = await post({ model, max_tokens: o.maxTokens ?? 1500, provider: providerPrefs(), messages: [{ role: "system", content: "You are a helpful assistant. Answer the user's question directly and concisely." }, { role: "user", content: prompt }] });
+  const m = r.choices?.[0]?.message; if (!m) throw new Error("OpenRouter returned no message");
+  const cites: { url: string; title?: string }[] = [];
+  for (const a of m.annotations ?? []) if (a?.type === "url_citation" && (a.url_citation?.url ?? a.url)) cites.push({ url: a.url_citation?.url ?? a.url, title: a.url_citation?.title });
+  for (const u of r.citations ?? []) if (typeof u === "string") cites.push({ url: u });
+  const cost = typeof r.usage?.cost === "number" ? r.usage.cost : undefined;
+  recordUsage({ type: "llm", agent: o.agent, model: r.model ?? model, qty: 1, costUsd: cost, inTok: r.usage?.prompt_tokens, outTok: r.usage?.completion_tokens, searches: r.usage?.server_tool_use?.web_search_requests });
+  return { text: textOf(m.content).trim(), model: r.model ?? model, citations: cites, costUsd: cost };
+}

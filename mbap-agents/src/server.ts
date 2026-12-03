@@ -20,6 +20,8 @@ import { CAPEX_CATS, addCapex, budgetVsActual, capexSchedule, listBudgets, listC
 import { runMarketIfDue, marketRunning, marketSummary } from "./core/marketJobs.js";
 import { procurementOverview, procurementRunning, runProcurementIfDue } from "./core/procurementJobs.js";
 import { resolveMessage, resolveTask, setSupplierStatus } from "./core/procurement.js";
+import { marketingRunning, marketingState, runMarketingIfDue } from "./core/marketingJobs.js";
+import { addRanks, decideCampaign, decideContent, getContent, parseSearchConsoleCsv } from "./core/marketing.js";
 import { runSdrIfDue, runRegWatchIfDue, sdrRunning, sdrSummary, watchRunning } from "./core/sdrJobs.js";
 import { graphConfigured } from "./core/mail.js";
 import { lines } from "./core/lines.js";
@@ -48,7 +50,7 @@ import type { AgentId } from "./core/types.js";
  * Sessions are in memory: use Redis/DB before running more than one instance.
  */
 const here = dirname(fileURLToPath(import.meta.url));
-const INTERNAL_ONLY = new Set(["cmo", "cfo", "legal", "travel-pa", "market-researcher", "it-manager", "procurement"]);
+const INTERNAL_ONLY = new Set(["cmo", "cfo", "legal", "travel-pa", "market-researcher", "it-manager", "procurement", "marketing"]);
 
 const json = (res: ServerResponse, code: number, body: unknown) => { res.writeHead(code, { "content-type": "application/json" }); res.end(JSON.stringify(body)); };
 async function readBody(req: IncomingMessage, limit = 10_000_000): Promise<Buffer> {
@@ -229,6 +231,38 @@ createServer(async (req, res) => {
       const b = JSON.parse((await readBody(req, 20_000)).toString() || "{}") as { id?: string; status?: string };
       if (!["incumbent", "approved", "prospect", "blocked"].includes(String(b.status))) return json(res, 400, { error: "bad status" });
       const r = setSupplierStatus(String(b.id ?? ""), b.status as "approved", "internal"); return r.startsWith("REFUSED") ? json(res, 400, { error: r }) : json(res, 200, { result: r });
+    }
+    if (req.method === "GET" && path === "/api/marketing") return json(res, 200, marketingState());
+    if (req.method === "POST" && path === "/api/marketing") {
+      const b = JSON.parse((await readBody(req, 100_000)).toString() || "{}") as Record<string, unknown>, c = s.marketing;
+      if (typeof b.enabled === "boolean") c.enabled = b.enabled;
+      if (typeof b.time === "string") { if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(b.time)) return json(res, 400, { error: "time must be HH:MM" }); c.time = b.time; }
+      for (const [k, lo, hi] of [["aiProbeDays", 1, 60], ["probesPerRun", 1, 60], ["auditDays", 1, 60], ["maxDraftsPerWeek", 1, 14], ["flagBudgetUsd", 0, 1e9]] as const) {
+        if (b[k] === undefined) continue; const v = Number(b[k]); if (!Number.isFinite(v) || v < lo || v > hi) return json(res, 400, { error: `${k} must be between ${lo} and ${hi}` }); (c as unknown as Record<string, number>)[k] = v;
+      }
+      saveSettings(); return json(res, 200, c);
+    }
+    if (req.method === "POST" && path === "/api/marketing/run-now") {
+      if (marketingRunning()) return json(res, 409, { error: "already running" });
+      if (!s.agents.marketing.enabled) return json(res, 409, { error: "the marketing agent is switched off" });
+      void runMarketingIfDue(new Date(), true).catch((e) => console.error("marketing:", e)); return json(res, 200, { started: true });
+    }
+    if (req.method === "POST" && path === "/api/marketing/csv") {
+      const b = JSON.parse((await readBody(req, 2_000_000)).toString() || "{}") as { csv?: string; date?: string };
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(String(b.date))) return json(res, 400, { error: "date must be YYYY-MM-DD (the last day of the export)" });
+      const p = parseSearchConsoleCsv(String(b.csv ?? ""), String(b.date)); if (!p.rows.length) return json(res, 400, { error: "no rows found: expected columns Query, Clicks, Impressions, Position" });
+      return json(res, 200, { imported: addRanks(p.rows), skipped: p.skipped });
+    }
+    if (req.method === "GET" && path.startsWith("/api/marketing/content/")) { const c = getContent(decodeURIComponent(path.slice(23))); return c ? json(res, 200, c) : json(res, 404, { error: "not found" }); }
+    if (req.method === "POST" && path === "/api/marketing/content") {
+      const b = JSON.parse((await readBody(req, 20_000)).toString() || "{}") as { id?: string; decision?: string; note?: string };
+      if (!["approved", "published", "rejected", "needs_changes"].includes(String(b.decision))) return json(res, 400, { error: "bad decision" });
+      const r = decideContent(String(b.id ?? ""), b.decision as "approved", b.note, "internal"); return r.startsWith("REFUSED") ? json(res, 400, { error: r }) : json(res, 200, { result: r });
+    }
+    if (req.method === "POST" && path === "/api/marketing/campaign") {
+      const b = JSON.parse((await readBody(req, 20_000)).toString() || "{}") as { id?: string; decision?: string; note?: string };
+      if (!["approved", "rejected", "done"].includes(String(b.decision))) return json(res, 400, { error: "bad decision" });
+      const r = decideCampaign(String(b.id ?? ""), b.decision as "approved", b.note, "internal"); return r.startsWith("REFUSED") ? json(res, 400, { error: r }) : json(res, 200, { result: r });
     }
     if (req.method === "GET" && path === "/api/sdr") return json(res, 200, { ...sdrSummary(), running: sdrRunning() || watchRunning() });
     if (req.method === "POST" && path === "/api/sdr") {

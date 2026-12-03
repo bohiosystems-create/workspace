@@ -16,7 +16,7 @@ import { findProspectByContact, markDoNotContact, markReplied } from "./prospect
 import type { AgentDef } from "./types.js";
 
 const OPT_OUT = /^\s*(stop|unsubscribe|cancel|opt[\s-]?out|remove me)\b/i;
-const INTERNAL_ONLY = new Set(["cmo", "cfo", "legal", "travel-pa", "market-researcher", "it-manager", "procurement"]);
+const INTERNAL_ONLY = new Set(["cmo", "cfo", "legal", "travel-pa", "market-researcher", "it-manager", "procurement", "marketing"]);
 const seen = new Set<string>();
 const dedupe = (id: string) => { if (seen.has(id)) return true; seen.add(id); if (seen.size > 2000) seen.delete(seen.values().next().value as string); return false; };
 

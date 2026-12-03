@@ -16,7 +16,7 @@ const call = (path: string, body?: unknown, auth = true) =>
 assert.equal((await call("/api/state", undefined, false)).status, 401);
 const ui = await fetch(base + "/"); assert.equal(ui.status, 200); assert.match(await ui.text(), /MBAP Agents/);
 const st = await (await call("/api/state")).json() as any;
-assert.equal(st.agents.length, 11); assert.equal(st.agents.find((a: any) => a.id === "travel-pa").report.enabled, false, "no daily email for the chat-only travel assistant"); assert.equal(st.whatsappLines, 0); assert.ok(st.agents.every((a: any) => a.enabled && a.report.time === "07:00" && a.report.format.length > 20));
+assert.equal(st.agents.length, 12); assert.equal(st.agents.find((a: any) => a.id === "travel-pa").report.enabled, false, "no daily email for the chat-only travel assistant"); assert.equal(st.whatsappLines, 0); assert.ok(st.agents.every((a: any) => a.enabled && a.report.time === "07:00" && a.report.format.length > 20));
 assert.equal(st.timezone, "Asia/Dubai");
 
 // select which agents you want
@@ -138,5 +138,20 @@ await call("/api/procurement", { autoSend: false });
   assert.equal((await call("/api/procurement/message", { id: "M-0001", approve: true })).status, 200); assert.equal((await call("/api/procurement/message", { id: "M-0001", approve: true })).status, 400);
   { assert.equal((await call("/api/agents/procurement", { enabled: false })).status, 200); assert.equal((await call("/api/procurement/run-now", {})).status, 409); await call("/api/agents/procurement", { enabled: true }); } }
 assert.match(await (await fetch(base + "/")).text(), /id="tProc"/);
+// marketing: panel endpoints
+assert.equal((await call("/api/marketing", undefined, false)).status, 401);
+{ const mk = await (await call("/api/marketing")).json() as any; assert.deepEqual([mk.settings.enabled, mk.visibility.perEngine.length >= 1, mk.seo.totals.queries, mk.audit], [false, true, 0, null]);
+  assert.equal((await call("/api/marketing", { aiProbeDays: 0 })).status, 400); assert.equal((await call("/api/marketing", { time: "7am" })).status, 400); assert.equal((await call("/api/marketing", { enabled: true, aiProbeDays: 14, probesPerRun: 8 })).status, 200);
+  assert.equal(((await (await call("/api/marketing")).json()) as any).settings.aiProbeDays, 14);
+  assert.equal((await call("/api/marketing/csv", { csv: "Query,Clicks,Impressions,Position\njet fuel kenya,3,60,12.4", date: "yesterday" })).status, 400); assert.equal((await call("/api/marketing/csv", { csv: "nothing", date: "2026-12-01" })).status, 400);
+  assert.deepEqual(await (await call("/api/marketing/csv", { csv: "Query,Clicks,Impressions,Position\njet fuel kenya,3,60,12.4", date: "2026-12-01" })).json(), { imported: 1, skipped: 0 });
+  const MK = await import("../src/core/marketing.js"); const sv = MK.saveContent({ type: "linkedin", title: "Post", body: "A post about how Jet A-1 supply works for charter operators in East Africa, with sources linked." }, "system") as any;
+  assert.equal((await call("/api/marketing/content", { id: sv.id, decision: "published" })).status, 400, "cannot publish what was not approved"); assert.equal((await call("/api/marketing/content", { id: sv.id, decision: "bogus" })).status, 400);
+  assert.equal((await call("/api/marketing/content", { id: sv.id, decision: "approved" })).status, 200); assert.equal((await call("/api/marketing/content", { id: sv.id, decision: "published" })).status, 200);
+  assert.equal(((await (await call("/api/marketing/content/" + sv.id)).json()) as any).status, "published"); assert.equal((await call("/api/marketing/content/CT-9999")).status, 404);
+  const cp = MK.recommendCampaign({ channel: "linkedin", title: "Panel campaign", audience: "a", objective: "o", message: "A plain message about Jet A-1 supply.", budgetUsd: 100, durationDays: 14, expectedKpi: "k", rationale: "r" }, "system") as any;
+  assert.equal((await call("/api/marketing/campaign", { id: cp.id, decision: "approved" })).status, 200); assert.equal((await call("/api/marketing/campaign", { id: "CP-9999", decision: "approved" })).status, 400); assert.equal((await call("/api/marketing/campaign", { id: cp.id, decision: "x" })).status, 400);
+  assert.equal((await call("/api/agents/marketing", { enabled: false })).status, 200); assert.equal((await call("/api/marketing/run-now", {})).status, 409); await call("/api/agents/marketing", { enabled: true }); }
+assert.match(await (await fetch(base + "/")).text(), /id="tMkt"/);
 console.log("server ok");
 process.exit(0);

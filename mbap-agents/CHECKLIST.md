@@ -92,6 +92,15 @@
 - [ ] Scan market now; open three findings' links and check the pricing they quote
 - [ ] A budget overrun, a spend spike or a price change on a model in use arrives by email from itmgr@
 
+## 6a4. Marketing: SEO and AI visibility
+- [ ] Set `SITE_URL` (your website) and, if the brand has other spellings, `BRAND_NAMES`
+- [ ] Search Console: add a Google service account as a user (read only) on your property, then set `GSC_SITE_URL` (for example `sc-domain:yourdomain.com`) and `GOOGLE_SERVICE_ACCOUNT_JSON`. Or paste a "Queries" export in the Marketing tab
+- [ ] Set `AI_VISIBILITY_MODELS` to the engines whose answers matter (OpenRouter model ids, comma separated; search-enabled ones such as `perplexity/sonar`), and check the ids against the model catalogue
+- [ ] Tell the agent your competitors and the 10 questions a buyer would ask; check none names MBAP. Watch the cost in the IT tab for a week before raising the probe limits
+- [ ] Run the first audit and fix what it lists: AI crawlers blocked in robots.txt, missing sitemap, missing structured data are the usual ones
+- [ ] Read every draft before approving: the agent cites sources, but you check facts, price and compliance wording; publish yourself and mark it published
+- [ ] Search Console, the engines' API answers and the audit are tested only against mocks: confirm the first real run end to end
+
 ## 6a3. Procurement
 - [ ] Give the Procurement agent its own mailbox (`procurement=...` in `AGENT_MAILBOXES`) and, if you want it on WhatsApp, a line (`procurement=...` in `WHATSAPP_LINES`)
 - [ ] Tell it your suppliers in chat ("our fuel partner is X, contact y@x.com, we pay 1.090 per litre until 2027-06-30"): it saves them, you clear them, and record the contracts (only you can)
