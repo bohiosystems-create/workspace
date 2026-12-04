@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { audit } from "./audit.js";
 import { loadJson, saveJson } from "./persist.js";
 import { sendMail } from "./mail.js";
@@ -27,7 +28,7 @@ export interface Quote {
   id: string; created: string; updated: string; status: QStatus; channel: "email" | "whatsapp" | "panel"; contact: Contact;
   airport?: string; airportName?: string; product: string; litres?: number; upliftDate?: string; aircraft?: string; request: string; requestedPrice?: number;
   priceUsdPerL?: number; totalUsd?: number; validUntil?: string; flags: string[]; missing: string[]; mailbox?: string; threadSubject?: string;
-  revisionOf?: string; edited?: boolean; sent?: { at: string; by: "owner" | "auto"; via: string }; decided?: { at: string; note?: string }; infoRequests: number; ownerNotified?: boolean; counters?: number; requestText?: string; dueBy?: string; prepared?: { by: string; sheetDate: string; at: string }; checks?: Check[]; review?: { by: string; ok: boolean; issues: string[]; at: string }; nudged?: "soon" | "late"; confirmed?: { at: string; jobId: string };
+  revisionOf?: string; edited?: boolean; sent?: { at: string; by: "owner" | "auto"; via: string }; decided?: { at: string; note?: string }; infoRequests: number; ownerNotified?: boolean; emailCode?: string; counters?: number; requestText?: string; dueBy?: string; prepared?: { by: string; sheetDate: string; at: string }; checks?: Check[]; review?: { by: string; ok: boolean; issues: string[]; at: string }; nudged?: "soon" | "late"; confirmed?: { at: string; jobId: string };
 }
 export interface Check { id: string; ok: boolean; detail: string; /** a failing hard check blocks sending, for everyone */ hard: boolean }
 interface Store { seq: number; quotes: Quote[]; processed: string[]; acks: Record<string, number>; promises: Record<string, { dueBy: string; text: string; at: string }> }
@@ -283,9 +284,9 @@ export function ownerSummary(q: Quote, now = new Date()): string {
   return `${q.id}: ${q.contact.company ?? q.contact.name ?? q.contact.email ?? q.contact.phone}, ${q.litres?.toLocaleString("en-US") ?? "?"} L Jet A-1 at ${q.airport ?? "?"}${q.priceUsdPerL !== undefined ? ` at USD ${q.priceUsdPerL}/L` : ""}.${m}${q.flags.length ? ` Check: ${q.flags.join("; ")}.` : ""}\n${q.dueBy ? ` Promised to the customer by ${hhmm(new Date(q.dueBy), "UTC")} UTC.` : ""} ${q.prepared ? `Prepared from the CFO price sheet of ${q.prepared.sheetDate}.` : ""} Sales agent review: ${q.review ? (q.review.ok ? "ok" : "ISSUES: " + q.review.issues.join("; ")) : "pending"}. Code checks: ${(q.checks ?? []).filter((x) => !x.ok).length ? (q.checks ?? []).filter((x) => !x.ok).map((x) => `${x.hard ? "FAILED" : "check"} ${x.id} (${x.detail})`).join("; ") : "all passed"}.\nReply "approve ${q.id}" to send it, or "decline ${q.id}". Edit the price in the Quotes tab.`;
 }
 export async function notifyOwner(q: Quote, now = new Date()): Promise<void> {
-  const s = st(), x = s.quotes.find((y) => y.id === q.id); if (!x || x.ownerNotified) return; x.ownerNotified = true; save(s);
+  const s = st(), x = s.quotes.find((y) => y.id === q.id); if (!x || x.ownerNotified) return; x.ownerNotified = true; x.emailCode = randomBytes(4).toString("hex").slice(0, 6).toUpperCase(); save(s);
   const text = ownerSummary(q, now), to = ownerMailbox(), r = renderQuote(q, now);
-  try { if (to) await sendMail({ to, subject: `Quote waiting: ${q.id} ${q.airport ?? ""}`, body: `${text}\n\n----- what the customer will receive -----\n${r.body}${r.missing.length ? `\n\nBlocked until you complete: ${r.missing.join(", ")}` : ""}`, kind: "report", ref: q.id }); } catch (e) { audit({ type: "quote_notify_failed", via: "email", error: String(e).slice(0, 120) }); }
+  try { if (to) await sendMail({ to, subject: `Quote waiting: ${q.id} ${q.airport ?? ""}`, body: `${text}\n\nTo approve by email, reply to this message with: approve ${x.emailCode}\nTo decline: decline ${x.emailCode} and a reason. (The code is for this quotation only.)\n\n----- what the customer will receive -----\n${r.body}${r.missing.length ? `\n\nBlocked until you complete: ${r.missing.join(", ")}` : ""}`, kind: "report", ref: q.id }); } catch (e) { audit({ type: "quote_notify_failed", via: "email", error: String(e).slice(0, 120) }); }
   const n = (process.env.OWNER_WHATSAPP ?? "").split(",").map((v) => v.trim()).filter(Boolean)[0];
   if (n && waConfigured()) { try { await sendWhatsAppText(n, text); } catch (e) { audit({ type: "quote_notify_failed", via: "whatsapp", error: String(e).slice(0, 120) }); } }
 }
@@ -293,6 +294,14 @@ export async function notifyOwner(q: Quote, now = new Date()): Promise<void> {
 export async function ownerCommand(from: string, text: string): Promise<string | null> {
   const m = /^\s*(approve|send|decline|reject)\s+(Q-\d{4})\b\s*(.*)$/is.exec(text); if (!m || !isOwnerNumber(from)) return null;
   const id = m[2].toUpperCase(); return /^(approve|send)$/i.test(m[1]) ? approveQuote(id, "internal") : declineQuote(id, m[3], "internal");
+}
+/** The owner answers a "Quote waiting" email: "approve 3FA9C1" or "decline 3FA9C1 too low". The sender must be the owner's address AND quote the code that only the notification carried, so a forged From line alone cannot send anything. */
+export async function emailApproval(from: string, subject: string, body: string, now = new Date()): Promise<string | null> {
+  const owner = ownerMailbox()?.toLowerCase(); if (!owner || from.toLowerCase() !== owner) return null;
+  const m = /^\s*(approve|yes|send|decline|reject|no)\b[ \t]*([A-Fa-f0-9]{6})?[ \t]*(.*)$/im.exec(body.trim().split(/\r?\n/).find((l) => l.trim()) ?? ""); if (!m) return null;
+  const id = (/\bQ-\d{4}\b/i.exec(subject) ?? /\bQ-\d{4}\b/i.exec(body))?.[0].toUpperCase(); if (!id) return null; const q = getQuote(id); if (!q) return null;
+  if (!q.emailCode || (m[2] ?? "").toUpperCase() !== q.emailCode) return `${id}: not changed. Reply with the approval code from the notification email (for example "approve ${q.emailCode ?? "CODE"}"), or use WhatsApp or the Quotes tab.`;
+  return /^(approve|yes|send)$/i.test(m[1]) ? approveQuote(id, "internal", now) : declineQuote(id, m[3], "internal");
 }
 export const quotesOverview = (now = new Date()) => ({ stats: quoteStats(now), quotes: listQuotes(undefined, now).slice(0, 100).map((q) => ({ ...q, preview: q.status === "pending_owner" ? renderQuote(q, now) : undefined, blocker: q.status === "pending_owner" ? blocker(q) : null })), settings: cfg(), templateMissing: templateMissing(), served: servedAirports(), notes: { price: `Base price is the list price USD ${PRICING.listPrice}/L plus each airport's difference (set below).` } });
 /** What happens right after a draft exists: ask for missing details (templated), send on its own only if every rule allows, else tell the owner at once. */

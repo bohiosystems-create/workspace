@@ -159,4 +159,15 @@ process.env.OPENROUTER_API_KEY = "k"; for (const id of ["cfo", "sdr-ae"] as cons
   const mine = async (d: Date) => (await Q.slaNudges(d)).filter((x) => x.startsWith(base.id)); assert.equal((await mine(t(-60))).length, 0); const soon = await mine(t(-5)); assert.equal(soon.length, 1); assert.match(soon[0], /due to the customer in 5 minutes/); assert.equal((await mine(t(-4))).length, 0, "only once");
   const late = await mine(t(3)); assert.equal(late.length, 1); assert.match(late[0], /3 minutes past the time we promised/); assert.equal((await mine(t(9))).length, 0);
 }
+// ---------------------------------------------------------------- the owner approves by replying to the notification email
+{
+  S.quotes.autoSend = false; const e = draft({ airport: "HKJK", litres: 7000, company: "Mail Air" }, { channel: "email", email: "ops@charter.example", subject: "mail" }).quote; await Q.notifyAfter(e, NOW);
+  const note = outbox().filter((m) => m.to === "owner@mbap.example").at(-1); assert.match(note.body, new RegExp(`reply to this message with: approve [0-9A-F]{6}`)); const code = /approve ([0-9A-F]{6})/.exec(note.body)![1];
+  assert.equal(await Q.emailApproval("stranger@evil.example", `Re: Quote waiting: ${e.id}`, `approve ${code}`, NOW), null, "not the owner's address: ignored");
+  assert.match((await Q.emailApproval("owner@mbap.example", `Re: Quote waiting: ${e.id}`, "yes", NOW))!, /not changed/, "the owner's address without the code changes nothing");
+  assert.match((await Q.emailApproval("owner@mbap.example", `Re: Quote waiting: ${e.id}`, "approve AAAAAA", NOW))!, /not changed/); assert.equal(Q.getQuote(e.id)!.status, "pending_owner");
+  const n0 = outbox().length; assert.match((await Q.emailApproval("Owner@MBAP.example", `Re: Quote waiting: ${e.id} HKJK`, `approve ${code}\n\nOn Mon, someone wrote:`, NOW))!, /sent to ops@charter.example/); assert.equal(outbox().length, n0 + 1); assert.equal(Q.getQuote(e.id)!.sent!.by, "owner");
+  const e2 = draft({ airport: "HKJK", litres: 7000, company: "Mail Air" }, { channel: "email", email: "ops@charter.example", subject: "mail2" }).quote; await Q.notifyAfter(e2, NOW); const c2 = /approve ([0-9A-F]{6})/.exec(outbox().filter((m) => m.to === "owner@mbap.example").at(-1).body)![1];
+  assert.match((await Q.emailApproval("owner@mbap.example", `Re: Quote waiting: ${e2.id}`, `decline ${c2} too low`, NOW))!, /declined/); assert.equal(Q.getQuote(e2.id)!.status, "declined");
+}
 console.log("quotes ok"); process.exit(0);

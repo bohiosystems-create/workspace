@@ -14,7 +14,7 @@ import { suppress } from "./outreach.js";
 import { customers, type Customer } from "../data/store.js";
 import { findProspectByContact, markDoNotContact, markReplied } from "./prospectStore.js";
 import { handleQuoteMail, QUOTE_INTENT, quoteMailbox } from "./quoteJobs.js";
-import { ownerCommand } from "./quoting.js";
+import { ownerCommand, emailApproval } from "./quoting.js";
 import { ownerLogisticsCommand } from "./logistics.js";
 import type { AgentDef } from "./types.js";
 
@@ -99,6 +99,10 @@ async function pollMailbox(mailbox: string): Promise<number> {
   for (const m of value) {
     const addr = m.from?.emailAddress.address?.toLowerCase() ?? "";
     const cust = byEmail(addr), thread = cust && activeThread("email", cust.email ?? addr);
+    if (addr && !ROBOT.test(addr) && /\bQ-\d{4}\b/i.test(m.subject ?? "")) { // the owner answers a quote notification by email: code-checked, handled by code
+      const r = await emailApproval(addr, m.subject ?? "", stripQuoted(m.body.content));
+      if (r !== null) { await sendMail({ to: addr, subject: /^re:/i.test(m.subject ?? "") ? m.subject ?? "" : `Re: ${m.subject}`, body: r, kind: "report", ref: "quote-approval", from: mailbox }); await fetch(`https://graph.microsoft.com/v1.0/users/${box}/messages/${m.id}`, { method: "PATCH", headers: { ...auth, "content-type": "application/json" }, body: JSON.stringify({ isRead: true }) }); handled++; continue; }
+    }
     if (mailbox.toLowerCase() === quoteMailbox() && addr && !ROBOT.test(addr) && !AUTO.test(m.subject ?? "") && QUOTE_INTENT.test(`${m.subject ?? ""} ${m.body.content}`)) { // a request for a quotation: handled within seconds
       if (!cust && findProspectByContact({ email: addr })) markReplied({ email: addr }, `asked for a quote: "${(m.subject ?? "").slice(0, 80)}"`);
       const r = await handleQuoteMail({ id: m.id, subject: m.subject ?? "", from: addr, body: stripQuoted(m.body.content) }, mailbox);
