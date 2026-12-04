@@ -18,13 +18,14 @@ const mine = (): Q.Quote[] => { const o = originOf(); return o ? Q.openQuotesFor
 export const draftQuoteTool = betaZodTool({
   name: "draft_quote",
   description: "Turn a request for jet fuel into a quotation draft. Give what the customer said: airport (name or ICAO/IATA), litres, uplift date, aircraft, company, name. Code sets the price from today's sheet and fills the template; the owner approves before anything is sent. Missing airport or litres: the customer gets a short question automatically. Pass id to complete an earlier draft. If a customer asks for a lower price, record it as requestedPriceUsdPerL and use negotiate_quote. NEVER state a price to a customer yourself.",
-  inputSchema: z.object({ airport: z.string().optional(), litres: z.number().optional(), product: z.string().optional().describe("default Jet A-1"), upliftDate: z.string().optional(), aircraft: z.string().optional(), company: z.string().optional(), contactName: z.string().optional(), requestSummary: z.string().optional().describe("One line of what they asked"), requestedPriceUsdPerL: z.number().optional(), id: z.string().optional(), customerEmail: z.string().optional().describe("Owner only: for a request the owner dictates"), customerPhone: z.string().optional().describe("Owner only") }),
+  inputSchema: z.object({ airport: z.string().optional(), litres: z.number().optional(), product: z.string().optional().describe("default Jet A-1"), upliftDate: z.string().optional(), aircraft: z.string().optional(), company: z.string().optional(), contactName: z.string().optional(), requestSummary: z.string().optional().describe("One line of what they asked"), requestedPriceUsdPerL: z.number().optional(), unit: z.enum(["litres", "usgal"]).optional().describe("The unit of the quantity the customer gave: litres (default) or US gallons"), id: z.string().optional(), customerEmail: z.string().optional().describe("Owner only: for a request the owner dictates"), customerPhone: z.string().optional().describe("Owner only") }),
   run: async (i: any) => {
     const o = originOf() ?? (actor() === "internal" ? ((i.customerEmail || i.customerPhone) ? { channel: "panel" as const, email: i.customerEmail, phone: i.customerPhone ? digits(i.customerPhone) : undefined } : null) : null);
     if (!o) return "REFUSED: no reply address for this request.";
+    if (i.unit === "usgal" && i.litres) i = { ...i, litres: Math.round(i.litres * 3.785411784) };
     const r = Q.draftQuote(i, o); if (!r.ok) return `REFUSED: ${r.error}.`;
     const q = r.quote; void Q.notifyAfter(q);
-    if (isExternal()) return q.status === "needs_info" ? `Recorded as ${q.id}. We still need: ${q.missing.join("; ")}. Ask for just that. State no price.` : `Recorded as ${q.id}. Our team is preparing the quotation and it will be sent shortly. State no price.`;
+    if (isExternal()) return q.status === "needs_info" ? `Recorded as ${q.id}. We still need: ${q.missing.join("; ")}. Ask for just that. State no price.` : `Recorded as ${q.id}. Our team is preparing the quotation${q.dueBy ? `: tell the customer to expect it by ${q.dueBy.slice(11, 16)} UTC` : ""}. State no price.`;
     return JSON.stringify({ id: q.id, status: q.status, airport: q.airport, litres: q.litres, priceUsdPerL: q.priceUsdPerL, flags: q.flags, missing: q.missing, note: q.status === "pending_owner" ? "waiting for the owner" : "the customer was asked for the missing details" });
   },
 });
@@ -49,4 +50,16 @@ export const todaysPriceTool = betaZodTool({
 const owner = <T>(fn: (i: T) => unknown | Promise<unknown>) => async (i: T) => { if (actor() !== "internal") return "REFUSED: only the owner can approve, edit or decline quotes."; const r = await fn(i); return typeof r === "string" ? r : JSON.stringify(r); };
 export const decideQuoteTool = betaZodTool({ name: "decide_quote", description: "OWNER ONLY. Approve (sends the quotation to the customer now) or decline a quote, only when the owner tells you in this conversation.", inputSchema: z.object({ id: z.string(), decision: z.enum(["approve", "decline"]), note: z.string().optional() }), run: owner((i: any) => (i.decision === "approve" ? Q.approveQuote(i.id, "internal") : Q.declineQuote(i.id, i.note, "internal"))) });
 export const editQuoteTool = betaZodTool({ name: "edit_quote", description: "OWNER ONLY. Change the price per litre, litres or validity (days) of a quote waiting for approval. Prices below today's floor are refused.", inputSchema: z.object({ id: z.string(), priceUsdPerL: z.number().optional(), litres: z.number().optional(), validityDays: z.number().optional() }), run: owner((i: any) => Q.editQuote(i.id, i, "internal")) });
-export const quoteTools = [draftQuoteTool, negotiateQuoteTool, myQuotesTool, todaysPriceTool, decideQuoteTool, editQuoteTool];
+export const reviewQuoteTool = betaZodTool({
+  name: "review_quote",
+  description: "The sales review of a quotation the CFO price sheet prepared: compare it with the customer's own message. Check: the airport is the one they asked for (and only one airport per quote), the quantity and unit are what they wrote (gallons are not litres), nothing they asked for is missing or ignored (a price request, a date, a second airport), the product is Jet A-1. Verdict ok only if everything matches; otherwise issues with each problem in one line. You do not change the quote.",
+  inputSchema: z.object({ id: z.string(), verdict: z.enum(["ok", "issues"]), issues: z.array(z.string()).default([]) }),
+  run: async (i: any) => { if (actor() === "external") return NOT_FOR_CUSTOMERS; return Q.reviewQuote(i.id, i.verdict, i.issues, actor()); },
+});
+export const quoteContextTool = betaZodTool({
+  name: "quote_context",
+  description: "A prepared quotation with the customer's original message and the results of the code's checks, for review. Internal.",
+  inputSchema: z.object({ id: z.string() }),
+  run: async (i: any) => { if (actor() === "external") return NOT_FOR_CUSTOMERS; const q = Q.getQuote(i.id); return q ? JSON.stringify({ id: q.id, status: q.status, customerMessage: q.requestText ?? q.request, summaryByIntakeAgent: q.request, airport: q.airport, litres: q.litres, priceUsdPerL: q.priceUsdPerL, totalUsd: q.totalUsd, validUntil: q.validUntil, requestedPrice: q.requestedPrice, upliftDate: q.upliftDate, aircraft: q.aircraft, flags: q.flags, checks: q.checks }) : "unknown quote"; },
+});
+export const quoteTools = [reviewQuoteTool, quoteContextTool, draftQuoteTool, negotiateQuoteTool, myQuotesTool, todaysPriceTool, decideQuoteTool, editQuoteTool];

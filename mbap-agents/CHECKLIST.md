@@ -109,6 +109,9 @@
 - [ ] Clear the fuel and depot suppliers in Procurement (only cleared suppliers are asked for prices or used in the sheet) and give each a contact email; add the contracts you have
 - [ ] Optionally set `QUOTE_MAILBOX` (default: the sales agent's mailbox in `AGENT_MAILBOXES`), switch on "Answer quotation requests", and put your WhatsApp in `OWNER_WHATSAPP` to approve with `approve Q-0001`
 - [ ] Leave "Send quotes without asking me" off until the Quotes tab shows the drafts are right
+- [ ] Set the promised answer time (Quotes tab, minutes) to one you beat every time; it is quoted to the customer in the instant reply
+- [ ] Read the code checks and the sales review line on each draft before approving; `MODEL_FAST` / `MODEL_QUOTES` pick the model (fast one by default)
+- [ ] Logistics tab: add the refueller, depot and handler contacts per airport; give the agent a mailbox (`logistics=...` in `AGENT_MAILBOXES`); release jobs with `dispatch U-0001`; try one real sale end to end
 
 ## 6a3. Procurement
 - [ ] Give the Procurement agent its own mailbox (`procurement=...` in `AGENT_MAILBOXES`) and, if you want it on WhatsApp, a line (`procurement=...` in `WHATSAPP_LINES`)

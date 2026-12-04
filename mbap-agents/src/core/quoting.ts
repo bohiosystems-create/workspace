@@ -6,7 +6,7 @@ import { getSettings, saveSettings, type QuoteTemplate } from "./settings.js";
 import { isSuppressed, ownerMailbox } from "./outreach.js";
 import { sendWhatsAppText, waConfigured, digits } from "./whatsapp.js";
 import { isOwnerNumber } from "./lines.js";
-import { priceFor } from "./dailyPrice.js";
+import { currentSheet, priceFor } from "./dailyPrice.js";
 import { customers } from "../data/store.js";
 import { getAirport } from "../data/airports.js";
 import { PRICING } from "../knowledge/pricing.js";
@@ -27,10 +27,11 @@ export interface Quote {
   id: string; created: string; updated: string; status: QStatus; channel: "email" | "whatsapp" | "panel"; contact: Contact;
   airport?: string; airportName?: string; product: string; litres?: number; upliftDate?: string; aircraft?: string; request: string; requestedPrice?: number;
   priceUsdPerL?: number; totalUsd?: number; validUntil?: string; flags: string[]; missing: string[]; mailbox?: string; threadSubject?: string;
-  revisionOf?: string; edited?: boolean; sent?: { at: string; by: "owner" | "auto"; via: string }; decided?: { at: string; note?: string }; infoRequests: number; ownerNotified?: boolean; counters?: number; confirmed?: { at: string; jobId: string };
+  revisionOf?: string; edited?: boolean; sent?: { at: string; by: "owner" | "auto"; via: string }; decided?: { at: string; note?: string }; infoRequests: number; ownerNotified?: boolean; counters?: number; requestText?: string; dueBy?: string; prepared?: { by: string; sheetDate: string; at: string }; checks?: Check[]; review?: { by: string; ok: boolean; issues: string[]; at: string }; nudged?: "soon" | "late"; confirmed?: { at: string; jobId: string };
 }
-interface Store { seq: number; quotes: Quote[]; processed: string[]; acks: Record<string, number> }
-const st = (): Store => loadJson<Store>("quotes", { seq: 0, quotes: [], processed: [], acks: {} });
+export interface Check { id: string; ok: boolean; detail: string; /** a failing hard check blocks sending, for everyone */ hard: boolean }
+interface Store { seq: number; quotes: Quote[]; processed: string[]; acks: Record<string, number>; promises: Record<string, { dueBy: string; text: string; at: string }> }
+const st = (): Store => { const s = loadJson<Store>("quotes", { seq: 0, quotes: [], processed: [], acks: {}, promises: {} }); s.promises ??= {}; return s; };
 const save = (s: Store) => saveJson("quotes", s);
 const c3 = (n: number) => Math.ceil(n * 1000 - 1e-9) / 1000;
 const day = (d: Date) => d.toISOString().slice(0, 10);
@@ -69,7 +70,7 @@ export function draftQuote(i: DraftInput, o: Origin, now = new Date()): { ok: tr
   const recent = s.quotes.filter((x) => sameContact(x.contact, o) && Date.parse(x.created) > now.getTime() - 864e5).length;
   if (!q && recent >= 10) return { ok: false, error: "too many requests from this sender today: a person will follow up" };
   if (!q && s.quotes.filter((x) => x.status === "pending_owner" || x.status === "needs_info").length >= 200) return { ok: false, error: "200 quotes are already open: the owner must clear some" };
-  const isNew = !q;
+  const isNew = !q, wasNeeds = q?.status === "needs_info", pr = takePromise(s, o);
   q ??= { id: `Q-${String(++s.seq).padStart(4, "0")}`, created: now.toISOString(), updated: now.toISOString(), status: "needs_info", channel: o.channel, contact: { email: o.email?.toLowerCase(), phone: o.phone }, product: "Jet A-1", request: "", flags: [], missing: [], infoRequests: 0, mailbox: o.mailbox, threadSubject: clean(o.subject, 150), revisionOf: (o as any).revisionOf };
   if (q.status === "pending_owner" && !isNew) q.edited = q.edited ?? false;
   q.contact = { ...q.contact, name: clean(i.contactName, 80) ?? q.contact.name, company: clean(i.company, 100) ?? q.contact.company };
@@ -97,11 +98,64 @@ export function draftQuote(i: DraftInput, o: Origin, now = new Date()): { ok: tr
     }
     if (q.requestedPrice && q.priceUsdPerL && q.requestedPrice < q.priceUsdPerL) q.flags.push(`customer asks for ${q.requestedPrice}/L against our ${q.priceUsdPerL}/L: your call`);
   }
+  if (pr && isNew) { q.requestText = pr.text; }
+  if (q.status === "pending_owner") {
+    if (isNew || wasNeeds || !q.dueBy) q.dueBy = pr && isNew ? pr.dueBy : new Date(now.getTime() + cfg().slaMinutes * 60_000).toISOString();
+    q.prepared = q.priceUsdPerL !== undefined ? { by: "CFO price sheet", sheetDate: currentSheet()?.date ?? "", at: now.toISOString() } : undefined; q.review = undefined; q.nudged = undefined; q.checks = verifyQuote(q, now);
+  } else { q.checks = undefined; q.review = undefined; }
   if (isNew) s.quotes.push(q); save(s); audit({ type: "quote_drafted", id: q.id, status: q.status, airport: q.airport, litres: q.litres, flags: q.flags.length });
   return { ok: true, quote: q };
 }
 function sameContact(c: Contact, o: { email?: string; phone?: string }) { return !!((o.email && c.email?.toLowerCase() === o.email.toLowerCase()) || (o.phone && c.phone && digits(c.phone) === digits(o.phone))); }
 const customerFor = (c: Contact) => [...customers.values()].find((x) => (c.email && [x.email, x.billingEmail].some((e) => e?.toLowerCase() === c.email)) || (c.phone && x.whatsapp && digits(x.whatsapp) === digits(c.phone)));
+
+// ---------------------------------------------------------------- the promise made at the door, and the checks that stand between the draft and the customer
+/** The "received" note promised a time. The quote made from that message carries it, and every later stage is measured against it. */
+export function recordPromise(addr: string, dueBy: Date, text: string, now = new Date()) { const s = st(), k = addr.toLowerCase(); s.promises[k] = { dueBy: dueBy.toISOString(), text: text.slice(0, 1500), at: now.toISOString() }; const ks = Object.keys(s.promises); if (ks.length > 300) delete s.promises[ks[0]]; save(s); }
+function takePromise(s: Store, o: { email?: string; phone?: string }): { dueBy: string; text: string } | null { const k = (o.email ?? "").toLowerCase(), p = s.promises[k]; if (!p || Date.now() - Date.parse(p.at) > 864e5 * 2) return null; delete s.promises[k]; return p; }
+const nums = (t: string): number[] => [...t.replace(/(\d),(\d{3})/g, "$1$2").matchAll(/(\d+(?:\.\d+)?)\s*(k\b)?/gi)].map((m) => Number(m[1]) * (m[2] ? 1000 : 1));
+/** Independent re-computation and cross-checks. Hard ones block sending for everyone; soft ones are shown to the owner. Nothing here trusts the agent's reading of the request. */
+export function verifyQuote(q: Quote, now = new Date()): Check[] {
+  const c: Check[] = [], add = (id: string, ok: boolean, detail: string, hard: boolean) => c.push({ id, ok, detail: ok ? "" : detail, hard });
+  const row = q.airport ? priceFor(q.airport, now) : null, fl = floorFor(q.airport, now), served = !!q.airport && isServed(q.airport);
+  add("airport is one MBAP serves", served, `${q.airport ?? "none"} is not on the list`, true);
+  add("price present and above the floor", q.priceUsdPerL !== undefined && q.priceUsdPerL >= fl && q.priceUsdPerL > PRICING.buyCost - 0.5, `price ${q.priceUsdPerL ?? "missing"} against a floor of ${fl.toFixed(3)}`, true);
+  add("price follows the CFO sheet", !row || q.priceUsdPerL === undefined || q.priceUsdPerL === row.sellUsdPerL || (!!(q.edited || q.counters) && q.priceUsdPerL <= row.sellUsdPerL * 1.5), `quoted ${q.priceUsdPerL} but the sheet says ${row?.sellUsdPerL}: not edited by the owner or negotiated`, true);
+  add("total equals price x litres", q.priceUsdPerL !== undefined && !!q.litres && Math.abs((q.totalUsd ?? -1) - q.priceUsdPerL * q.litres) < 0.011, `total ${q.totalUsd} against ${q.priceUsdPerL} x ${q.litres}`, true);
+  add("validity runs forward", !!q.validUntil && q.validUntil >= day(now), `valid until ${q.validUntil ?? "nothing"}`, true);
+  add("template complete", templateMissing().length === 0, `missing: ${templateMissing().join(", ")}`, true);
+  add("reply address present", !!(q.contact.email || q.contact.phone), "no email or phone", true);
+  add("product is Jet A-1", /jet\s*a-?1/i.test(q.product), `asked for "${q.product}"`, false);
+  add("quantity is plausible", !!q.litres && q.litres >= 500 && q.litres <= 300_000, `${q.litres} litres is unusual: gallons or litres?`, false);
+  add("price confirmed by a supplier today", !!row && !row.stale, "the sheet row is not confirmed today", false);
+  const text = q.requestText ?? "";
+  if (text) {
+    const a = q.airport ? getAirport(q.airport) : undefined, terms = [q.airport, a?.iata, getSettings().marketing.airports.find((x) => x.icao === q.airport)?.city, ...(a ? [a.name.replace(/ (international|airport|intl).*/i, "")] : [])].filter((x): x is string => !!x && x.length >= 3), low = text.toLowerCase();
+    add("the request mentions this airport", terms.some((t) => new RegExp(`\\b${t.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`).test(low)), `the customer's message does not mention ${[q.airport, a?.iata].filter(Boolean).join(", ")}`, false);
+    const ns = nums(text), L = q.litres ?? 0, gal = /\b(us ?g(al)?|gallons?|gal)\b/i.test(text);
+    add("the quantity is in the request", ns.some((n) => Math.abs(n - L) <= 1 || Math.abs(n * 3.785411784 - L) <= 2), `${L} litres does not appear in the customer's message`, false);
+    add("units: gallons not taken as litres", !(gal && ns.some((n) => n === L)), "the customer mentions gallons but the quantity equals their number: check the unit", false);
+  }
+  return c;
+}
+export const hardFailures = (q: Quote): string[] => (q.checks ?? []).filter((x) => x.hard && !x.ok).map((x) => `${x.id}: ${x.detail}`);
+/** The sales agent's independent review of a prepared quote (a separate pass with the customer's own words). Recorded by code. */
+export function reviewQuote(id: string, verdict: "ok" | "issues", issues: string[], actor: Session["actor"]["kind"], now = new Date()): string {
+  if (actor !== "system" && actor !== "internal") return "REFUSED: not available in customer conversations."; const s = st(), q = s.quotes.find((x) => x.id === id); if (!q) return "REFUSED: unknown quote.";
+  if (q.status !== "pending_owner") return `REFUSED: ${id} is ${q.status}.`; const list = issues.map((x) => clean(x, 200)).filter((x): x is string => !!x).slice(0, 6);
+  if (verdict === "issues" && !list.length) return "REFUSED: say what the issue is."; q.review = { by: "sales agent", ok: verdict === "ok", issues: list, at: now.toISOString() }; save(s); audit({ type: "quote_reviewed", id, ok: verdict === "ok", issues: list.length }); return `${id} review recorded: ${verdict}.`;
+}
+type Reviewer = (q: Quote) => Promise<void>; let reviewer: Reviewer | null = null; export const registerReviewer = (fn: Reviewer | null) => { reviewer = fn; };
+/** The owner is warned before a promised time passes (once), and once more if it does. */
+export async function slaNudges(now = new Date()): Promise<string[]> {
+  const s = st(), out: string[] = [];
+  for (const q of s.quotes.filter((x) => x.status === "pending_owner" && x.dueBy)) {
+    const left = (Date.parse(q.dueBy!) - now.getTime()) / 60_000, soon = left <= cfg().nudgeMinutes && left > 0 && !q.nudged, late = left <= 0 && q.nudged !== "late";
+    if (!soon && !late) continue; q.nudged = late ? "late" : "soon"; out.push(`${q.id}: ${late ? `${Math.round(-left)} minutes past the time we promised` : `due to the customer in ${Math.max(1, Math.round(left))} minutes`}. Approve or decline.`);
+  }
+  if (out.length) { save(s); const n = (process.env.OWNER_WHATSAPP ?? "").split(",").map((v) => v.trim()).filter(Boolean)[0], to = ownerMailbox(); for (const t of out) { if (n && waConfigured()) await sendWhatsAppText(n, `${t}\nReply "approve ${t.slice(0, 6)}" or "decline ${t.slice(0, 6)}".`).catch(() => undefined); if (to) await sendMail({ to, subject: `Quote deadline: ${t.slice(0, 6)}`, body: t, kind: "report", ref: t.slice(0, 6) }).catch(() => undefined); } audit({ type: "quote_sla_nudge", n: out.length }); }
+  return out;
+}
 
 // ---------------------------------------------------------------- negotiation: code answers within the floor, the agent only relays an offer
 export type Negotiation = { ok: true; quoteId: string; decision: "counter" | "accept" | "hold"; offerUsdPerL: number; round: number; message: string } | { ok: false; error: string };
@@ -121,7 +175,7 @@ export function negotiate(id: string, ask: number, o: Origin, now = new Date()):
   else { decision = "counter"; const target = ask >= floor ? ask : floor; offer = Math.max(c3((cur + target) / 2), ask >= floor ? c3(ask) : floor + 0.001); offer = Math.min(offer, cur); }
   if (decision === "counter" || (decision === "accept" && offer !== cur)) { x.priceUsdPerL = offer; x.totalUsd = +(offer * x.litres!).toFixed(2); x.counters = round; }
   x.flags = x.flags.filter((f) => !f.startsWith("negotiated")); x.flags.push(`negotiated: customer asked ${ask}/L, now offering ${x.priceUsdPerL}/L (round ${x.counters ?? 0}${decision === "hold" ? ", limit reached: yours to decide" : ""})`);
-  x.updated = now.toISOString(); save(s); audit({ type: "quote_negotiated", id: x.id, ask, offer: x.priceUsdPerL, decision });
+  x.checks = verifyQuote(x, now); x.review = undefined; x.dueBy = new Date(now.getTime() + cfg().slaMinutes * 60_000).toISOString(); x.nudged = undefined; x.updated = now.toISOString(); save(s); audit({ type: "quote_negotiated", id: x.id, ask, offer: x.priceUsdPerL, decision });
   return { ok: true, quoteId: x.id, decision, offerUsdPerL: x.priceUsdPerL!, round: x.counters ?? 0, message: decision === "hold" ? "We have reached the limit of what can be offered without the owner. Do not offer anything lower; the owner will decide." : `The revised quotation (${x.id}) is with the owner for approval. State no price to the customer until it is sent.` };
 }
 
@@ -150,7 +204,13 @@ export function renderQuote(q: Quote, now = new Date()): { subject: string; body
   return { subject: `${q.threadSubject && /^re:/i.test(q.threadSubject) ? "" : "Quotation "}${q.id}: Jet A-1 at ${q.airport ?? "your airport"}`, body, missing: [...new Set(missing)] };
 }
 export const infoRequestText = (q: Quote) => `Thank you for contacting MBAP. To prepare your Jet A-1 quotation (reference ${q.id}) we need:\n\n${q.missing.map((m) => `- ${m}`).join("\n")}\n\nIf you can also tell us the aircraft type and the uplift date, we can quote more precisely.\n\n${cfg().template.signatoryName || "The MBAP sales team"}${cfg().template.legalName ? "\n" + cfg().template.legalName : ""}`;
-export const ackText = (ref?: string) => `Thank you for your request. We have received it${ref ? ` (reference ${ref})` : ""} and are preparing your Jet A-1 quotation. You will hear from us shortly.\n\n${cfg().template.legalName || "MBAP"}`;
+const hhmm = (d: Date, tz: string) => new Intl.DateTimeFormat("en-GB", { timeZone: tz, hour: "2-digit", minute: "2-digit", hour12: false }).format(d);
+/** The immediate "received" note: says we are calculating, repeats the customer's own request word for word, and gives the exact time to expect the quotation. */
+export function ackText(o: { echo?: string; dueBy?: Date; slaMinutes?: number } = {}): string {
+  const echo = (o.echo ?? "").replace(/https?:\/\/\S+/g, "[link]").replace(/\r/g, "").trim().slice(0, 800), tz = getSettings().timezone, d = o.dueBy;
+  const when = d ? `${hhmm(d, "UTC")} UTC (${hhmm(d, tz)} ${tz === "Asia/Dubai" ? "Dubai time" : tz})` : "";
+  return [`Thank you for your request. We have received it and are calculating your Jet A-1 quotation now.`, ...(echo ? ["", "Your request, exactly as we received it:", ...echo.split("\n").map((l) => `> ${l}`)] : []), "", d ? `You will receive our quotation by ${when}, within ${o.slaMinutes ?? cfg().slaMinutes} minutes of your request. If we need any detail from you we will ask immediately, and the time starts again when you answer.` : "You will hear from us shortly.", "", cfg().template.legalName || "MBAP"].join("\n");
+}
 
 // ---------------------------------------------------------------- sending, approving, editing
 async function deliver(q: Quote, subject: string, body: string): Promise<string> {
@@ -163,6 +223,7 @@ export function blocker(q: Quote): string | null {
   if (q.status !== "pending_owner") return `${q.id} is ${q.status}`;
   if (q.priceUsdPerL === undefined || !q.litres || !q.airport) return "it has no price yet: the airport is not on the served list or details are missing; set the price first";
   const fl = floorFor(q.airport); if (q.priceUsdPerL < fl) return "the price is below the floor for this airport";
+  const hf = verifyQuote(q).filter((x) => x.hard && !x.ok).map((x) => `${x.id}: ${x.detail}`); if (hf.length) return `checks failed (${hf.join("; ")})`;
   const m = templateMissing(); if (m.length) return `the quotation template is incomplete (${m.join(", ")}): fill it in under Quotes`;
   if (q.contact.email ? isSuppressed(q.contact.email) : false) return "this sender unsubscribed";
   return null;
@@ -188,14 +249,15 @@ export function editQuote(id: string, e: { priceUsdPerL?: number; litres?: numbe
   if (q.priceUsdPerL !== undefined && q.litres) q.totalUsd = +(q.priceUsdPerL * q.litres).toFixed(2);
   if (e.validityDays !== undefined) { if (!(e.validityDays >= 1 && e.validityDays <= 30)) return "REFUSED: validity is 1 to 30 days."; q.validUntil = day(new Date(now.getTime() + e.validityDays * 864e5)); q.edited = true; }
   else if (!q.validUntil) q.validUntil = day(new Date(now.getTime() + cfg().validityDays * 864e5));
-  q.updated = now.toISOString(); save(s); audit({ type: "quote_edited", id, price: q.priceUsdPerL, litres: q.litres }); return `${id} updated: USD ${q.priceUsdPerL} per litre, ${q.litres} litres.`;
+  q.checks = verifyQuote(q, now); q.review = undefined; q.updated = now.toISOString(); save(s); audit({ type: "quote_edited", id, price: q.priceUsdPerL, litres: q.litres }); return `${id} updated: USD ${q.priceUsdPerL} per litre, ${q.litres} litres.`;
 }
 
 /** Why a quote may not go out on its own, or null. Auto-send also needs the owner to have switched it on. */
 export function autoBlocker(q: Quote): string | null {
   const c = cfg(); if (!c.autoSend) return "auto-send is off";
   const b = blocker(q); if (b) return b; if (q.flags.length) return "it has flags";
-  if (q.edited || q.counters) return "edited or negotiated"; if (!q.airport || !isServed(q.airport)) return "airport not served";
+  if (q.edited || q.counters) return "edited or negotiated";
+  if (!q.review?.ok) return q.review ? "the sales review found issues" : "not reviewed by the sales agent"; if ((q.checks ?? []).some((x) => !x.ok)) return "a check failed"; if (!q.airport || !isServed(q.airport)) return "airport not served";
   if ((q.litres ?? 0) > c.maxAutoLitres) return `above ${c.maxAutoLitres.toLocaleString("en-US")} L`;
   if (c.autoSendKnownOnly && !customerFor(q.contact)) return "new contact: not in the customer list";
   return null;
@@ -208,7 +270,8 @@ export function markConfirmed(id: string, jobId: string, now = new Date()) { con
 export function quoteStats(now = new Date()) {
   const all = listQuotes(undefined, now), sent = all.filter((q) => q.sent), byOwner = sent.filter((q) => q.sent!.by === "owner");
   const asIs = byOwner.filter((q) => !q.edited).length, mins = byOwner.map((q) => (Date.parse(q.sent!.at) - Date.parse(q.created)) / 6e4).sort((a, b) => a - b);
-  return { total: all.length, waiting: all.filter((q) => q.status === "pending_owner").length, needInfo: all.filter((q) => q.status === "needs_info").length, sent: sent.length, sentByOwner: byOwner.length, approvedAsDrafted: asIs, editedByOwner: byOwner.length - asIs, declined: all.filter((q) => q.status === "declined").length, sentAutomatically: sent.length - byOwner.length, approvedAsDraftedPct: byOwner.length ? +((asIs / byOwner.length) * 100).toFixed(0) : null, medianMinutesToApprove: mins.length ? +mins[Math.floor(mins.length / 2)].toFixed(1) : null };
+  const timed = sent.filter((q) => q.dueBy), onTime = timed.filter((q) => q.sent!.at <= q.dueBy!).length;
+  return { onTime, late: timed.length - onTime, onTimePct: timed.length ? +((onTime / timed.length) * 100).toFixed(0) : null, total: all.length, waiting: all.filter((q) => q.status === "pending_owner").length, needInfo: all.filter((q) => q.status === "needs_info").length, sent: sent.length, sentByOwner: byOwner.length, approvedAsDrafted: asIs, editedByOwner: byOwner.length - asIs, declined: all.filter((q) => q.status === "declined").length, sentAutomatically: sent.length - byOwner.length, approvedAsDraftedPct: byOwner.length ? +((asIs / byOwner.length) * 100).toFixed(0) : null, medianMinutesToApprove: mins.length ? +mins[Math.floor(mins.length / 2)].toFixed(1) : null };
 }
 
 // ---------------------------------------------------------------- notifying the owner, de-duplicating inbound mail
@@ -217,7 +280,7 @@ export function markProcessed(id: string): boolean { const s = st(); if (s.proce
 export function mayWrite(addr: string, now = new Date()): boolean { const s = st(), k = day(now) + addr.toLowerCase(); if ((s.acks[k] ?? 0) >= 3) return false; for (const x of Object.keys(s.acks)) if (!x.startsWith(day(now))) delete s.acks[x]; s.acks[k] = (s.acks[k] ?? 0) + 1; save(s); return true; }
 export function ownerSummary(q: Quote, now = new Date()): string {
   const cost = (q.airport ? priceFor(q.airport, now)?.costUsdPerL : undefined) ?? PRICING.buyCost, m = q.priceUsdPerL !== undefined && q.litres ? ` Margin USD ${((q.priceUsdPerL - cost) * q.litres).toFixed(0)} (${(q.priceUsdPerL - cost).toFixed(3)}/L; floor ${floorFor(q.airport, now).toFixed(3)}).` : "";
-  return `${q.id}: ${q.contact.company ?? q.contact.name ?? q.contact.email ?? q.contact.phone}, ${q.litres?.toLocaleString("en-US") ?? "?"} L Jet A-1 at ${q.airport ?? "?"}${q.priceUsdPerL !== undefined ? ` at USD ${q.priceUsdPerL}/L` : ""}.${m}${q.flags.length ? ` Check: ${q.flags.join("; ")}.` : ""}\nReply "approve ${q.id}" to send it, or "decline ${q.id}". Edit the price in the Quotes tab.`;
+  return `${q.id}: ${q.contact.company ?? q.contact.name ?? q.contact.email ?? q.contact.phone}, ${q.litres?.toLocaleString("en-US") ?? "?"} L Jet A-1 at ${q.airport ?? "?"}${q.priceUsdPerL !== undefined ? ` at USD ${q.priceUsdPerL}/L` : ""}.${m}${q.flags.length ? ` Check: ${q.flags.join("; ")}.` : ""}\n${q.dueBy ? ` Promised to the customer by ${hhmm(new Date(q.dueBy), "UTC")} UTC.` : ""} ${q.prepared ? `Prepared from the CFO price sheet of ${q.prepared.sheetDate}.` : ""} Sales agent review: ${q.review ? (q.review.ok ? "ok" : "ISSUES: " + q.review.issues.join("; ")) : "pending"}. Code checks: ${(q.checks ?? []).filter((x) => !x.ok).length ? (q.checks ?? []).filter((x) => !x.ok).map((x) => `${x.hard ? "FAILED" : "check"} ${x.id} (${x.detail})`).join("; ") : "all passed"}.\nReply "approve ${q.id}" to send it, or "decline ${q.id}". Edit the price in the Quotes tab.`;
 }
 export async function notifyOwner(q: Quote, now = new Date()): Promise<void> {
   const s = st(), x = s.quotes.find((y) => y.id === q.id); if (!x || x.ownerNotified) return; x.ownerNotified = true; save(s);
@@ -240,6 +303,8 @@ export async function notifyAfter(q0: Quote, now = new Date()): Promise<string> 
     try { await deliver(q, `Re: ${q.threadSubject?.replace(/^re:\s*/i, "") ?? "your fuel request"} (${q.id})`, infoRequestText(q)); q.infoRequests++; save(s); return "asked for the missing details"; } catch (e) { audit({ type: "quote_info_failed", id: q.id, error: String(e).slice(0, 120) }); return "could not ask"; }
   }
   if (q.status !== "pending_owner") return q.status;
+  if (!q.review && reviewer) { try { await Promise.race([reviewer(q), new Promise<void>((_, rej) => setTimeout(() => rej(new Error("review timed out")), 90_000))]); } catch (e) { audit({ type: "quote_review_failed", id: q.id, error: String((e as Error).message ?? e).slice(0, 100) }); } }
+  Object.assign(q, st().quotes.find((x) => x.id === q.id)); if (!q.review) { const s2 = st(), x = s2.quotes.find((y) => y.id === q.id)!; if (!x.flags.some((f) => f.startsWith("not reviewed"))) { x.flags.push("not reviewed by the sales agent (it did not answer in time)"); save(s2); q.flags = x.flags; } }
   if (autoBlocker(q) === null) return await sendQuote(q.id, "auto", now);
   await notifyOwner(q, now); return "waiting for the owner";
 }

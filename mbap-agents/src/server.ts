@@ -214,7 +214,7 @@ createServer(async (req, res) => {
     if (req.method === "POST" && path === "/api/quotes/settings") {
       const b = JSON.parse((await readBody(req, 100_000)).toString() || "{}") as Record<string, any>, c = s.quotes;
       for (const k of ["enabled", "autoSend", "autoSendKnownOnly", "ackInstantly"] as const) if (typeof b[k] === "boolean") c[k] = b[k];
-      for (const [k, lo, hi] of [["maxAutoLitres", 1, 5e6], ["validityDays", 1, 30]] as const) { if (b[k] === undefined) continue; const v = Number(b[k]); if (!Number.isFinite(v) || v < lo || v > hi) return json(res, 400, { error: `${k} must be between ${lo} and ${hi}` }); c[k] = v; }
+      for (const [k, lo, hi] of [["maxAutoLitres", 1, 5e6], ["validityDays", 1, 30], ["slaMinutes", 5, 480], ["nudgeMinutes", 1, 120]] as const) { if (b[k] === undefined) continue; const v = Number(b[k]); if (!Number.isFinite(v) || v < lo || v > hi) return json(res, 400, { error: `${k} must be between ${lo} and ${hi}` }); c[k] = v; }
       if (b.template && typeof b.template === "object") for (const k of Object.keys(c.template) as (keyof typeof c.template)[]) if (typeof b.template[k] === "string") c.template[k] = b.template[k].slice(0, 600);
       if (Array.isArray(b.airports)) { const out = []; for (const a of b.airports) { const ap = getAirport(String(a?.icao ?? "")); if (!ap) return json(res, 400, { error: `unknown airport ${a?.icao}` }); out.push({ icao: ap.icao, minLitres: a.minLitres ? Number(a.minLitres) : undefined, leadHours: a.leadHours ? Number(a.leadHours) : undefined, note: a.note ? String(a.note).slice(0, 200) : undefined }); } c.airports = out; }
       saveSettings(); return json(res, 200, { settings: c, templateMissing: QT.templateMissing() });
