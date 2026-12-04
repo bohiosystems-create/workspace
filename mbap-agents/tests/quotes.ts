@@ -13,6 +13,7 @@ const DP = await import("../src/core/dailyPrice.js");
 const Q = await import("../src/core/quoting.js");
 const QJ = await import("../src/core/quoteJobs.js");
 const QT = await import("../src/tools/quotes.js");
+const PLT = await import("../src/tools/priceList.js");
 const { FAST_MODEL } = await import("../src/core/models.js");
 const PT = await import("../src/tools/pricing.js");
 const { agents } = await import("../src/agents/index.js");
@@ -169,5 +170,40 @@ process.env.OPENROUTER_API_KEY = "k"; for (const id of ["cfo", "sdr-ae"] as cons
   const n0 = outbox().length; assert.match((await Q.emailApproval("Owner@MBAP.example", `Re: Quote waiting: ${e.id} HKJK`, `approve ${code}\n\nOn Mon, someone wrote:`, NOW))!, /sent to ops@charter.example/); assert.equal(outbox().length, n0 + 1); assert.equal(Q.getQuote(e.id)!.sent!.by, "owner");
   const e2 = draft({ airport: "HKJK", litres: 7000, company: "Mail Air" }, { channel: "email", email: "ops@charter.example", subject: "mail2" }).quote; await Q.notifyAfter(e2, NOW); const c2 = /approve ([0-9A-F]{6})/.exec(outbox().filter((m) => m.to === "owner@mbap.example").at(-1).body)![1];
   assert.match((await Q.emailApproval("owner@mbap.example", `Re: Quote waiting: ${e2.id}`, `decline ${c2} too low`, NOW))!, /declined/); assert.equal(Q.getQuote(e2.id)!.status, "declined");
+}
+// ---------------------------------------------------------------- the daily price list to clients' operations teams, against the competition
+{
+  const PL = await import("../src/core/priceList.js"), MD = await import("../src/core/marketData.js"); DP.computeDailyPrices(NOW);
+  const sell0 = DP.priceFor("HKJK", NOW)!.sellUsdPerL, pct = (s: number, r: number) => +(((s - r) / r) * 100).toFixed(1);
+  for (const k of ["external", "system"] as const) assert.match(PL.saveRecipient({ name: "x", email: "x@y.example" }, k), /REFUSED: only the owner/);
+  assert.match(PL.saveRecipient({ name: "x", email: "nonsense" }, "internal"), /REFUSED: a valid email/); assert.match(PL.saveRecipient({ name: "x", email: "x@y.example", airports: ["EGLL"] }, "internal"), /REFUSED: not an airport we serve/);
+  assert.match(PL.saveRecipient({ name: "Ops Safari", company: "Safari Air", email: "Ops@Safari.example", airports: ["HKJK"] }, "internal"), /will get the daily price list for HKJK/); assert.match(PL.saveRecipient({ name: "Ops Other", email: "ops@other.example", airports: [] }, "internal"), /every airport we serve/);
+  // competing prices: the best of the latest per source, recent only, never an unlabelled figure
+  const rec = (v: number, d: string, src: string) => MD.recordPoint({ kind: "airport_price", name: "Jet A-1 into-plane", airport: "HKJK", value: v, unit: "USD/L", observedDate: d, sourceName: src, sourceUrl: "owner-entered" }, NOW);
+  assert.ok((rec(1.31, "2026-12-14", "Client quote A") as any).ok); assert.ok((rec(1.4, "2026-12-13", "Posted B") as any).ok); assert.ok((rec(0.95, "2026-11-01", "Old source") as any).ok);
+  assert.match(await tool(PLT.recordCompetitorPriceTool, { airport: "HKJK", usdPerLitre: 1.3, observedDate: "2026-12-14", source: "x" }, "system"), /REFUSED: only the owner/);
+  const ref = PL.competitorRef("HKJK", NOW)!; assert.deepEqual([ref.refUsdPerL, ref.sources, ref.asOf], [1.31, 2, "2026-12-14"], "old figures are ignored; the lowest recent one is the reference");
+  const rows = PL.buildRows(NOW).rows, hk = rows.find((r) => r.icao === "HKJK")!; assert.deepEqual([hk.sellUsdPerL, hk.bench!.deltaPct, hk.bench!.verdict], [sell0, pct(sell0, 1.31), "below"]);
+  const r0 = PL.listRecipients()[0], m = PL.renderList(rows, r0, "2026-12-15")!; assert.equal(r0.email, "ops@safari.example");
+  assert.ok(m.body.includes(`USD ${sell0.toFixed(3)} per litre`)); assert.ok(m.body.includes(`${Math.abs(pct(sell0, 1.31))}% below the best market price we have seen (USD 1.310, 2026-12-14, 2 sources)`)); assert.ok(!/FAOR|FZAA/.test(m.body), "only the airports they fly to");
+  for (const never of ["1.135", "1.153", "floor", "margin", "cost", "Savanna", "Depot", "Client quote", "Posted B", "owner-entered"]) assert.ok(!m.body.toLowerCase().includes(never.toLowerCase()), "the price list never shows: " + never);
+  S.priceList.benchmark = false; assert.ok(!PL.renderList(PL.buildRows(NOW).rows, r0, "2026-12-15")!.body.includes("market"), "comparison off: no market line"); S.priceList.benchmark = true;
+  // the day's list waits for the owner, and goes only after approval from the owner's address with the code
+  const n0 = outbox().length; S.priceList.requireApproval = true; assert.equal(await PL.prepareBatch(NOW), "waiting for the owner"); const id = "P-20261215", b = PL.getBatch(id)!; assert.equal(b.status, "pending"); assert.equal(outbox().slice(n0).filter((x) => x.to === "ops@safari.example").length, 0, "nothing goes to clients before approval");
+  const note = outbox().filter((x) => x.to === "owner@mbap.example").at(-1); assert.match(note.subject, /^Price list waiting: P-20261215/); assert.ok(note.body.includes(`approve ${b.code}`)); assert.match(note.body, /Client quote A/, "the owner sees the sources");
+  assert.equal(await PL.priceListCommand("+254700000000", `approve ${id}`, NOW), null, "only the owner's number"); assert.equal(await PL.priceListEmailApproval("evil@x.example", `Re: ${id}`, `approve ${b.code}`, NOW), null);
+  assert.match((await PL.priceListEmailApproval("owner@mbap.example", `Re: Price list waiting: ${id}`, "yes", NOW))!, /not changed/); assert.equal(PL.getBatch(id)!.status, "pending");
+  assert.match(await PL.approveBatch(id, "system", NOW), /REFUSED: only the owner/); assert.match(await PL.approveBatch(id, "external", NOW), /REFUSED/);
+  // prices moved after it was prepared: refused and refreshed, never sent stale
+  DP.overrideRow("HKJK", { sell: sell0 + 0.03 }, "internal", NOW); assert.match(await PL.approveBatch(id, "internal", NOW), /REFUSED: prices or market figures changed/); assert.equal(outbox().slice(n0).filter((x) => x.to === "ops@safari.example").length, 0);
+  assert.equal(PL.getBatch(id)!.rows.find((r) => r.icao === "HKJK")!.sellUsdPerL, +(sell0 + 0.03).toFixed(3));
+  (await import("../src/core/outreach.js")).suppress("ops@other.example", "asked to stop");
+  const res = await PL.priceListEmailApproval("Owner@MBAP.example", `Re: Price list waiting: ${id}`, `approve ${b.code}\n\nOn Mon, someone wrote:`, NOW); assert.match(res!, /sent to 1 client/);
+  const got = outbox().slice(n0).filter((x) => x.to === "ops@safari.example"); assert.equal(got.length, 1); assert.deepEqual([got[0].from, got[0].subject], ["sales@mbap.example", "MBAP Jet A-1 prices 2026-12-15"]); assert.ok(got[0].body.includes(`USD ${(sell0 + 0.03).toFixed(3)} per litre`));
+  assert.match(await PL.approveBatch(id, "internal", NOW), /REFUSED: P-20261215 is sent/, "never twice"); assert.equal(await PL.prepareBatch(NOW), "P-20261215 is already sent");
+  // asking to stop takes the client off the list for good
+  assert.equal(PL.unsubscribe("ops@safari.example"), true); assert.equal(PL.listRecipients().some((r) => r.email === "ops@safari.example"), false);
+  // scheduler: off until enabled; waits for today's sheet; once a day
+  S.priceList.enabled = false; assert.equal(await PL.runPriceListIfDue(NOW), null); S.priceList.enabled = true; S.priceList.time = "23:00"; assert.equal(await PL.runPriceListIfDue(NOW), null, "not before the set time");
 }
 console.log("quotes ok"); process.exit(0);

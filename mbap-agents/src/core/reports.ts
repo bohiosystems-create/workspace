@@ -14,13 +14,14 @@ import { runItIfDue } from "./itJobs.js";
 import { runProcurementIfDue, runPriceCollectIfDue } from "./procurementJobs.js";
 import { runLogisticsIfDue } from "./logisticsJobs.js";
 import { slaNudges } from "./quoting.js";
+import { runPriceListIfDue } from "./priceList.js";
 import { runMarketingIfDue } from "./marketingJobs.js";
 import { pollInbox } from "./inbound.js";
 import type { AgentId, Session } from "./types.js";
 
 /** Tools that change anything. Reports are READ-ONLY: a morning report must never email a customer, create an order or queue an approval. */
 const WRITE_TOOLS = new Set([
-  "draft_quote", "negotiate_quote", "review_quote", "decide_quote", "edit_quote", "override_daily_price", "compute_daily_prices", "confirm_sale", "queue_message", "update_job", "alert_owner", "release_job_messages", "save_party", "remove_party",
+  "save_price_list_recipient", "remove_price_list_recipient", "record_competitor_price", "draft_quote", "negotiate_quote", "review_quote", "decide_quote", "edit_quote", "override_daily_price", "compute_daily_prices", "confirm_sale", "queue_message", "update_job", "alert_owner", "release_job_messages", "save_party", "remove_party",
   "crm_upsert_lead", "book_meeting", "create_fuel_request", "open_partner_ticket", "create_invoice", "issue_invoice",
   "send_collection_email", "log_payment_promise", "flag_dispute", "request_approval", "escalate_to_human", "set_report_format", "undo_report_format",
   "prepare_flight_booking", "prepare_hotel_booking", "prepare_cancel_hotel", "confirm_booking", "save_traveler_profile", "update_travel_preferences",
@@ -77,5 +78,5 @@ export async function runDueReports(now = new Date()) {
 }
 
 export function startScheduler() {
-  setInterval(() => { void runItIfDue().then(() => runMarketIfDue()).then(() => runProcurementIfDue()).then(() => runPriceCollectIfDue()).then(() => runLogisticsIfDue()).then(() => slaNudges()).then(() => runMarketingIfDue()).then(() => runRegWatchIfDue()).then(() => runSdrIfDue()).then(() => runDueReports()).then(() => runCareIfDue()).catch((e) => console.error("scheduler:", e)); void pollInbox().catch((e) => console.error("inbox poll:", e)); }, 30_000);
+  setInterval(() => { void runItIfDue().then(() => runMarketIfDue()).then(() => runProcurementIfDue()).then(() => runPriceCollectIfDue()).then(() => runLogisticsIfDue()).then(() => slaNudges()).then(() => runPriceListIfDue()).then(() => runMarketingIfDue()).then(() => runRegWatchIfDue()).then(() => runSdrIfDue()).then(() => runDueReports()).then(() => runCareIfDue()).catch((e) => console.error("scheduler:", e)); void pollInbox().catch((e) => console.error("inbox poll:", e)); }, 30_000);
 }

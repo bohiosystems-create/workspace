@@ -21,7 +21,9 @@ export interface QuoteCfg { enabled: boolean; /** send approved-by-rule quotes w
 export interface PricingCfg { /** supplier price requests every day, from the Procurement agent (also needs Procurement switched on) */ requestDaily: boolean; /** send those templated requests without waiting for you (they commit MBAP to nothing) */ requestAutoSend: boolean; targetMarginUsdPerL: number; floorMarginUsdPerL: number; /** a cost quote older than this many days is stale */ quoteMaxAgeDays: number; /** flag a cost move bigger than this % since the last sheet */ spikePct: number; /** check the mailbox for supplier answers every N hours after the request */ collectEveryHours: number; /** counter-offers the sales agent may make before the owner steps in */ maxCounters: number; lastRequest?: string; lastCollect?: string }
 /** Logistics: after a confirmed sale, arranges the uplift with the parties at the airfield. autoSend off = you release each message (or `dispatch U-0001` on WhatsApp). */
 export interface LogisticsCfg { enabled: boolean; autoSend: boolean; /** chase a party that has not answered after this many hours */ chaseHours: number; maxChases: number; /** tell the customer's crew once the refueller confirmed */ customerUpdates: boolean; /** how often the mailbox is read while jobs are open, in minutes */ checkMinutes: number; lastRun?: string }
-export interface Settings { ownerEmail: string; timezone: string; agents: Record<AgentId, AgentCfg>; care: CareCfg; sdr: SdrCfg; market: MarketCfg; it: ItCfg; procurement: ProcCfg; quotes: QuoteCfg; pricing: PricingCfg; logistics: LogisticsCfg; marketing: MarketingCfg }
+/** The daily price list the SDR agent sends to clients' operations teams, set against the competition. requireApproval on = you release each day's list. */
+export interface PriceListCfg { enabled: boolean; requireApproval: boolean; /** local time (HH:MM) from which it goes, once today's price sheet exists */ time: string; /** show how MBAP compares with the best competing price we have evidence for */ benchmark: boolean; /** a competing price older than this many days is not used */ benchmarkMaxAgeDays: number; benchmarkMinSources: number; lastRun?: string }
+export interface Settings { ownerEmail: string; timezone: string; agents: Record<AgentId, AgentCfg>; care: CareCfg; sdr: SdrCfg; market: MarketCfg; it: ItCfg; procurement: ProcCfg; quotes: QuoteCfg; pricing: PricingCfg; logistics: LogisticsCfg; priceList: PriceListCfg; marketing: MarketingCfg }
 
 const DIR = process.env.MBAP_DATA_DIR ?? "data-out";
 const FILE = `${DIR}/settings.json`;
@@ -51,6 +53,7 @@ function defaults(): Settings {
     market: { enabled: false, time: "05:30", airports: ["OMDB", "OMDW", "HKJK", "DNMM", "FAOR", "HAAB", "UAAA", "UTTT"] },
     it: { enabled: false, time: "06:30", budgetMonthlyUsd: 0, scanDay: 1 },
     procurement: { enabled: false, time: "06:45", autoSend: false, dailyCap: 10, challengeEveryDays: 30, rfqEveryDays: 60, escalateSavingsUsdYear: 25000, expiryWarnDays: 90, scanDay: 3 },
+    priceList: { enabled: false, requireApproval: true, time: "07:30", benchmark: true, benchmarkMaxAgeDays: 7, benchmarkMinSources: 1 },
     logistics: { enabled: false, autoSend: false, chaseHours: 4, maxChases: 2, customerUpdates: true, checkMinutes: 30 },
     pricing: { requestDaily: true, requestAutoSend: true, targetMarginUsdPerL: 0.085, floorMarginUsdPerL: 0.018, quoteMaxAgeDays: 1, spikePct: 3, collectEveryHours: 2, maxCounters: 3 },
     quotes: { enabled: false, autoSend: false, autoSendKnownOnly: true, maxAutoLitres: 20000, ackInstantly: true, validityDays: 3, slaMinutes: 30, nudgeMinutes: 10, airports: [],
@@ -67,7 +70,7 @@ export function getSettings(): Settings {
       const saved = JSON.parse(readFileSync(FILE, "utf8")) as Partial<Settings>;
       d.ownerEmail = saved.ownerEmail || d.ownerEmail; d.timezone = saved.timezone || d.timezone;
       for (const id of ALL_AGENT_IDS) { const a = saved.agents?.[id]; if (a) d.agents[id] = { enabled: a.enabled ?? true, emailMode: a.emailMode ?? d.agents[id].emailMode, report: { ...d.agents[id].report, ...a.report } }; }
-      d.care = { ...d.care, ...saved.care }; d.sdr = { ...d.sdr, ...saved.sdr }; d.market = { ...d.market, ...saved.market }; d.it = { ...d.it, ...saved.it }; d.procurement = { ...d.procurement, ...saved.procurement }; d.marketing = { ...d.marketing, ...saved.marketing }; d.logistics = { ...d.logistics, ...saved.logistics }; d.pricing = { ...d.pricing, ...saved.pricing }; d.quotes = { ...d.quotes, ...saved.quotes, template: { ...d.quotes.template, ...saved.quotes?.template } };
+      d.care = { ...d.care, ...saved.care }; d.sdr = { ...d.sdr, ...saved.sdr }; d.market = { ...d.market, ...saved.market }; d.it = { ...d.it, ...saved.it }; d.procurement = { ...d.procurement, ...saved.procurement }; d.marketing = { ...d.marketing, ...saved.marketing }; d.logistics = { ...d.logistics, ...saved.logistics }; d.priceList = { ...d.priceList, ...saved.priceList }; d.pricing = { ...d.pricing, ...saved.pricing }; d.quotes = { ...d.quotes, ...saved.quotes, template: { ...d.quotes.template, ...saved.quotes?.template } };
     } catch { /* corrupt file: fall back to defaults */ }
   }
   return (cache = d);

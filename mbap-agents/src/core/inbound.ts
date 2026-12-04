@@ -15,6 +15,7 @@ import { customers, type Customer } from "../data/store.js";
 import { findProspectByContact, markDoNotContact, markReplied } from "./prospectStore.js";
 import { handleQuoteMail, QUOTE_INTENT, quoteMailbox } from "./quoteJobs.js";
 import { ownerCommand, emailApproval } from "./quoting.js";
+import { priceListCommand, priceListEmailApproval, isRecipient, unsubscribe } from "./priceList.js";
 import { ownerLogisticsCommand } from "./logistics.js";
 import type { AgentDef } from "./types.js";
 
@@ -37,7 +38,7 @@ function pickAgent(customerThread: boolean, message: string): Promise<AgentDef> 
 
 export async function handleWhatsApp(from: string, text: string, msgId: string, opts: { phoneId?: string; mediaId?: string; run?: typeof runAgent } = {}) {
   if (dedupe(msgId)) return;
-  const cmd = (await ownerCommand(from, text)) ?? (await ownerLogisticsCommand(from, text)); if (cmd !== null) { for (const part of chunk(cmd)) await sendWhatsAppText(from, part, opts.phoneId); return; } // "approve Q-0003": code, instantly
+  const cmd = (await ownerCommand(from, text)) ?? (await priceListCommand(from, text)) ?? (await ownerLogisticsCommand(from, text)); if (cmd !== null) { for (const part of chunk(cmd)) await sendWhatsAppText(from, part, opts.phoneId); return; } // "approve Q-0003": code, instantly
   const run = opts.run ?? runAgent, phoneId = opts.phoneId;
   const reply = async (t: string) => { for (const part of chunk(t)) await sendWhatsAppText(from, part, phoneId); };
   const lineId = agentForLine(phoneId), lineDef = lineId ? agents.find((a) => a.id === lineId) : undefined;
@@ -99,6 +100,13 @@ async function pollMailbox(mailbox: string): Promise<number> {
   for (const m of value) {
     const addr = m.from?.emailAddress.address?.toLowerCase() ?? "";
     const cust = byEmail(addr), thread = cust && activeThread("email", cust.email ?? addr);
+    if (addr && !ROBOT.test(addr) && /\bP-\d{8}\b/i.test(m.subject ?? "")) { // the owner answers a price-list notification by email
+      const r = await priceListEmailApproval(addr, m.subject ?? "", stripQuoted(m.body.content));
+      if (r !== null) { await sendMail({ to: addr, subject: /^re:/i.test(m.subject ?? "") ? m.subject ?? "" : `Re: ${m.subject}`, body: r, kind: "report", ref: "price-list-approval", from: mailbox }); await fetch(`https://graph.microsoft.com/v1.0/users/${box}/messages/${m.id}`, { method: "PATCH", headers: { ...auth, "content-type": "application/json" }, body: JSON.stringify({ isRead: true }) }); handled++; continue; }
+    }
+    if (addr && isRecipient(addr) && !ROBOT.test(addr) && !AUTO.test(m.subject ?? "") && OPT_OUT.test(stripQuoted(m.body.content)) && !QUOTE_INTENT.test(`${m.subject ?? ""} ${m.body.content}`)) { // a client asked to stop the daily prices
+      unsubscribe(addr); await fetch(`https://graph.microsoft.com/v1.0/users/${box}/messages/${m.id}`, { method: "PATCH", headers: { ...auth, "content-type": "application/json" }, body: JSON.stringify({ isRead: true }) }); handled++; continue;
+    }
     if (addr && !ROBOT.test(addr) && /\bQ-\d{4}\b/i.test(m.subject ?? "")) { // the owner answers a quote notification by email: code-checked, handled by code
       const r = await emailApproval(addr, m.subject ?? "", stripQuoted(m.body.content));
       if (r !== null) { await sendMail({ to: addr, subject: /^re:/i.test(m.subject ?? "") ? m.subject ?? "" : `Re: ${m.subject}`, body: r, kind: "report", ref: "quote-approval", from: mailbox }); await fetch(`https://graph.microsoft.com/v1.0/users/${box}/messages/${m.id}`, { method: "PATCH", headers: { ...auth, "content-type": "application/json" }, body: JSON.stringify({ isRead: true }) }); handled++; continue; }

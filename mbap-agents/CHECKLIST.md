@@ -111,6 +111,7 @@
 - [ ] Leave "Send quotes without asking me" off until the Quotes tab shows the drafts are right
 - [ ] Set the promised answer time (Quotes tab, minutes) to one you beat every time; it is quoted to the customer in the instant reply
 - [ ] Read the code checks and the sales review line on each draft before approving; `MODEL_FAST` / `MODEL_QUOTES` pick the model (fast one by default)
+- [ ] Quotes tab, price list: add the clients' operations contacts (and the airports each flies to), set the time, keep "I approve each day's list first" on at the start; check the market figures behind each comparison (the approval message shows the sources) and record competitors' prices you know of
 - [ ] Logistics tab: add the refueller, depot and handler contacts per airport; give the agent a mailbox (`logistics=...` in `AGENT_MAILBOXES`); release jobs with `dispatch U-0001`; try one real sale end to end
 
 ## 6a3. Procurement

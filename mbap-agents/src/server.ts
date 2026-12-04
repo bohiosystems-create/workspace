@@ -32,6 +32,7 @@ import * as QT from "./core/quoting.js";
 import { computeDailyPrices, currentSheet, overrideRow, raiseFlags } from "./core/dailyPrice.js";
 import { awaitingPrices } from "./core/procurement.js";
 import * as LG from "./core/logistics.js";
+import * as PL from "./core/priceList.js";
 import { logisticsRunning, runLogisticsIfDue } from "./core/logisticsJobs.js";
 import { runPriceCollect } from "./core/procurementJobs.js";
 import { getAirport } from "./data/airports.js";
@@ -240,6 +241,17 @@ createServer(async (req, res) => {
       const b = JSON.parse((await readBody(req, 20_000)).toString() || "{}") as Record<string, any>;
       const r = overrideRow(String(b.icao ?? ""), { sell: b.sellUsdPerL ? Number(b.sellUsdPerL) : undefined, floor: b.floorUsdPerL ? Number(b.floorUsdPerL) : undefined }, "internal"); return r.startsWith("REFUSED") ? json(res, 400, { error: r }) : json(res, 200, { result: r });
     }
+    if (req.method === "GET" && path === "/api/pricelist") return json(res, 200, PL.priceListOverview());
+    if (req.method === "POST" && path === "/api/pricelist") {
+      const b = JSON.parse((await readBody(req, 20_000)).toString() || "{}") as Record<string, any>, c = s.priceList;
+      for (const k of ["enabled", "requireApproval", "benchmark"] as const) if (typeof b[k] === "boolean") c[k] = b[k];
+      if (b.time !== undefined) { if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(String(b.time))) return json(res, 400, { error: "time must be HH:MM" }); c.time = String(b.time); }
+      for (const [k, lo, hi] of [["benchmarkMaxAgeDays", 1, 60], ["benchmarkMinSources", 1, 5]] as const) { if (b[k] === undefined) continue; const v = Number(b[k]); if (!Number.isFinite(v) || v < lo || v > hi) return json(res, 400, { error: `${k} must be between ${lo} and ${hi}` }); c[k] = v; }
+      saveSettings(); return json(res, 200, c);
+    }
+    if (req.method === "POST" && path === "/api/pricelist/recipient") { const b = JSON.parse((await readBody(req, 20_000)).toString() || "{}") as { name?: string; company?: string; email?: string; airports?: string[]; remove?: string }; const r = b.remove ? PL.removeRecipient(b.remove, "internal") : PL.saveRecipient(b, "internal"); return json(res, r.startsWith("REFUSED") ? 400 : 200, { result: r }); }
+    if (req.method === "POST" && path === "/api/pricelist/decide") { const b = JSON.parse((await readBody(req, 20_000)).toString() || "{}") as { id?: string; approve?: boolean; note?: string }; const r = b.approve ? await PL.approveBatch(String(b.id), "internal") : PL.declineBatch(String(b.id), b.note ?? "", "internal"); return json(res, r.startsWith("REFUSED") ? 400 : 200, { result: r }); }
+    if (req.method === "POST" && path === "/api/pricelist/prepare") return json(res, 200, { result: await PL.runPriceListIfDue(new Date(), true) });
     if (req.method === "GET" && path === "/api/logistics") return json(res, 200, { ...LG.logisticsOverview(), running: logisticsRunning() });
     if (req.method === "POST" && path === "/api/logistics") {
       const b = JSON.parse((await readBody(req, 20_000)).toString() || "{}") as Record<string, any>, c = s.logistics;
