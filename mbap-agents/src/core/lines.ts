@@ -8,7 +8,7 @@ import type { AgentId } from "./types.js";
  * Private agents (CMO, CFO, Legal, Travel) answer only the owner's numbers and ignore everyone else. Customer-facing agents answer the owner
  * with full powers and everyone else as a customer/prospect (restricted tools).
  */
-export const PRIVATE_AGENTS = new Set<AgentId>(["cmo", "cfo", "legal", "travel-pa", "market-researcher", "it-manager", "procurement", "marketing"]);
+export const PRIVATE_AGENTS = new Set<AgentId>(["cmo", "cfo", "legal", "travel-pa", "market-researcher", "it-manager", "procurement", "marketing", "logistics"]);
 export function lines(): Record<string, AgentId> {
   const m: Record<string, AgentId> = {};
   for (const part of (process.env.WHATSAPP_LINES ?? "").split(",")) { const [agent, id] = part.split("=").map((s) => s.trim()); if (agent && id) m[id] = agent as AgentId; }

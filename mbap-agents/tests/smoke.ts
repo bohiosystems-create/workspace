@@ -8,7 +8,7 @@ import { scoreLead } from "../src/tools/sales.js";
 import { requestHumanApproval, escalateToHuman } from "../src/tools/common.js";
 import { pending } from "../src/core/approval.js";
 
-assert.equal(agents.length, 12);
+assert.equal(agents.length, 13);
 for (const a of agents) {
   assert.ok(a.tools.length > 0, a.id);
   assert.equal(new Set(a.tools.map((t) => t.name)).size, a.tools.length, `dup tool in ${a.id}`);

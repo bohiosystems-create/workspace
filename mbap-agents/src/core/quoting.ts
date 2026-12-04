@@ -27,7 +27,7 @@ export interface Quote {
   id: string; created: string; updated: string; status: QStatus; channel: "email" | "whatsapp" | "panel"; contact: Contact;
   airport?: string; airportName?: string; product: string; litres?: number; upliftDate?: string; aircraft?: string; request: string; requestedPrice?: number;
   priceUsdPerL?: number; totalUsd?: number; validUntil?: string; flags: string[]; missing: string[]; mailbox?: string; threadSubject?: string;
-  revisionOf?: string; edited?: boolean; sent?: { at: string; by: "owner" | "auto"; via: string }; decided?: { at: string; note?: string }; infoRequests: number; ownerNotified?: boolean; counters?: number;
+  revisionOf?: string; edited?: boolean; sent?: { at: string; by: "owner" | "auto"; via: string }; decided?: { at: string; note?: string }; infoRequests: number; ownerNotified?: boolean; counters?: number; confirmed?: { at: string; jobId: string };
 }
 interface Store { seq: number; quotes: Quote[]; processed: string[]; acks: Record<string, number> }
 const st = (): Store => loadJson<Store>("quotes", { seq: 0, quotes: [], processed: [], acks: {} });
@@ -200,6 +200,9 @@ export function autoBlocker(q: Quote): string | null {
   if (c.autoSendKnownOnly && !customerFor(q.contact)) return "new contact: not in the customer list";
   return null;
 }
+
+/** The customer accepted: the sale became an uplift job. */
+export function markConfirmed(id: string, jobId: string, now = new Date()) { const s = st(), q = s.quotes.find((x) => x.id === id); if (q && !q.confirmed) { q.confirmed = { at: now.toISOString(), jobId }; save(s); } }
 
 // ---------------------------------------------------------------- track record
 export function quoteStats(now = new Date()) {

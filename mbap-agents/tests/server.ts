@@ -16,7 +16,7 @@ const call = (path: string, body?: unknown, auth = true) =>
 assert.equal((await call("/api/state", undefined, false)).status, 401);
 const ui = await fetch(base + "/"); assert.equal(ui.status, 200); assert.match(await ui.text(), /MBAP Agents/);
 const st = await (await call("/api/state")).json() as any;
-assert.equal(st.agents.length, 12); assert.equal(st.agents.find((a: any) => a.id === "travel-pa").report.enabled, false, "no daily email for the chat-only travel assistant"); assert.equal(st.whatsappLines, 0); assert.ok(st.agents.every((a: any) => a.enabled && a.report.time === "07:00" && a.report.format.length > 20));
+assert.equal(st.agents.length, 13); assert.equal(st.agents.find((a: any) => a.id === "travel-pa").report.enabled, false, "no daily email for the chat-only travel assistant"); assert.equal(st.whatsappLines, 0); assert.ok(st.agents.every((a: any) => a.enabled && a.report.time === "07:00" && a.report.format.length > 20));
 assert.equal(st.timezone, "Asia/Dubai");
 
 // select which agents you want
@@ -167,6 +167,13 @@ assert.equal((await call("/api/marketing", undefined, false)).status, 401);
   const ap = await (await call("/api/quotes/decision", { id: dq.quote.id, decision: "approve", priceUsdPerL: 1.23 })).json() as any; assert.match(ap.result, /sent to panel@buyer.example/); assert.equal(QQ.getQuote(dq.quote.id)!.edited, true);
   const dq2 = QQ.draftQuote({ airport: "HKJK", litres: 3000 }, { channel: "email", email: "p2@buyer.example", subject: "Fuel" }) as any; assert.equal((await call("/api/quotes/decision", { id: dq2.quote.id, decision: "decline", note: "no" })).status, 200);
   assert.equal((await call("/api/prices/collect", {})).status, 200); }
+{ assert.equal((await call("/api/logistics", undefined, false)).status, 401); const l0 = await (await call("/api/logistics")).json() as any; assert.deepEqual([l0.jobs.length, l0.settings.enabled, l0.settings.autoSend, l0.settings.chaseHours, Object.keys(l0.required).length], [0, false, false, 4, 8], "off, and nothing goes to the airfield without the owner");
+  assert.equal((await call("/api/logistics", { chaseHours: 0 })).status, 400); assert.equal((await call("/api/logistics", { checkMinutes: 500 })).status, 400); assert.equal((await call("/api/logistics", { enabled: true, chaseHours: 6 })).status, 200);
+  assert.equal((await call("/api/logistics/party", { icao: "ZZZZ", role: "refueller", name: "x", email: "a@b.example" })).status, 400); assert.equal((await call("/api/logistics/party", { icao: "HKJK", role: "refueller", name: "NIP", email: "ops@nip.example" })).status, 200);
+  assert.deepEqual(((await (await call("/api/logistics")).json()) as any).parties.map((p: any) => p.email), ["ops@nip.example"]); assert.equal((await call("/api/logistics/party/remove", { id: "PT-9999" })).status, 400); assert.equal((await call("/api/logistics/party/remove", { id: "PT-0001" })).status, 200);
+  assert.equal((await call("/api/logistics/confirm", { quoteId: "Q-9999" })).status, 400); assert.equal((await call("/api/logistics/job", { id: "U-9999", status: "confirmed" })).status, 400); assert.equal((await call("/api/logistics/message", { id: "UM-9999", approve: true })).status, 400); assert.match(((await (await call("/api/logistics/dispatch", { jobId: "U-9999" })).json()) as any).result, /Nothing is waiting/);
+  assert.equal((await call("/api/logistics/run-now", {})).status, 200); }
+for (const id of ["tLogi", "lgSave", "lpAdd"]) assert.match(await (await fetch(base + "/")).text(), new RegExp(`id="${id}"`), id);
 for (const id of ["tQuotes", "qSave", "pCompute", "qTpl"]) assert.match(await (await fetch(base + "/")).text(), new RegExp(`id="${id}"`), id);
 assert.match(await (await fetch(base + "/")).text(), /id="tMkt"/);
 console.log("server ok");

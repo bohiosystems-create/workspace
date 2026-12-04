@@ -27,7 +27,7 @@ const near = (a: number | null | undefined, b: number, t = 1e-4) => assert.ok(ty
 
 // ---------------------------------------------------------------- the agent is wired in, internal only
 const agent = agents.find((a) => a.id === "procurement")!;
-assert.ok(agent && !agent.customerFacing && agent.webSearch); assert.equal(agents.length, 12);
+assert.ok(agent && !agent.customerFacing && agent.webSearch); assert.equal(agents.length, 13);
 const names = agent.tools.map((t) => t.name);
 for (const n of ["save_supplier", "record_quote", "price_gaps", "send_supplier_message", "recommend_award", "involve_human", "read_inbox", "reply_to_email", "send_email"]) assert.ok(names.includes(n), n);
 for (const a of agents.filter((x) => x.id !== "procurement")) assert.ok(!a.tools.some((t) => ["send_supplier_message", "recommend_award", "record_quote"].includes(t.name)), a.id);

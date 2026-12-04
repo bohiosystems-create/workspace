@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import type { AgentId } from "./types.js";
 
-export const ALL_AGENT_IDS: AgentId[] = ["sdr-ae", "fuel-desk", "partners", "customer-care", "cmo", "cfo", "legal", "travel-pa", "market-researcher", "it-manager", "procurement", "marketing"];
+export const ALL_AGENT_IDS: AgentId[] = ["sdr-ae", "fuel-desk", "partners", "customer-care", "cmo", "cfo", "legal", "travel-pa", "market-researcher", "it-manager", "procurement", "marketing", "logistics"];
 
 export interface ReportCfg { enabled: boolean; time: string; format: string; history: string[]; lastSent?: string }
 /** ask = drafts wait for your approval in the panel; send = the agent sends when you tell it to. */
@@ -19,7 +19,9 @@ export interface QuoteAirportCfg { icao: string; minLitres?: number; leadHours?:
 export interface QuoteCfg { enabled: boolean; /** send approved-by-rule quotes without the owner (off until the owner trusts it) */ autoSend: boolean; /** only to contacts already in the customer list, never to new ones */ autoSendKnownOnly: boolean; maxAutoLitres: number; /** send a short "we have it" note the moment a request arrives (no price) */ ackInstantly: boolean; validityDays: number; template: QuoteTemplate; airports: QuoteAirportCfg[] }
 /** The CFO's daily price sheet: cost from today's supplier prices, plus a target margin (the selling price) and a minimum margin (the floor: the very bottom that may be offered). */
 export interface PricingCfg { /** supplier price requests every day, from the Procurement agent (also needs Procurement switched on) */ requestDaily: boolean; /** send those templated requests without waiting for you (they commit MBAP to nothing) */ requestAutoSend: boolean; targetMarginUsdPerL: number; floorMarginUsdPerL: number; /** a cost quote older than this many days is stale */ quoteMaxAgeDays: number; /** flag a cost move bigger than this % since the last sheet */ spikePct: number; /** check the mailbox for supplier answers every N hours after the request */ collectEveryHours: number; /** counter-offers the sales agent may make before the owner steps in */ maxCounters: number; lastRequest?: string; lastCollect?: string }
-export interface Settings { ownerEmail: string; timezone: string; agents: Record<AgentId, AgentCfg>; care: CareCfg; sdr: SdrCfg; market: MarketCfg; it: ItCfg; procurement: ProcCfg; quotes: QuoteCfg; pricing: PricingCfg; marketing: MarketingCfg }
+/** Logistics: after a confirmed sale, arranges the uplift with the parties at the airfield. autoSend off = you release each message (or `dispatch U-0001` on WhatsApp). */
+export interface LogisticsCfg { enabled: boolean; autoSend: boolean; /** chase a party that has not answered after this many hours */ chaseHours: number; maxChases: number; /** tell the customer's crew once the refueller confirmed */ customerUpdates: boolean; /** how often the mailbox is read while jobs are open, in minutes */ checkMinutes: number; lastRun?: string }
+export interface Settings { ownerEmail: string; timezone: string; agents: Record<AgentId, AgentCfg>; care: CareCfg; sdr: SdrCfg; market: MarketCfg; it: ItCfg; procurement: ProcCfg; quotes: QuoteCfg; pricing: PricingCfg; logistics: LogisticsCfg; marketing: MarketingCfg }
 
 const DIR = process.env.MBAP_DATA_DIR ?? "data-out";
 const FILE = `${DIR}/settings.json`;
@@ -35,6 +37,7 @@ export const DEFAULT_FORMATS: Record<AgentId, string> = {
   "it-manager": "IT and cost report. 1) Headline: spend this month so far, forecast and budget (one sentence). 2) Table by agent: model | calls | cost | share cached. 3) Cost lines still unpriced. 4) Top three savings with estimated USD per month, confidence and how to verify. 5) Market: new or cheaper models and tools this week, with links. Keep under 300 words.",
   procurement: "Procurement report. 1) Headline: what we pay now against the best live quotes and the yearly saving at stake (one sentence). 2) Table: item | we pay (USD/L) | best live quote (USD/L) | supplier | saving per year. 3) Negotiations: supplier | item | last move | waiting on whom. 4) Decisions waiting for me (awards, price increases, new suppliers, expiring contracts), most urgent first. 5) New suppliers found this week. Keep under 250 words.",
   marketing: "Marketing report. 1) Headline: search clicks and impressions, and how often AI engines name MBAP, against the previous period (one sentence). 2) Table: AI engine | questions asked | named MBAP % | change. 3) Top three SEO opportunities (query | position | impressions | what to do). 4) Site audit: score and the three most important fixes. 5) Content and campaigns waiting for my approval. Keep under 250 words.",
+  logistics: "Logistics report. 1) Headline: uplifts today and in the next 48 hours, and how many are fully arranged (one sentence). 2) Table: job | aircraft | airport | ETA | litres | refueller confirmed | release | what is missing. 3) Messages waiting for my approval and parties that have not answered. 4) Anything at risk (ETA soon, no confirmation, no refueller on file). Short.",
   "travel-pa": "Travel report. 1) Upcoming trips with dates and references. 2) Anything that needs a decision (unconfirmed plans, visa or passport issues). Keep under 120 words.",
   cfo: "Finance & collections report. 1) Headline: collections and cash in one sentence. Do NOT list P&L lines: the month-to-date P&L is attached as an Excel file. 2) Table of overdue invoices: invoice | customer | amount | days overdue | last chase stage | next allowed stage. 3) Disputes and promises to pay. 4) Margin watch: any price below year average or near cost. 5) Plan: opex and capex versus budget year to date, and cash outlook (lowest cash month). 6) Decisions needed from me. Keep under 300 words.",
   legal: "Legal & compliance report. 1) Headline: contracts awaiting review, approvals pending. 2) Table: item | counterparty | risk (red/amber/green) | next step. 3) Regulatory or sanctions items worth knowing, with sources and dates. Keep under 200 words.",
@@ -48,6 +51,7 @@ function defaults(): Settings {
     market: { enabled: false, time: "05:30", airports: ["OMDB", "OMDW", "HKJK", "DNMM", "FAOR", "HAAB", "UAAA", "UTTT"] },
     it: { enabled: false, time: "06:30", budgetMonthlyUsd: 0, scanDay: 1 },
     procurement: { enabled: false, time: "06:45", autoSend: false, dailyCap: 10, challengeEveryDays: 30, rfqEveryDays: 60, escalateSavingsUsdYear: 25000, expiryWarnDays: 90, scanDay: 3 },
+    logistics: { enabled: false, autoSend: false, chaseHours: 4, maxChases: 2, customerUpdates: true, checkMinutes: 30 },
     pricing: { requestDaily: true, requestAutoSend: true, targetMarginUsdPerL: 0.085, floorMarginUsdPerL: 0.018, quoteMaxAgeDays: 1, spikePct: 3, collectEveryHours: 2, maxCounters: 3 },
     quotes: { enabled: false, autoSend: false, autoSendKnownOnly: true, maxAutoLitres: 20000, ackInstantly: true, validityDays: 3, airports: [],
       template: { legalName: "", address: "", registration: "", phone: "", email: "", website: "", signatoryName: "", signatoryTitle: "", productSpec: "", deliveryTerms: "", paymentTerms: "", taxesText: "", cancellationTerms: "", qualityDocs: "", closing: "" } },
@@ -63,7 +67,7 @@ export function getSettings(): Settings {
       const saved = JSON.parse(readFileSync(FILE, "utf8")) as Partial<Settings>;
       d.ownerEmail = saved.ownerEmail || d.ownerEmail; d.timezone = saved.timezone || d.timezone;
       for (const id of ALL_AGENT_IDS) { const a = saved.agents?.[id]; if (a) d.agents[id] = { enabled: a.enabled ?? true, emailMode: a.emailMode ?? d.agents[id].emailMode, report: { ...d.agents[id].report, ...a.report } }; }
-      d.care = { ...d.care, ...saved.care }; d.sdr = { ...d.sdr, ...saved.sdr }; d.market = { ...d.market, ...saved.market }; d.it = { ...d.it, ...saved.it }; d.procurement = { ...d.procurement, ...saved.procurement }; d.marketing = { ...d.marketing, ...saved.marketing }; d.pricing = { ...d.pricing, ...saved.pricing }; d.quotes = { ...d.quotes, ...saved.quotes, template: { ...d.quotes.template, ...saved.quotes?.template } };
+      d.care = { ...d.care, ...saved.care }; d.sdr = { ...d.sdr, ...saved.sdr }; d.market = { ...d.market, ...saved.market }; d.it = { ...d.it, ...saved.it }; d.procurement = { ...d.procurement, ...saved.procurement }; d.marketing = { ...d.marketing, ...saved.marketing }; d.logistics = { ...d.logistics, ...saved.logistics }; d.pricing = { ...d.pricing, ...saved.pricing }; d.quotes = { ...d.quotes, ...saved.quotes, template: { ...d.quotes.template, ...saved.quotes?.template } };
     } catch { /* corrupt file: fall back to defaults */ }
   }
   return (cache = d);

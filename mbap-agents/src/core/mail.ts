@@ -3,7 +3,7 @@ import { audit } from "./audit.js";
 import { DATA_DIR } from "./persist.js";
 import { recordUsage } from "./usage.js";
 
-export interface Mail { to: string; subject: string; body: string; html?: boolean; kind: "invoice" | "collection" | "report" | "outreach" | "onbehalf" | "care" | "procurement"; ref: string;
+export interface Mail { to: string; subject: string; body: string; html?: boolean; kind: "invoice" | "collection" | "report" | "outreach" | "onbehalf" | "care" | "procurement" | "logistics"; ref: string;
   /** Mailbox to send from (the owner's, for on-behalf mail). Defaults to MAIL_SENDER. Must be inside the app's Exchange access policy. */
   from?: string; bcc?: string[]; attachments?: { name: string; contentType: string; bytes: Buffer }[] }
 

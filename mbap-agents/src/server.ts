@@ -31,6 +31,8 @@ import { loadJson } from "./core/persist.js";
 import * as QT from "./core/quoting.js";
 import { computeDailyPrices, currentSheet, overrideRow, raiseFlags } from "./core/dailyPrice.js";
 import { awaitingPrices } from "./core/procurement.js";
+import * as LG from "./core/logistics.js";
+import { logisticsRunning, runLogisticsIfDue } from "./core/logisticsJobs.js";
 import { runPriceCollect } from "./core/procurementJobs.js";
 import { getAirport } from "./data/airports.js";
 import { llmConfigured, provider } from "./core/models.js";
@@ -54,7 +56,7 @@ import type { AgentId } from "./core/types.js";
  * Sessions are in memory: use Redis/DB before running more than one instance.
  */
 const here = dirname(fileURLToPath(import.meta.url));
-const INTERNAL_ONLY = new Set(["cmo", "cfo", "legal", "travel-pa", "market-researcher", "it-manager", "procurement", "marketing"]);
+const INTERNAL_ONLY = new Set(["cmo", "cfo", "legal", "travel-pa", "market-researcher", "it-manager", "procurement", "marketing", "logistics"]);
 
 const json = (res: ServerResponse, code: number, body: unknown) => { res.writeHead(code, { "content-type": "application/json" }); res.end(JSON.stringify(body)); };
 async function readBody(req: IncomingMessage, limit = 10_000_000): Promise<Buffer> {
@@ -238,6 +240,20 @@ createServer(async (req, res) => {
       const b = JSON.parse((await readBody(req, 20_000)).toString() || "{}") as Record<string, any>;
       const r = overrideRow(String(b.icao ?? ""), { sell: b.sellUsdPerL ? Number(b.sellUsdPerL) : undefined, floor: b.floorUsdPerL ? Number(b.floorUsdPerL) : undefined }, "internal"); return r.startsWith("REFUSED") ? json(res, 400, { error: r }) : json(res, 200, { result: r });
     }
+    if (req.method === "GET" && path === "/api/logistics") return json(res, 200, { ...LG.logisticsOverview(), running: logisticsRunning() });
+    if (req.method === "POST" && path === "/api/logistics") {
+      const b = JSON.parse((await readBody(req, 20_000)).toString() || "{}") as Record<string, any>, c = s.logistics;
+      for (const k of ["enabled", "autoSend", "customerUpdates"] as const) if (typeof b[k] === "boolean") c[k] = b[k];
+      for (const [k, lo, hi] of [["chaseHours", 1, 48], ["maxChases", 0, 5], ["checkMinutes", 5, 120]] as const) { if (b[k] === undefined) continue; const v = Number(b[k]); if (!Number.isFinite(v) || v < lo || v > hi) return json(res, 400, { error: `${k} must be between ${lo} and ${hi}` }); c[k] = v; }
+      saveSettings(); return json(res, 200, c);
+    }
+    if (req.method === "POST" && path === "/api/logistics/message") { const b = JSON.parse((await readBody(req, 20_000)).toString() || "{}") as { id?: string; approve?: boolean }; const r = await LG.resolveMessage(String(b.id ?? ""), b.approve === true, "internal"); return r.startsWith("REFUSED") || r.startsWith("FAILED") ? json(res, 400, { error: r }) : json(res, 200, { result: r }); }
+    if (req.method === "POST" && path === "/api/logistics/dispatch") { const b = JSON.parse((await readBody(req, 20_000)).toString() || "{}") as { jobId?: string }; return json(res, 200, { result: await LG.dispatchJob(String(b.jobId ?? ""), "internal") }); }
+    if (req.method === "POST" && path === "/api/logistics/party") { const b = JSON.parse((await readBody(req, 20_000)).toString() || "{}") as Record<string, any>; const r = LG.saveParty(b as any, "internal"); return r.startsWith("REFUSED") ? json(res, 400, { error: r }) : json(res, 200, { result: r }); }
+    if (req.method === "POST" && path === "/api/logistics/party/remove") { const b = JSON.parse((await readBody(req, 20_000)).toString() || "{}") as { id?: string }; const r = LG.removeParty(String(b.id ?? ""), "internal"); return r.startsWith("REFUSED") ? json(res, 400, { error: r }) : json(res, 200, { result: r }); }
+    if (req.method === "POST" && path === "/api/logistics/job") { const b = JSON.parse((await readBody(req, 20_000)).toString() || "{}") as Record<string, any>; const r = await LG.updateJob(String(b.id ?? ""), { status: b.status, confirmedSlot: b.confirmedSlot, releaseRef: b.releaseRef, refuellerContact: b.refuellerContact, actualLitres: b.actualLitres ? Number(b.actualLitres) : undefined, deliveryDoc: b.deliveryDoc, note: b.note }, "internal"); return r.startsWith("REFUSED") ? json(res, 400, { error: r }) : json(res, 200, { result: r }); }
+    if (req.method === "POST" && path === "/api/logistics/confirm") { const b = JSON.parse((await readBody(req, 20_000)).toString() || "{}") as Record<string, any>; const r = await LG.confirmSale(b as any, "panel"); return r.ok ? json(res, 200, { job: r.job.id, status: r.job.status, missing: r.missing }) : json(res, 400, { error: r.error }); }
+    if (req.method === "POST" && path === "/api/logistics/run-now") { if (logisticsRunning()) return json(res, 409, { error: "already running" }); if (!s.agents.logistics.enabled) return json(res, 409, { error: "the logistics agent is switched off" }); void runLogisticsIfDue(new Date(), true).catch((e) => console.error("logistics:", e)); return json(res, 200, { started: true }); }
     if (req.method === "GET" && path === "/api/procurement") return json(res, 200, procurementOverview());
     if (req.method === "POST" && path === "/api/procurement") {
       const b = JSON.parse((await readBody(req, 100_000)).toString() || "{}") as Record<string, unknown>, c = s.procurement;

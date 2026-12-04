@@ -60,7 +60,7 @@ body.nomenu main{grid-template-columns:1fr}body.nomenu #agents{display:none}body
 <main>
   <section id="agents"></section>
   <section>
-    <div class="tabs"><button id="tChat" class="on">Chat</button><button id="tReport">Report</button><button id="tDrafts">Drafts</button><button id="tProspects">Prospects</button><button id="tMarket">Market</button><button id="tFinance">Finance</button><button id="tPlan">Plan</button><button id="tQuotes">Quotes</button><button id="tProc">Procurement</button><button id="tMkt">Marketing</button><button id="tIt">IT costs</button><button id="tMemory">Customers</button></div>
+    <div class="tabs"><button id="tChat" class="on">Chat</button><button id="tReport">Report</button><button id="tDrafts">Drafts</button><button id="tProspects">Prospects</button><button id="tMarket">Market</button><button id="tFinance">Finance</button><button id="tPlan">Plan</button><button id="tQuotes">Quotes</button><button id="tLogi">Logistics</button><button id="tProc">Procurement</button><button id="tMkt">Marketing</button><button id="tIt">IT costs</button><button id="tMemory">Customers</button></div>
 
     <div class="view" id="chatView">
       <div class="row"><b id="who"></b><select id="picker" aria-label="Agent"></select><label class="sp hide" id="modeBox">Email <select id="mode"><option value="send">send</option><option value="ask">draft</option></select></label></div>
@@ -110,6 +110,16 @@ body.nomenu main{grid-template-columns:1fr}body.nomenu #agents{display:none}body
         <div class="row"><input id="cxName" type="text" placeholder="Name" style="flex:1;min-width:160px"><select id="cxCat"></select><input id="cxAmt" type="number" min="0" placeholder="USD" style="width:110px"><input id="cxDate" type="date"><select id="cxStat"><option value="planned">planned</option><option value="committed">committed</option><option value="spent">spent</option></select><button id="cxAdd">Add</button><span id="cxMsg"></span></div></div>
       <div class="item"><div class="k">Save this opex forecast as a budget</div>
         <div class="row"><input id="bgName" type="text" placeholder="Budget name" style="flex:1;min-width:160px"><input id="bgYear" type="number" min="2025" max="2035" style="width:90px"><button id="bgSave">Save budget</button><span id="bgMsg"></span></div></div>
+    </div>
+    <div class="view hide" id="logiView">
+      <div class="item">
+        <div class="row"><label><input type="checkbox" id="lgOn"> Check the mailbox and chase while jobs are open</label><label><input type="checkbox" id="lgAuto"> Send to the airfield without asking me</label><label><input type="checkbox" id="lgCust"> Tell the customer when fuel is confirmed</label></div>
+        <div class="row">every <input id="lgMin" type="number" min="5" max="120" style="width:60px"> minutes; chase after <input id="lgChase" type="number" min="1" max="48" style="width:60px"> hours, at most <input id="lgMax" type="number" min="0" max="5" style="width:50px"> times</div>
+        <div class="row"><button id="lgSave">Save</button><button id="lgRun">Check now</button><span id="lgMsg"></span></div>
+        <div class="k" style="margin-top:12px">Add a person at an airfield (the Logistics agent can write only to people listed here, or to cleared depot suppliers in Procurement)</div>
+        <div class="row"><input id="lpIcao" placeholder="ICAO" style="width:70px"><select id="lpRole"><option value="refueller">refueller (into-plane)</option><option value="depot">depot (release)</option><option value="handler">handler</option><option value="airport_ops">airport operations</option></select><input id="lpName" placeholder="Name or company"><input id="lpEmail" placeholder="Email" style="min-width:200px"><input id="lpPhone" placeholder="Phone"><button id="lpAdd">Add</button></div>
+      </div>
+      <div id="lgBox"></div>
     </div>
     <div class="view hide" id="quotesView">
       <div class="item">
@@ -218,9 +228,9 @@ try { setMenu(localStorage.getItem("mbap_nomenu") === "1"); } catch {}
 $("picker").onchange = () => { sel = $("picker").value; render(); };
 $("mode").onchange = () => update(sel, { emailMode: $("mode").value });
 
-const TABS = { Chat: "chatView", Report: "reportView", Drafts: "draftsView", Prospects: "prospectsView", Market: "marketView", Quotes: "quotesView", Proc: "procView", Mkt: "mktView", Finance: "financeView", Plan: "planView", It: "itView", Memory: "memoryView" };
+const TABS = { Chat: "chatView", Report: "reportView", Drafts: "draftsView", Prospects: "prospectsView", Market: "marketView", Quotes: "quotesView", Logi: "logiView", Proc: "procView", Mkt: "mktView", Finance: "financeView", Plan: "planView", It: "itView", Memory: "memoryView" };
 for (const k of Object.keys(TABS)) $("t" + k).onclick = () => tab(k);
-function tab(k) { for (const [n, v] of Object.entries(TABS)) { $(v).classList.toggle("hide", n !== k); $("t" + n).classList.toggle("on", n === k); } ({ Drafts: loadDrafts, Prospects: loadProspects, Market: loadMarket, Quotes: loadQuotes, Proc: loadProc, Mkt: loadMkt, Finance: loadFinance, Plan: loadPlan, It: loadIt, Memory: loadMemory })[k]?.(); }
+function tab(k) { for (const [n, v] of Object.entries(TABS)) { $(v).classList.toggle("hide", n !== k); $("t" + n).classList.toggle("on", n === k); } ({ Drafts: loadDrafts, Prospects: loadProspects, Market: loadMarket, Quotes: loadQuotes, Logi: loadLogi, Proc: loadProc, Mkt: loadMkt, Finance: loadFinance, Plan: loadPlan, It: loadIt, Memory: loadMemory })[k]?.(); }
 
 const say = (id, t) => { $(id).textContent = t; };
 $("saveFmt").onclick = async () => { await update(sel, { report: { format: $("fmt").value } }); say("rMsg", "Saved"); };
@@ -386,6 +396,27 @@ async function loadQuotes() {
 $("qSave").onclick = async () => { try { const template = {}; for (const [k] of QT_FIELDS) template[k] = $("qt_" + k).value; const a = await post("/api/quotes/settings", { enabled: $("qOn").checked, ackInstantly: $("qAck").checked, autoSend: $("qAuto").checked, autoSendKnownOnly: $("qKnown").checked, maxAutoLitres: +$("qMax").value, validityDays: +$("qDays").value, template }); if (a.error) throw new Error(a.error); const b = await post("/api/prices/settings", { requestDaily: $("pReq").checked, requestAutoSend: $("pReqAuto").checked, targetMarginUsdPerL: +$("pTarget").value, floorMarginUsdPerL: +$("pFloor").value, quoteMaxAgeDays: +$("pAge").value, spikePct: +$("pSpike").value, maxCounters: +$("pCtr").value }); if (b.error) throw new Error(b.error); say("qMsg", "Saved"); loadQuotes(); } catch (e) { say("qMsg", e.message); } };
 $("pCompute").onclick = async () => { try { const r = await post("/api/prices/compute", {}); say("qMsg", r.error || "Prices recalculated"); loadQuotes(); } catch (e) { say("qMsg", e.message); } };
 $("pCollect").onclick = async () => { try { const r = await post("/api/prices/collect", {}); say("qMsg", r.error || "Started: reopen this tab in a minute."); } catch (e) { say("qMsg", e.message); } };
+async function loadLogi() {
+  const d = await get("/api/logistics"), c = d.settings, box = $("lgBox"); box.textContent = "";
+  $("lgOn").checked = c.enabled; $("lgAuto").checked = c.autoSend; $("lgCust").checked = c.customerUpdates; $("lgMin").value = c.checkMinutes; $("lgChase").value = c.chaseHours; $("lgMax").value = c.maxChases;
+  const act = async (path, body, msg) => { try { const r = await post(path, body); if (r.error) throw new Error(r.error); say("lgMsg", msg || r.result || "Done"); loadLogi(); } catch (e) { say("lgMsg", e.message); } };
+  const sec = (title, n) => { const h = el("div", "k", `${title} (${n})`); h.style.marginTop = "18px"; box.append(h); };
+  const pend = d.messages.filter((m) => m.status === "pending"); sec("Waiting for you", pend.length);
+  const jobsWith = [...new Set(pend.map((m) => m.jobId))]; for (const jid of jobsWith) { const b = el("button", "primary", `Send all for ${jid}`); b.onclick = () => act("/api/logistics/dispatch", { jobId: jid }); box.append(b); }
+  for (const m of pend) { const c2 = el("div", "item"); c2.style.whiteSpace = "pre-wrap"; c2.append(el("div", "k", `${m.id}  ${m.kind.replace(/_/g, " ")} to ${m.role === "customer" ? "the customer" : m.to}: ${m.subject}`), el("div", "", m.body)); const r = el("div", "row"), a = el("button", "primary", "Send"), x = el("button", "", "Discard"); a.onclick = () => act("/api/logistics/message", { id: m.id, approve: true }, "Sent"); x.onclick = () => act("/api/logistics/message", { id: m.id, approve: false }, "Discarded"); r.append(a, x); c2.append(r); box.append(c2); }
+  if (d.alerts.length) { sec("Alerts", d.alerts.length); for (const a of d.alerts.slice(0, 8)) box.append(el("div", a.urgent ? "k" : "", `${a.ts.slice(0, 16).replace("T", " ")}  ${a.jobId || ""}  ${a.text}`)); }
+  if (d.due.length) { sec("Not answered", d.due.length); for (const x of d.due) box.append(el("div", "", `${x.jobId}  ${x.name}  silent ${x.hoursSilent} h${x.etaHours === null ? "" : "  ETA in " + x.etaHours + " h"}`)); }
+  sec("Jobs", d.jobs.length);
+  for (const j of d.jobs) { const it = el("div", "item"), x = j.details; it.append(el("div", "k", `${j.id}  ${j.status.replace("_", " ")}  ${j.airport}  ${x.registration || "?"} ${x.aircraftType || ""}  ETA ${x.eta || "?"}  ${x.litres ? x.litres.toLocaleString() + " L" : ""}  ${x.operatorName || ""}`));
+    it.append(el("div", "", `${x.itinerary || "no itinerary yet"}   crew: ${[x.crewName, x.crewPhone, x.crewEmail].filter(Boolean).join(", ") || "not given"}${j.confirmedSlot ? "   slot " + j.confirmedSlot : ""}${j.releaseRef ? "   release " + j.releaseRef : ""}${j.actualLitres ? "   delivered " + j.actualLitres.toLocaleString() + " L" : ""}`));
+    for (const e of j.events.slice(-4)) it.append(el("div", "", `${e.ts.slice(5, 16).replace("T", " ")}  ${e.text}`));
+    if (j.status === "coordinating" || j.status === "confirmed") { const r = el("div", "row"), slot = el("input"), lit = el("input"), c1 = el("button", "", "Mark confirmed"), f = el("button", "", "Mark fuelled"), x2 = el("button", "", "Cancel"); slot.placeholder = "confirmed slot"; lit.placeholder = "litres delivered"; lit.type = "number"; lit.style.width = "120px"; c1.onclick = () => act("/api/logistics/job", { id: j.id, status: "confirmed", confirmedSlot: slot.value }); f.onclick = () => act("/api/logistics/job", { id: j.id, status: "fuelled", actualLitres: lit.value }); x2.onclick = () => act("/api/logistics/job", { id: j.id, status: "cancelled", note: "cancelled by the owner" }); r.append(slot, c1, lit, f, x2); it.append(r); }
+    box.append(it); }
+  sec("People at the airfields", d.parties.length); for (const p of d.parties) { const r = el("div", "row"), b = el("button", "", "Remove"); b.onclick = () => act("/api/logistics/party/remove", { id: p.id }, "Removed"); r.append(`${p.icao}  ${p.role}  ${p.name}  ${p.email}  ${p.phone || ""}`, b); box.append(r); }
+}
+$("lgSave").onclick = async () => { try { const r = await post("/api/logistics", { enabled: $("lgOn").checked, autoSend: $("lgAuto").checked, customerUpdates: $("lgCust").checked, checkMinutes: +$("lgMin").value, chaseHours: +$("lgChase").value, maxChases: +$("lgMax").value }); say("lgMsg", r.error || "Saved"); } catch (e) { say("lgMsg", e.message); } };
+$("lgRun").onclick = async () => { try { const r = await post("/api/logistics/run-now", {}); say("lgMsg", r.error || "Started: reopen this tab in a minute."); } catch (e) { say("lgMsg", e.message); } };
+$("lpAdd").onclick = async () => { try { const r = await post("/api/logistics/party", { icao: $("lpIcao").value, role: $("lpRole").value, name: $("lpName").value, email: $("lpEmail").value, phone: $("lpPhone").value }); say("lgMsg", r.error || r.result); if (!r.error) loadLogi(); } catch (e) { say("lgMsg", e.message); } };
 async function loadProc() {
   const d = await get("/api/procurement"), s = d.settings, box = $("prBox"); box.textContent = "";
   $("prOn").checked = s.enabled; $("prTime").value = s.time; $("prAuto").checked = s.autoSend; $("prCap").value = s.dailyCap; $("prChal").value = s.challengeEveryDays; $("prRfq").value = s.rfqEveryDays; $("prSave$").value = s.escalateSavingsUsdYear;

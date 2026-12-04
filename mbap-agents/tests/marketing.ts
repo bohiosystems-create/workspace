@@ -26,7 +26,7 @@ const near = (a: number | null | undefined, b: number, t = 1e-6) => assert.ok(ty
 const cfg = getSettings().marketing;
 
 // ---------------------------------------------------------------- the agent: internal only, cannot publish or spend
-const agent = agents.find((a) => a.id === "marketing")!; assert.ok(agent && !agent.customerFacing && agent.webSearch); assert.equal(agents.length, 12);
+const agent = agents.find((a) => a.id === "marketing")!; assert.ok(agent && !agent.customerFacing && agent.webSearch); assert.equal(agents.length, 13);
 const names = agent.tools.map((t) => t.name); for (const n of ["seo_overview", "ai_visibility", "site_audit", "save_content", "recommend_campaign", "get_campaign_metrics", "read_inbox"]) assert.ok(names.includes(n), n);
 assert.ok(!names.includes("mbap_position") && !names.includes("price_check") && !names.includes("create_invoice"), "no access to costs, margins or finance");
 for (const a of agents.filter((x) => x.id !== "marketing")) assert.ok(!a.tools.some((t) => ["save_content", "recommend_campaign", "run_ai_probe"].includes(t.name)), a.id);
