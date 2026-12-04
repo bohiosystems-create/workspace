@@ -45,7 +45,7 @@ export const listKeywords = () => st().keywords;
 export function trackKeyword(query: string, page?: string, now = new Date()): { ok: true; id: string; existing?: boolean } | { ok: false; error: string } {
   const q = query.trim().toLowerCase().replace(/\s+/g, " "); if (q.length < 3 || q.length > 100) return { ok: false, error: "a search query is 3 to 100 characters" };
   const s = st(), ex = s.keywords.find((k) => k.query === q); if (ex) return { ok: true, id: ex.id, existing: true };
-  if (s.keywords.length >= 100) return { ok: false, error: "at most 100 tracked queries: drop weak ones first" };
+  if (s.keywords.length >= 250) return { ok: false, error: "at most 250 tracked queries: drop weak ones first" };
   const k: Keyword = { id: nid(s, "K"), query: q, page, added: day(now) }; s.keywords.push(k); save(s); return { ok: true, id: k.id };
 }
 export function addRanks(rows: RankObs[]): number {
@@ -122,7 +122,7 @@ export function trackPrompt(text: string, now = new Date()): { ok: true; id: str
   const t = text.trim().replace(/\s+/g, " "); if (t.length < 15 || t.length > 300) return { ok: false, error: "a prompt is a real buyer question of 15 to 300 characters" };
   if (mentionsBrand(t)) return { ok: false, error: "the prompt names MBAP: ask the question as a buyer who has never heard of us, or the answer is biased" };
   const s = st(), ex = s.prompts.find((p) => p.text.toLowerCase() === t.toLowerCase()); if (ex) return { ok: true, id: ex.id, existing: true };
-  if (s.prompts.length >= 40) return { ok: false, error: "at most 40 tracked prompts (each one costs a model call per engine per week): retire some first" };
+  if (s.prompts.length >= 60) return { ok: false, error: "at most 60 tracked prompts (each one costs a model call per engine per week): retire some first" };
   const p: Prompt = { id: nid(s, "P"), text: t, added: day(now) }; s.prompts.push(p); save(s); return { ok: true, id: p.id };
 }
 export const engines = () => (process.env.AI_VISIBILITY_MODELS ?? "perplexity/sonar").split(",").map((x) => x.trim()).filter(Boolean);

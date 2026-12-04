@@ -42,7 +42,7 @@ function defaults(): Settings {
     market: { enabled: false, time: "05:30", airports: ["OMDB", "OMDW", "HKJK", "DNMM", "FAOR", "HAAB", "UAAA", "UTTT"] },
     it: { enabled: false, time: "06:30", budgetMonthlyUsd: 0, scanDay: 1 },
     procurement: { enabled: false, time: "06:45", autoSend: false, dailyCap: 10, challengeEveryDays: 30, rfqEveryDays: 60, escalateSavingsUsdYear: 25000, expiryWarnDays: 90, scanDay: 3 },
-    marketing: { enabled: false, time: "06:50", aiProbeDays: 7, probesPerRun: 20, auditDays: 7, maxDraftsPerWeek: 3, flagBudgetUsd: 5000, airports: [], airportPagesPerWeek: 4 } };
+    marketing: { enabled: false, time: "06:50", aiProbeDays: 7, probesPerRun: 20, auditDays: 7, maxDraftsPerWeek: 3, flagBudgetUsd: 5000, airports: [{ icao: "FZAA", city: "Kinshasa" }, { icao: "FCBB", city: "Brazzaville" }, { icao: "GMMN", city: "Casablanca" }, { icao: "DFFD", city: "Ouagadougou" }, { icao: "HUEN", city: "Entebbe" }, { icao: "FBMN", city: "Maun" }, { icao: "FBSK", city: "Gaborone" }, { icao: "FAOR", city: "Johannesburg" }, { icao: "FAKN", city: "Mpumalanga" }, { icao: "FASZ", city: "Skukuza" }, { icao: "HTKJ", city: "Kilimanjaro" }, { icao: "HTDA", city: "Dar es Salaam" }, { icao: "HKNW", city: "Nairobi Wilson" }, { icao: "HKJK", city: "Nairobi" }, { icao: "FYWH", city: "Windhoek" }, { icao: "FLLS", city: "Lusaka" }, { icao: "FQMA", city: "Maputo" }, { icao: "FQBR", city: "Beira" }, { icao: "FOOL", city: "Libreville" }], airportPagesPerWeek: 4 } };
 }
 
 let cache: Settings | null = null;

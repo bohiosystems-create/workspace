@@ -93,7 +93,7 @@ assert.deepEqual(v.promptsWhereAbsent, ["Which companies sell aviation fuel to m
 assert.match(v.note, /API versions of the engines.*without MBAP in the question/);
 // failures are counted, the rest continue; the daily ceiling holds
 set("2026-12-22", [[E1, Q1, "FAIL", []]]); answers[`${E1}|${Q1}|2026-12-22`] = "FAIL"; r = await M.runProbes({ max: 20, now: plus(7, NOW), ask }); assert.deepEqual([r.ran, r.failed, r.errors], [3, 1, ["engine down"]]);
-for (let i = 3; i <= 40; i++) assert.equal((M.trackPrompt(`Which airports in West Africa sell Jet A-1 to charter operators number ${i}?`) as any).ok, true); assert.match((M.trackPrompt("One question too many about aviation fuel supply in Chad?") as any).error, /at most 40/);
+for (let i = 3; i <= 60; i++) assert.equal((M.trackPrompt(`Which airports in West Africa sell Jet A-1 to charter operators number ${i}?`) as any).ok, true); assert.match((M.trackPrompt("One question too many about aviation fuel supply in Chad?") as any).error, /at most 60/);
 r = await M.runProbes({ max: 500, now: plus(60, NOW), ask }); assert.deepEqual([r.ran, r.skippedForCap > 0], [60, true], "no more than 60 model calls a day, whatever the settings");
 assert.match(await tool(T.runProbeTool, { max: 5 }, "external"), /REFUSED/);
 
@@ -124,7 +124,7 @@ const au2 = await M.auditSite(NOW); assert.match(au2.pages[0].checks[0].detail, 
 globalThis.fetch = real; process.env.SITE_URL = ""; assert.deepEqual([(await M.auditSite(NOW)).score, (await M.auditSite(NOW)).error], [null, "SITE_URL is not set: nothing to audit"]); process.env.SITE_URL = "https://www.mbap-fuel.example/";
 
 // ---------------------------------------------------------------- the airports MBAP operates at: nothing is claimed until the owner lists them
-assert.equal(M.airportCoverage(NOW).configured, false); assert.match(String(M.airportBrief("HKJK")), /REFUSED/);
+assert.equal(cfg.airports.length, 19, "the owner's 19 airports are the default"); cfg.airports = []; assert.equal(M.airportCoverage(NOW).configured, false); assert.match(String(M.airportBrief("HKJK")), /REFUSED/);
 for (const kind of ["system", "external"] as const) assert.match(M.setOperatingAirports([{ icao: "HKJK" }], kind), /REFUSED/); assert.match(await tool(T.setAirportsTool, { airports: [{ icao: "HKJK" }] }, "system"), /REFUSED/); assert.match(await tool(T.setAirportsTool, { airports: [{ icao: "HKJK" }] }, "external"), /REFUSED: not available in customer/);
 assert.match(M.setOperatingAirports([{ icao: "ZZZZ" }], "internal"), /REFUSED/); assert.match(M.setOperatingAirports(Array.from({ length: 31 }, () => ({ icao: "HKJK" })), "internal"), /REFUSED/);
 assert.equal(await tool(T.setAirportsTool, { airports: [{ icao: "hkjk", city: " Nairobi " }, { icao: "OMDB", city: "Dubai" }, { icao: "UTTT" }, { icao: "HKJK" }] }), "MBAP operates at 3 airport(s): HKJK, OMDB, UTTT."); assert.equal(JSON.stringify(cfg.airports), '[{"icao":"HKJK","city":"Nairobi"},{"icao":"OMDB","city":"Dubai"},{"icao":"UTTT"}]');
@@ -184,6 +184,9 @@ const smap = (urls: string[]) => { globalThis.fetch = (async (url: any) => { con
 smap(["/", "/jet-fuel/nbo-nairobi", "/jet-fuel/dxb-dubai"]); await M.auditSite(NOW); globalThis.fetch = real;
 const c2 = M.airportCoverage(NOW).airports; assert.deepEqual(c2.map((x) => [x.icao, x.status, x.pageUrl]), [["HKJK", "ranking", "https://www.mbap-fuel.example/jet-fuel/nbo-nairobi"], ["OMDB", "striking distance", "https://www.mbap-fuel.example/jet-fuel/dxb-dubai"], ["UTTT", "no page", null]]);
 M.addRanks([{ query: "jet a1 fuel dubai", date: "2026-12-12", source: "csv", position: 34, clicks: 0, impressions: 5 }]); assert.equal(M.airportCoverage(NOW).airports[1].status, "striking distance", "best position still 15");
+// the owner's full list of 19 airports fits within the caps
+process.env.MBAP_DATA_DIR = mkdtempSync(join(tmpdir(), "mbap-mkt-all-")); M.setOperatingAirports(["FZAA", "FCBB", "GMMN", "DFFD", "HUEN", "FBMN", "FBSK", "FAOR", "FAKN", "FASZ", "HTKJ", "HTDA", "HKNW", "HKJK", "FYWH", "FLLS", "FQMA", "FQBR", "FOOL"].map((icao) => ({ icao })), "internal");
+{ const r = M.seedAirportTargets(NOW); assert.equal(r.airports, 19); assert.equal(r.stoppedAt, undefined); assert.equal(r.promptsAdded, 38); assert.ok(r.keywordsAdded >= 95 && r.keywordsAdded <= 120, String(r.keywordsAdded)); }
 process.env.MBAP_DATA_DIR = MAIN_DIR;
 
 // ---------------------------------------------------------------- campaign recommendations: never run by the agent
