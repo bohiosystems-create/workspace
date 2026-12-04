@@ -1,0 +1,243 @@
+import { audit } from "./audit.js";
+import { loadJson, saveJson } from "./persist.js";
+import { sendMail } from "./mail.js";
+import { mailboxOf } from "./mailboxes.js";
+import { getSettings, saveSettings, type QuoteTemplate } from "./settings.js";
+import { isSuppressed, ownerMailbox } from "./outreach.js";
+import { sendWhatsAppText, waConfigured, digits } from "./whatsapp.js";
+import { isOwnerNumber } from "./lines.js";
+import { priceFor } from "./dailyPrice.js";
+import { customers } from "../data/store.js";
+import { getAirport } from "../data/airports.js";
+import { PRICING } from "../knowledge/pricing.js";
+import type { Session } from "./types.js";
+
+/**
+ * Inbound quotation requests for jet fuel at the airports MBAP serves.
+ * The agent understands the request and fills a draft. CODE then:
+ *  - sets the price from the CFO's daily sheet (sell price per airport): the agent never types a price; a customer's own price is only a request that code answers within the floor,
+ *  - fills the quotation from the template (no cost, margin or partner detail exists anywhere in it),
+ *  - holds it for the owner (approve, edit the price, decline) unless auto-send is on AND every rule below is met,
+ *  - refuses to send while any required template field is empty.
+ * Only the owner can approve or edit. Customers, scheduled jobs and the agent cannot.
+ */
+export type QStatus = "needs_info" | "pending_owner" | "sent" | "declined" | "expired";
+export interface Contact { name?: string; company?: string; email?: string; phone?: string }
+export interface Quote {
+  id: string; created: string; updated: string; status: QStatus; channel: "email" | "whatsapp" | "panel"; contact: Contact;
+  airport?: string; airportName?: string; product: string; litres?: number; upliftDate?: string; aircraft?: string; request: string; requestedPrice?: number;
+  priceUsdPerL?: number; totalUsd?: number; validUntil?: string; flags: string[]; missing: string[]; mailbox?: string; threadSubject?: string;
+  revisionOf?: string; edited?: boolean; sent?: { at: string; by: "owner" | "auto"; via: string }; decided?: { at: string; note?: string }; infoRequests: number; ownerNotified?: boolean; counters?: number;
+}
+interface Store { seq: number; quotes: Quote[]; processed: string[]; acks: Record<string, number> }
+const st = (): Store => loadJson<Store>("quotes", { seq: 0, quotes: [], processed: [], acks: {} });
+const save = (s: Store) => saveJson("quotes", s);
+const c3 = (n: number) => Math.ceil(n * 1000 - 1e-9) / 1000;
+const day = (d: Date) => d.toISOString().slice(0, 10);
+const clean = (v: unknown, n = 200): string | undefined => { const t = String(v ?? "").replace(/[\r\n\t]+/g, " ").replace(/\s+/g, " ").trim().slice(0, n); return t || undefined; };
+const TBC = "[TO BE CONFIRMED BY MBAP]";
+
+export const cfg = () => getSettings().quotes;
+/** Template fields without which nothing may be sent. */
+export const REQUIRED: (keyof QuoteTemplate)[] = ["legalName", "address", "email", "signatoryName", "signatoryTitle", "productSpec", "deliveryTerms", "paymentTerms", "taxesText"];
+export const templateMissing = (): string[] => REQUIRED.filter((k) => !cfg().template[k].trim());
+export const servedAirports = () => getSettings().marketing.airports.map((x) => x.icao);
+export const isServed = (icao: string) => servedAirports().includes(icao.toUpperCase());
+const airportCfg = (icao: string) => cfg().airports.find((a) => a.icao === icao);
+const lastTime = (q: Quote) => q.updated;
+/** The very bottom for an airport: the CFO's floor, else just above the company-model cost. */
+const floorFor = (icao?: string, now = new Date()) => (icao ? priceFor(icao, now)?.floorUsdPerL : undefined) ?? PRICING.buyCost + 0.001;
+
+/** Quotes past their validity are expired when read. */
+function sweep(s: Store, now: Date): boolean { let ch = false; for (const q of s.quotes) if (q.status === "sent" && q.validUntil && q.validUntil < day(now)) { q.status = "expired"; ch = true; } return ch; }
+export function listQuotes(status?: QStatus, now = new Date()): Quote[] { const s = st(); if (sweep(s, now)) save(s); return s.quotes.filter((q) => !status || q.status === status).sort((a, b) => lastTime(b).localeCompare(lastTime(a))); }
+export const getQuote = (id: string): Quote | undefined => st().quotes.find((q) => q.id === id);
+export const openQuotesFor = (c: { email?: string; phone?: string }): Quote[] => st().quotes.filter((q) => ["needs_info", "pending_owner", "sent"].includes(q.status) && ((c.email && q.contact.email?.toLowerCase() === c.email.toLowerCase()) || (c.phone && q.contact.phone && digits(q.contact.phone) === digits(c.phone))));
+
+export interface DraftInput { id?: string; airport?: string; litres?: number; product?: string; upliftDate?: string; aircraft?: string; company?: string; contactName?: string; requestSummary?: string; requestedPriceUsdPerL?: number }
+export interface Origin { channel: Quote["channel"]; email?: string; phone?: string; mailbox?: string; subject?: string }
+
+/** Build or update a quotation draft. The price is the code's, never the agent's. */
+export function draftQuote(i: DraftInput, o: Origin, now = new Date()): { ok: true; quote: Quote; autoSent?: boolean } | { ok: false; error: string } {
+  const s = st(); let q: Quote | undefined;
+  const contactOk = o.channel === "panel" || o.email || o.phone; if (!contactOk) return { ok: false, error: "no reply address: the request must come from an email address or WhatsApp number" };
+  if (o.email && isSuppressed(o.email)) return { ok: false, error: "this sender unsubscribed: do not contact" };
+  if (i.id) { q = s.quotes.find((x) => x.id === i.id); if (!q) return { ok: false, error: "unknown quote id" }; if (!sameContact(q.contact, o) && o.channel !== "panel") return { ok: false, error: "that quote belongs to someone else" }; }
+  else q = s.quotes.find((x) => x.status === "needs_info" && sameContact(x.contact, o)); // the answer to our question completes it
+  if (q && q.status === "sent" || q?.status === "expired" || q?.status === "declined") { const prev = q; q = undefined; i = { ...prev, airport: i.airport ?? prev.airport, litres: i.litres ?? prev.litres, upliftDate: i.upliftDate ?? prev.upliftDate, aircraft: i.aircraft ?? prev.aircraft, requestSummary: i.requestSummary, requestedPriceUsdPerL: i.requestedPriceUsdPerL, company: i.company, contactName: i.contactName, id: undefined } as DraftInput; (o as any).revisionOf = prev.id; }
+  if (q?.status === "pending_owner" && q.sent) return { ok: false, error: "already sent" };
+  const recent = s.quotes.filter((x) => sameContact(x.contact, o) && Date.parse(x.created) > now.getTime() - 864e5).length;
+  if (!q && recent >= 10) return { ok: false, error: "too many requests from this sender today: a person will follow up" };
+  if (!q && s.quotes.filter((x) => x.status === "pending_owner" || x.status === "needs_info").length >= 200) return { ok: false, error: "200 quotes are already open: the owner must clear some" };
+  const isNew = !q;
+  q ??= { id: `Q-${String(++s.seq).padStart(4, "0")}`, created: now.toISOString(), updated: now.toISOString(), status: "needs_info", channel: o.channel, contact: { email: o.email?.toLowerCase(), phone: o.phone }, product: "Jet A-1", request: "", flags: [], missing: [], infoRequests: 0, mailbox: o.mailbox, threadSubject: clean(o.subject, 150), revisionOf: (o as any).revisionOf };
+  if (q.status === "pending_owner" && !isNew) q.edited = q.edited ?? false;
+  q.contact = { ...q.contact, name: clean(i.contactName, 80) ?? q.contact.name, company: clean(i.company, 100) ?? q.contact.company };
+  const known = customerFor(q.contact); if (known) { q.contact.company ??= known.name; q.contact.name ??= known.contactName; }
+  if (i.airport) { const a = getAirport(i.airport.trim()); if (a) { q.airport = a.icao; q.airportName = a.name; } else q.flags.push(`airport "${clean(i.airport, 30)}" is not in the directory`); }
+  if (i.litres !== undefined) q.litres = Number.isFinite(i.litres) && i.litres > 0 && i.litres <= 5_000_000 ? Math.round(i.litres) : undefined;
+  q.product = clean(i.product, 40) ?? q.product; q.upliftDate = clean(i.upliftDate, 40) ?? q.upliftDate; q.aircraft = clean(i.aircraft, 60) ?? q.aircraft;
+  q.request = clean(i.requestSummary, 400) ?? q.request; if (i.requestedPriceUsdPerL && i.requestedPriceUsdPerL > 0) q.requestedPrice = +i.requestedPriceUsdPerL.toFixed(4);
+  q.flags = [...new Set(q.flags.filter((f) => f.startsWith("airport \"")))]; // everything else is recomputed below
+  q.missing = [...(q.airport ? [] : ["the airport (name or ICAO/IATA code)"]), ...(q.litres ? [] : ["the quantity in litres"])];
+  q.updated = now.toISOString(); q.channel = q.channel ?? o.channel;
+  if (q.missing.length) { q.status = "needs_info"; q.priceUsdPerL = q.totalUsd = q.validUntil = undefined; }
+  else {
+    q.status = "pending_owner"; const ap = q.airport!;
+    if (!/jet\s*a-?1/i.test(q.product)) q.flags.push(`product requested is "${q.product}", not Jet A-1`);
+    if (!isServed(ap)) q.flags.push(`${ap} is not on the list of airports MBAP serves: set the price yourself or decline`);
+    else {
+      const row = priceFor(ap, now);
+      if (!row) q.flags.push(`no price for ${ap} today (the CFO sheet has no row): set the price yourself or decline`);
+      else {
+        q.priceUsdPerL = row.sellUsdPerL; q.totalUsd = +(q.priceUsdPerL * q.litres!).toFixed(2); q.validUntil = day(new Date(now.getTime() + cfg().validityDays * 864e5));
+        if (row.stale) q.flags.push(`the price for ${ap} was not confirmed by a supplier today${row.note ? ` (${row.note})` : ""}: check it`);
+      }
+      const min = airportCfg(ap)?.minLitres; if (min && q.litres! < min) q.flags.push(`below the ${min.toLocaleString("en-US")} L minimum for ${ap}`);
+    }
+    if (q.requestedPrice && q.priceUsdPerL && q.requestedPrice < q.priceUsdPerL) q.flags.push(`customer asks for ${q.requestedPrice}/L against our ${q.priceUsdPerL}/L: your call`);
+  }
+  if (isNew) s.quotes.push(q); save(s); audit({ type: "quote_drafted", id: q.id, status: q.status, airport: q.airport, litres: q.litres, flags: q.flags.length });
+  return { ok: true, quote: q };
+}
+function sameContact(c: Contact, o: { email?: string; phone?: string }) { return !!((o.email && c.email?.toLowerCase() === o.email.toLowerCase()) || (o.phone && c.phone && digits(c.phone) === digits(o.phone))); }
+const customerFor = (c: Contact) => [...customers.values()].find((x) => (c.email && [x.email, x.billingEmail].some((e) => e?.toLowerCase() === c.email)) || (c.phone && x.whatsapp && digits(x.whatsapp) === digits(c.phone)));
+
+// ---------------------------------------------------------------- negotiation: code answers within the floor, the agent only relays an offer
+export type Negotiation = { ok: true; quoteId: string; decision: "counter" | "accept" | "hold"; offerUsdPerL: number; round: number; message: string } | { ok: false; error: string };
+/** The customer asked for a lower price. Code moves toward the floor in steps, never to it, and hands over to the owner after maxCounters. The floor itself is never returned. */
+export function negotiate(id: string, ask: number, o: Origin, now = new Date()): Negotiation {
+  let q = getQuote(id); if (!q) return { ok: false, error: "unknown quote" };
+  if (o.channel !== "panel" && !sameContact(q.contact, o)) return { ok: false, error: "that quote belongs to someone else" };
+  if (!(ask > 0)) return { ok: false, error: "the customer's price is not a number" };
+  if (q.status === "sent" || q.status === "expired") { const r = draftQuote({ id }, o, now); if (!r.ok) return r; q = r.quote; } // a new version for the owner to approve
+  if (q.status !== "pending_owner" || q.priceUsdPerL === undefined || !q.airport) return { ok: false, error: "this quote has no price to negotiate yet" };
+  const floor = floorFor(q.airport, now), cur = q.priceUsdPerL, max = getSettings().pricing.maxCounters, round = (q.counters ?? 0) + 1;
+  const s = st(), x = s.quotes.find((y) => y.id === q!.id)!;
+  let decision: "counter" | "accept" | "hold", offer = cur;
+  if (ask >= cur) decision = "accept";
+  else if ((x.counters ?? 0) >= max) decision = "hold";
+  else if (ask >= floor && round >= max) { decision = "accept"; offer = c3(ask); }
+  else { decision = "counter"; const target = ask >= floor ? ask : floor; offer = Math.max(c3((cur + target) / 2), ask >= floor ? c3(ask) : floor + 0.001); offer = Math.min(offer, cur); }
+  if (decision === "counter" || (decision === "accept" && offer !== cur)) { x.priceUsdPerL = offer; x.totalUsd = +(offer * x.litres!).toFixed(2); x.counters = round; }
+  x.flags = x.flags.filter((f) => !f.startsWith("negotiated")); x.flags.push(`negotiated: customer asked ${ask}/L, now offering ${x.priceUsdPerL}/L (round ${x.counters ?? 0}${decision === "hold" ? ", limit reached: yours to decide" : ""})`);
+  x.updated = now.toISOString(); save(s); audit({ type: "quote_negotiated", id: x.id, ask, offer: x.priceUsdPerL, decision });
+  return { ok: true, quoteId: x.id, decision, offerUsdPerL: x.priceUsdPerL!, round: x.counters ?? 0, message: decision === "hold" ? "We have reached the limit of what can be offered without the owner. Do not offer anything lower; the owner will decide." : `The revised quotation (${x.id}) is with the owner for approval. State no price to the customer until it is sent.` };
+}
+
+// ---------------------------------------------------------------- the document
+const money = (n: number, d = 3) => n.toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d });
+const t = (v: string) => v.trim() || TBC;
+export function renderQuote(q: Quote, now = new Date()): { subject: string; body: string; missing: string[] } {
+  const tp = cfg().template, ap = q.airport ? airportCfg(q.airport) : undefined;
+  const missing = [...templateMissing(), ...(q.priceUsdPerL === undefined ? ["price"] : [])];
+  const rows = [
+    ["Quotation", q.id + (q.revisionOf ? ` (replaces ${q.revisionOf})` : "")], ["Date", day(now)], ["Valid until", q.validUntil ?? TBC],
+    ["Customer", [q.contact.company, q.contact.name].filter(Boolean).join(", ") || "-"], ["Product", /jet\s*a-?1/i.test(q.product) ? `Jet A-1 (${t(tp.productSpec)})` : q.product],
+    ["Airport", q.airport ? `${q.airportName} (${q.airport}${getAirport(q.airport)?.iata ? " / " + getAirport(q.airport)!.iata : ""})` : TBC], ["Quantity", q.litres ? `${q.litres.toLocaleString("en-US")} litres` : TBC],
+    ...(q.upliftDate ? [["Uplift", q.upliftDate]] : []), ...(q.aircraft ? [["Aircraft", q.aircraft]] : []),
+    ["Price", q.priceUsdPerL !== undefined ? `USD ${money(q.priceUsdPerL)} per litre` : TBC], ["Total", q.totalUsd !== undefined ? `USD ${money(q.totalUsd, 2)}` : TBC],
+  ];
+  const w = Math.max(...rows.map((r) => r[0].length)) + 2;
+  const body = [
+    `${t(tp.legalName)}`, [tp.address, tp.registration && `Registration: ${tp.registration}`].filter(Boolean).join(" | ") || TBC, [tp.phone, tp.email, tp.website].filter(Boolean).join(" | ") || TBC, "",
+    `Dear ${q.contact.name ?? "Sir or Madam"},`, "", `Thank you for your request. Our quotation for Jet A-1 is below.`, "",
+    ...rows.map(([k, v]) => `${k.padEnd(w)}${v}`), "",
+    `Delivery:  ${t(tp.deliveryTerms)}${ap?.leadHours ? ` Please request uplift at least ${ap.leadHours} hours ahead.` : ""}`, `Payment:   ${t(tp.paymentTerms)}`, `Taxes and fees: ${t(tp.taxesText)}`,
+    ...(tp.qualityDocs.trim() ? [`Quality:   ${tp.qualityDocs.trim()}`] : []), ...(tp.cancellationTerms.trim() ? [`Cancellation: ${tp.cancellationTerms.trim()}`] : []), ...(ap?.note ? [`Note for ${q.airport}: ${ap.note}`] : []), "",
+    `This price holds until ${q.validUntil ?? TBC} for the quantity and airport above. To accept, reply to this message confirming the aircraft, uplift date and window, and the billing entity.`, tp.closing.trim() || "", "Kind regards,", t(tp.signatoryName), t(tp.signatoryTitle), t(tp.legalName),
+  ].filter((x, i, a) => !(x === "" && a[i - 1] === "")).join("\n");
+  return { subject: `${q.threadSubject && /^re:/i.test(q.threadSubject) ? "" : "Quotation "}${q.id}: Jet A-1 at ${q.airport ?? "your airport"}`, body, missing: [...new Set(missing)] };
+}
+export const infoRequestText = (q: Quote) => `Thank you for contacting MBAP. To prepare your Jet A-1 quotation (reference ${q.id}) we need:\n\n${q.missing.map((m) => `- ${m}`).join("\n")}\n\nIf you can also tell us the aircraft type and the uplift date, we can quote more precisely.\n\n${cfg().template.signatoryName || "The MBAP sales team"}${cfg().template.legalName ? "\n" + cfg().template.legalName : ""}`;
+export const ackText = (ref?: string) => `Thank you for your request. We have received it${ref ? ` (reference ${ref})` : ""} and are preparing your Jet A-1 quotation. You will hear from us shortly.\n\n${cfg().template.legalName || "MBAP"}`;
+
+// ---------------------------------------------------------------- sending, approving, editing
+async function deliver(q: Quote, subject: string, body: string): Promise<string> {
+  if (q.channel === "whatsapp" || (!q.contact.email && q.contact.phone)) { if (!waConfigured()) throw new Error("WhatsApp is not configured"); await sendWhatsAppText(q.contact.phone!, `${subject}\n\n${body}`); return "whatsapp"; }
+  if (!q.contact.email) throw new Error("no email address");
+  const from = q.mailbox ?? mailboxOf("sdr-ae"); await sendMail({ to: q.contact.email, subject, body, kind: "care", ref: q.id, ...(from ? { from } : {}) }); return "email";
+}
+/** The reason a quote cannot go out, or null. Applies to the owner too. */
+export function blocker(q: Quote): string | null {
+  if (q.status !== "pending_owner") return `${q.id} is ${q.status}`;
+  if (q.priceUsdPerL === undefined || !q.litres || !q.airport) return "it has no price yet: the airport is not on the served list or details are missing; set the price first";
+  const fl = floorFor(q.airport); if (q.priceUsdPerL < fl) return "the price is below the floor for this airport";
+  const m = templateMissing(); if (m.length) return `the quotation template is incomplete (${m.join(", ")}): fill it in under Quotes`;
+  if (q.contact.email ? isSuppressed(q.contact.email) : false) return "this sender unsubscribed";
+  return null;
+}
+export async function sendQuote(id: string, by: "owner" | "auto", now = new Date()): Promise<string> {
+  const s = st(), q = s.quotes.find((x) => x.id === id); if (!q) return "REFUSED: unknown quote.";
+  const b = blocker(q); if (b) return `REFUSED: ${b}.`;
+  const r = renderQuote(q, now); if (r.missing.length) return `REFUSED: unconfirmed details (${r.missing.join(", ")}).`;
+  try { const via = await deliver(q, r.subject, r.body); q.status = "sent"; q.sent = { at: now.toISOString(), by, via }; q.updated = now.toISOString(); save(s); audit({ type: "quote_sent", id, by, via, airport: q.airport, litres: q.litres, price: q.priceUsdPerL, edited: !!q.edited }); return `${id} sent to ${q.contact.email ?? q.contact.phone} (${via}).`; }
+  catch (e) { audit({ type: "quote_send_failed", id, error: String(e).slice(0, 160) }); return `FAILED: ${String((e as Error).message ?? e).slice(0, 160)}. The quote is still waiting.`; }
+}
+const ownerOnly = (a: Session["actor"]["kind"]) => (a === "internal" ? null : "REFUSED: only the owner can approve, edit or decline quotes.");
+export async function approveQuote(id: string, actor: Session["actor"]["kind"], now = new Date()): Promise<string> { return ownerOnly(actor) ?? (await sendQuote(id, "owner", now)); }
+export function declineQuote(id: string, note: string | undefined, actor: Session["actor"]["kind"], now = new Date()): string {
+  const d = ownerOnly(actor); if (d) return d; const s = st(), q = s.quotes.find((x) => x.id === id); if (!q) return "REFUSED: unknown quote.";
+  if (q.status === "sent") return "REFUSED: already sent."; q.status = "declined"; q.decided = { at: now.toISOString(), note: clean(note, 200) }; q.updated = now.toISOString(); save(s); audit({ type: "quote_declined", id }); return `${id} declined. Nothing was sent.`;
+}
+export function editQuote(id: string, e: { priceUsdPerL?: number; litres?: number; validityDays?: number }, actor: Session["actor"]["kind"], now = new Date()): string {
+  const d = ownerOnly(actor); if (d) return d; const s = st(), q = s.quotes.find((x) => x.id === id); if (!q) return "REFUSED: unknown quote.";
+  if (q.status !== "pending_owner") return `REFUSED: ${id} is ${q.status}; only quotes waiting for approval can be edited.`;
+  if (e.litres !== undefined) { if (!(e.litres > 0 && e.litres <= 5_000_000)) return "REFUSED: litres must be between 1 and 5,000,000."; q.litres = Math.round(e.litres); }
+  if (e.priceUsdPerL !== undefined) { const fl = floorFor(q.airport, now); if (e.priceUsdPerL < fl) return `REFUSED: ${e.priceUsdPerL} is below today's floor of ${fl.toFixed(3)} for ${q.airport ?? "this airport"}. Lower the floor in the Prices tab first if you really mean it.`; q.priceUsdPerL = +e.priceUsdPerL.toFixed(4); q.edited = true; q.flags = q.flags.filter((f) => !f.includes("not on the list of airports")); }
+  if (q.priceUsdPerL !== undefined && q.litres) q.totalUsd = +(q.priceUsdPerL * q.litres).toFixed(2);
+  if (e.validityDays !== undefined) { if (!(e.validityDays >= 1 && e.validityDays <= 30)) return "REFUSED: validity is 1 to 30 days."; q.validUntil = day(new Date(now.getTime() + e.validityDays * 864e5)); q.edited = true; }
+  else if (!q.validUntil) q.validUntil = day(new Date(now.getTime() + cfg().validityDays * 864e5));
+  q.updated = now.toISOString(); save(s); audit({ type: "quote_edited", id, price: q.priceUsdPerL, litres: q.litres }); return `${id} updated: USD ${q.priceUsdPerL} per litre, ${q.litres} litres.`;
+}
+
+/** Why a quote may not go out on its own, or null. Auto-send also needs the owner to have switched it on. */
+export function autoBlocker(q: Quote): string | null {
+  const c = cfg(); if (!c.autoSend) return "auto-send is off";
+  const b = blocker(q); if (b) return b; if (q.flags.length) return "it has flags";
+  if (q.edited || q.counters) return "edited or negotiated"; if (!q.airport || !isServed(q.airport)) return "airport not served";
+  if ((q.litres ?? 0) > c.maxAutoLitres) return `above ${c.maxAutoLitres.toLocaleString("en-US")} L`;
+  if (c.autoSendKnownOnly && !customerFor(q.contact)) return "new contact: not in the customer list";
+  return null;
+}
+
+// ---------------------------------------------------------------- track record
+export function quoteStats(now = new Date()) {
+  const all = listQuotes(undefined, now), sent = all.filter((q) => q.sent), byOwner = sent.filter((q) => q.sent!.by === "owner");
+  const asIs = byOwner.filter((q) => !q.edited).length, mins = byOwner.map((q) => (Date.parse(q.sent!.at) - Date.parse(q.created)) / 6e4).sort((a, b) => a - b);
+  return { total: all.length, waiting: all.filter((q) => q.status === "pending_owner").length, needInfo: all.filter((q) => q.status === "needs_info").length, sent: sent.length, sentByOwner: byOwner.length, approvedAsDrafted: asIs, editedByOwner: byOwner.length - asIs, declined: all.filter((q) => q.status === "declined").length, sentAutomatically: sent.length - byOwner.length, approvedAsDraftedPct: byOwner.length ? +((asIs / byOwner.length) * 100).toFixed(0) : null, medianMinutesToApprove: mins.length ? +mins[Math.floor(mins.length / 2)].toFixed(1) : null };
+}
+
+// ---------------------------------------------------------------- notifying the owner, de-duplicating inbound mail
+export function markProcessed(id: string): boolean { const s = st(); if (s.processed.includes(id)) return true; s.processed.push(id); if (s.processed.length > 1000) s.processed.splice(0, 200); save(s); return false; }
+/** At most 3 acknowledgements or questions a day to one address: no loops, no spam. */
+export function mayWrite(addr: string, now = new Date()): boolean { const s = st(), k = day(now) + addr.toLowerCase(); if ((s.acks[k] ?? 0) >= 3) return false; for (const x of Object.keys(s.acks)) if (!x.startsWith(day(now))) delete s.acks[x]; s.acks[k] = (s.acks[k] ?? 0) + 1; save(s); return true; }
+export function ownerSummary(q: Quote, now = new Date()): string {
+  const cost = (q.airport ? priceFor(q.airport, now)?.costUsdPerL : undefined) ?? PRICING.buyCost, m = q.priceUsdPerL !== undefined && q.litres ? ` Margin USD ${((q.priceUsdPerL - cost) * q.litres).toFixed(0)} (${(q.priceUsdPerL - cost).toFixed(3)}/L; floor ${floorFor(q.airport, now).toFixed(3)}).` : "";
+  return `${q.id}: ${q.contact.company ?? q.contact.name ?? q.contact.email ?? q.contact.phone}, ${q.litres?.toLocaleString("en-US") ?? "?"} L Jet A-1 at ${q.airport ?? "?"}${q.priceUsdPerL !== undefined ? ` at USD ${q.priceUsdPerL}/L` : ""}.${m}${q.flags.length ? ` Check: ${q.flags.join("; ")}.` : ""}\nReply "approve ${q.id}" to send it, or "decline ${q.id}". Edit the price in the Quotes tab.`;
+}
+export async function notifyOwner(q: Quote, now = new Date()): Promise<void> {
+  const s = st(), x = s.quotes.find((y) => y.id === q.id); if (!x || x.ownerNotified) return; x.ownerNotified = true; save(s);
+  const text = ownerSummary(q, now), to = ownerMailbox(), r = renderQuote(q, now);
+  try { if (to) await sendMail({ to, subject: `Quote waiting: ${q.id} ${q.airport ?? ""}`, body: `${text}\n\n----- what the customer will receive -----\n${r.body}${r.missing.length ? `\n\nBlocked until you complete: ${r.missing.join(", ")}` : ""}`, kind: "report", ref: q.id }); } catch (e) { audit({ type: "quote_notify_failed", via: "email", error: String(e).slice(0, 120) }); }
+  const n = (process.env.OWNER_WHATSAPP ?? "").split(",").map((v) => v.trim()).filter(Boolean)[0];
+  if (n && waConfigured()) { try { await sendWhatsAppText(n, text); } catch (e) { audit({ type: "quote_notify_failed", via: "whatsapp", error: String(e).slice(0, 120) }); } }
+}
+/** "approve Q-0003" / "decline Q-0003 too low" from an owner WhatsApp number: handled by code, instantly, no model. */
+export async function ownerCommand(from: string, text: string): Promise<string | null> {
+  const m = /^\s*(approve|send|decline|reject)\s+(Q-\d{4})\b\s*(.*)$/is.exec(text); if (!m || !isOwnerNumber(from)) return null;
+  const id = m[2].toUpperCase(); return /^(approve|send)$/i.test(m[1]) ? approveQuote(id, "internal") : declineQuote(id, m[3], "internal");
+}
+export const quotesOverview = (now = new Date()) => ({ stats: quoteStats(now), quotes: listQuotes(undefined, now).slice(0, 100).map((q) => ({ ...q, preview: q.status === "pending_owner" ? renderQuote(q, now) : undefined, blocker: q.status === "pending_owner" ? blocker(q) : null })), settings: cfg(), templateMissing: templateMissing(), served: servedAirports(), notes: { price: `Base price is the list price USD ${PRICING.listPrice}/L plus each airport's difference (set below).` } });
+/** What happens right after a draft exists: ask for missing details (templated), send on its own only if every rule allows, else tell the owner at once. */
+export async function notifyAfter(q0: Quote, now = new Date()): Promise<string> {
+  const s = st(), q = s.quotes.find((x) => x.id === q0.id); if (!q) return "unknown";
+  if (q.status === "needs_info") {
+    if (q.infoRequests >= 2 || !mayWrite(q.contact.email ?? q.contact.phone ?? "", now)) return "no further question sent";
+    try { await deliver(q, `Re: ${q.threadSubject?.replace(/^re:\s*/i, "") ?? "your fuel request"} (${q.id})`, infoRequestText(q)); q.infoRequests++; save(s); return "asked for the missing details"; } catch (e) { audit({ type: "quote_info_failed", id: q.id, error: String(e).slice(0, 120) }); return "could not ask"; }
+  }
+  if (q.status !== "pending_owner") return q.status;
+  if (autoBlocker(q) === null) return await sendQuote(q.id, "auto", now);
+  await notifyOwner(q, now); return "waiting for the owner";
+}
+export { saveSettings };

@@ -28,6 +28,10 @@ import { lines } from "./core/lines.js";
 import { mailboxOf } from "./core/mailboxes.js";
 import { parseInbound, verifyHandshake, verifySignature, waConfigured } from "./core/whatsapp.js";
 import { loadJson } from "./core/persist.js";
+import * as QT from "./core/quoting.js";
+import { computeDailyPrices, currentSheet, overrideRow, raiseFlags } from "./core/dailyPrice.js";
+import { awaitingPrices } from "./core/procurement.js";
+import { runPriceCollect } from "./core/procurementJobs.js";
 import { getAirport } from "./data/airports.js";
 import { llmConfigured, provider } from "./core/models.js";
 import { route, runAgent } from "./core/agent.js";
@@ -203,6 +207,36 @@ createServer(async (req, res) => {
       if (!s.agents["market-researcher"].enabled) return json(res, 409, { error: "the market researcher is switched off" });
       void runMarketIfDue(new Date(), true).catch((e) => console.error("market scan:", e)); // takes minutes: background
       return json(res, 200, { started: true });
+    }
+    if (req.method === "GET" && path === "/api/quotes") return json(res, 200, { ...QT.quotesOverview(), sheet: currentSheet(), pricing: s.pricing, awaitingSuppliers: awaitingPrices() });
+    if (req.method === "POST" && path === "/api/quotes/settings") {
+      const b = JSON.parse((await readBody(req, 100_000)).toString() || "{}") as Record<string, any>, c = s.quotes;
+      for (const k of ["enabled", "autoSend", "autoSendKnownOnly", "ackInstantly"] as const) if (typeof b[k] === "boolean") c[k] = b[k];
+      for (const [k, lo, hi] of [["maxAutoLitres", 1, 5e6], ["validityDays", 1, 30]] as const) { if (b[k] === undefined) continue; const v = Number(b[k]); if (!Number.isFinite(v) || v < lo || v > hi) return json(res, 400, { error: `${k} must be between ${lo} and ${hi}` }); c[k] = v; }
+      if (b.template && typeof b.template === "object") for (const k of Object.keys(c.template) as (keyof typeof c.template)[]) if (typeof b.template[k] === "string") c.template[k] = b.template[k].slice(0, 600);
+      if (Array.isArray(b.airports)) { const out = []; for (const a of b.airports) { const ap = getAirport(String(a?.icao ?? "")); if (!ap) return json(res, 400, { error: `unknown airport ${a?.icao}` }); out.push({ icao: ap.icao, minLitres: a.minLitres ? Number(a.minLitres) : undefined, leadHours: a.leadHours ? Number(a.leadHours) : undefined, note: a.note ? String(a.note).slice(0, 200) : undefined }); } c.airports = out; }
+      saveSettings(); return json(res, 200, { settings: c, templateMissing: QT.templateMissing() });
+    }
+    if (req.method === "POST" && path === "/api/quotes/decision") {
+      const b = JSON.parse((await readBody(req, 20_000)).toString() || "{}") as Record<string, any>, id = String(b.id ?? "");
+      if (b.decision === "decline") { const r = QT.declineQuote(id, b.note, "internal"); return r.startsWith("REFUSED") ? json(res, 400, { error: r }) : json(res, 200, { result: r }); }
+      if (b.decision !== "approve" && b.decision !== "edit") return json(res, 400, { error: "decision must be approve, edit or decline" });
+      if (b.priceUsdPerL !== undefined || b.litres !== undefined || b.validityDays !== undefined) { const e = QT.editQuote(id, { priceUsdPerL: b.priceUsdPerL === undefined ? undefined : Number(b.priceUsdPerL), litres: b.litres === undefined ? undefined : Number(b.litres), validityDays: b.validityDays === undefined ? undefined : Number(b.validityDays) }, "internal"); if (e.startsWith("REFUSED")) return json(res, 400, { error: e }); }
+      if (b.decision === "edit") return json(res, 200, { result: "updated" });
+      const r = await QT.approveQuote(id, "internal"); return r.startsWith("REFUSED") || r.startsWith("FAILED") ? json(res, 400, { error: r }) : json(res, 200, { result: r });
+    }
+    if (req.method === "POST" && path === "/api/prices/settings") {
+      const b = JSON.parse((await readBody(req, 20_000)).toString() || "{}") as Record<string, any>, c = s.pricing;
+      for (const k of ["requestDaily", "requestAutoSend"] as const) if (typeof b[k] === "boolean") c[k] = b[k];
+      for (const [k, lo, hi] of [["targetMarginUsdPerL", 0.001, 1], ["floorMarginUsdPerL", 0.001, 1], ["quoteMaxAgeDays", 0, 14], ["spikePct", 0.1, 50], ["collectEveryHours", 1, 12], ["maxCounters", 0, 6]] as const) { if (b[k] === undefined) continue; const v = Number(b[k]); if (!Number.isFinite(v) || v < lo || v > hi) return json(res, 400, { error: `${k} must be between ${lo} and ${hi}` }); c[k] = v; }
+      if (c.floorMarginUsdPerL > c.targetMarginUsdPerL) return json(res, 400, { error: "the floor margin cannot be above the target margin" });
+      saveSettings(); const sh = computeDailyPrices(); return json(res, 200, { pricing: c, sheet: sh });
+    }
+    if (req.method === "POST" && path === "/api/prices/compute") { const sh = computeDailyPrices(); await raiseFlags(sh); return json(res, 200, sh); }
+    if (req.method === "POST" && path === "/api/prices/collect") { if (!s.agents.procurement.enabled) return json(res, 409, { error: "the procurement agent is switched off" }); void runPriceCollect().catch((e) => console.error("collect:", e)); return json(res, 200, { started: true }); }
+    if (req.method === "POST" && path === "/api/prices/override") {
+      const b = JSON.parse((await readBody(req, 20_000)).toString() || "{}") as Record<string, any>;
+      const r = overrideRow(String(b.icao ?? ""), { sell: b.sellUsdPerL ? Number(b.sellUsdPerL) : undefined, floor: b.floorUsdPerL ? Number(b.floorUsdPerL) : undefined }, "internal"); return r.startsWith("REFUSED") ? json(res, 400, { error: r }) : json(res, 200, { result: r });
     }
     if (req.method === "GET" && path === "/api/procurement") return json(res, 200, procurementOverview());
     if (req.method === "POST" && path === "/api/procurement") {

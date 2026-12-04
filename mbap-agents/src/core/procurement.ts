@@ -28,7 +28,7 @@ export interface Quote { id: string; supplierId: string; item: Item; airport?: s
 export interface Round { ts: string; direction: "out" | "in"; summary: string; usdPerLitre?: number }
 export interface Negotiation { id: string; supplierId: string; item: Item; airport?: string; opened: string; status: "open" | "awaiting_supplier" | "awaiting_human" | "stalled" | "agreed" | "closed_no_deal"; /** confidential: never put in a message */ targetUsdPerLitre?: number; rounds: Round[] }
 export interface Task { id: string; kind: "award" | "price_increase" | "new_supplier" | "contract_expiry" | "decision" | "help"; title: string; details: string; urgency: "normal" | "high" | "urgent"; supplierId?: string; quoteId?: string; contractId?: string; savingsUsdYear?: number; termEnd?: string; status: "open" | "approved" | "rejected"; created: string; resolved?: string; note?: string; used?: boolean }
-export type MsgKind = "rfq" | "challenge" | "counter" | "followup" | "clarification" | "acceptance";
+export type MsgKind = "rfq" | "challenge" | "counter" | "followup" | "clarification" | "acceptance" | "price_update";
 export interface Msg { id: string; supplierId: string; to: string; kind: MsgKind; subject: string; body: string; item?: Item; negotiationId?: string; quoteId?: string; created: string; status: "pending" | "sent" | "rejected"; resolved?: string }
 interface Store { n: Record<string, number>; suppliers: Supplier[]; contracts: Contract[]; quotes: Quote[]; negotiations: Negotiation[]; tasks: Task[]; messages: Msg[] }
 
@@ -229,7 +229,8 @@ export function checkMessage(a: { supplierId: string; kind: MsgKind; subject: st
   } else if (COMMIT.test(a.subject + " " + a.body)) return "the message commits MBAP (accept, agree, confirm, award, order). Only an acceptance after the owner's approval may do that: ask for the supplier's best and final offer instead";
   if (!approving) {
     const cfg = getSettings().procurement, today = day(now), mine = s.messages.filter((m) => m.supplierId === a.supplierId && m.status !== "rejected");
-    if (s.messages.filter((m) => m.created.startsWith(today) && m.status !== "rejected").length >= cfg.dailyCap) return `today's cap of ${cfg.dailyCap} supplier messages is reached: continue tomorrow`;
+    if (a.kind === "price_update" && mine.some((m) => m.kind === "price_update" && m.created === today)) return "today's price request was already made to this supplier";
+    if (a.kind !== "price_update" && s.messages.filter((m) => m.created.startsWith(today) && m.status !== "rejected" && m.kind !== "price_update").length >= cfg.dailyCap) return `today's cap of ${cfg.dailyCap} supplier messages is reached: continue tomorrow`;
     const every = a.kind === "rfq" ? cfg.rfqEveryDays : a.kind === "challenge" ? cfg.challengeEveryDays : 0, same = mine.filter((m) => m.kind === a.kind && (!a.item || m.item === a.item)).at(-1);
     if (every && same && daysBetween(same.created, today) < every) return `a ${a.kind} was already sent on ${same.created}: wait ${every} days between ${a.kind}s`;
     const last = mine.at(-1); if (a.kind === "followup" && last && daysBetween(last.created, today) < 3) return "wait at least 3 days before following up";
@@ -251,7 +252,7 @@ export async function submitSupplierMessage(a: { supplierId: string; kind: MsgKi
   let neg = a.negotiationId; if (!neg && a.item && a.kind !== "acceptance") { const n = s.negotiations.find((x) => x.supplierId === a.supplierId && x.item === a.item && !["agreed", "closed_no_deal"].includes(x.status)); if (n) neg = n.id; else { const r = openNegotiation({ supplierId: a.supplierId, item: a.item }, now); if (r.ok) { neg = r.id; } } }
   const s2 = st(), m: Msg = { id: nid(s2, "M"), supplierId: a.supplierId, to: sup.email!, kind: a.kind, subject: a.subject.trim(), body: a.body.trim(), item: a.item, negotiationId: neg, quoteId: a.quoteId, created: day(now), status: "pending" };
   s2.messages.push(m);
-  if (getSettings().procurement.autoSend) { await deliver(m, s2, now); save(s2); audit({ type: "supplier_message_sent", id: m.id, supplierId: m.supplierId, kind: m.kind }); return `Sent ${m.kind} ${m.id} to ${sup.name}.`; }
+  if (getSettings().procurement.autoSend || (a.kind === "price_update" && getSettings().pricing.requestAutoSend)) { await deliver(m, s2, now); save(s2); audit({ type: "supplier_message_sent", id: m.id, supplierId: m.supplierId, kind: m.kind }); return `Sent ${m.kind} ${m.id} to ${sup.name}.`; }
   save(s2); audit({ type: "supplier_message_queued", id: m.id, supplierId: m.supplierId, kind: m.kind });
   return `Draft ${m.id} (${m.kind} to ${sup.name}) saved for the owner's approval in the Procurement tab. It has NOT been sent.`;
 }
@@ -274,6 +275,7 @@ export function dailyPlan(now = new Date()) {
     date: today,
     challengeDue: cleared.filter((x) => incumbents.has(x.id) && due(x.id, "challenge", cfg.challengeEveryDays)).map((x) => ({ id: x.id, name: x.name, contracts: listContracts().filter((c) => c.supplierId === x.id).map((c) => ({ item: c.item, airport: c.airport, usdPerLitre: c.usdPerLitre })) })),
     rfqDue: cleared.filter((x) => due(x.id, "rfq", cfg.rfqEveryDays)).map((x) => ({ id: x.id, name: x.name, status: x.status, category: x.category })),
+    priceUpdateDue: getSettings().pricing.requestDaily ? cleared.filter((x) => !s.messages.some((m) => m.supplierId === x.id && m.kind === "price_update" && m.created === today && m.status !== "rejected")).map((x) => ({ id: x.id, name: x.name })) : [],
     awaitingReply: s.negotiations.filter((n) => n.status === "awaiting_supplier" && n.rounds.length && daysBetween(n.rounds.at(-1)!.ts.slice(0, 10), today) >= 3).map((n) => ({ negotiationId: n.id, supplierId: n.supplierId, item: n.item, lastRound: n.rounds.at(-1)!.ts.slice(0, 10) })),
     acceptancesToSend: s.tasks.filter((t) => t.kind === "award" && t.status === "approved" && !t.used).map((t) => ({ taskId: t.id, supplierId: t.supplierId, quoteId: t.quoteId })),
     contractsEnding: contractsEnding(cfg.expiryWarnDays, now), expiredQuotes: s.quotes.filter((q) => q.status === "open" && !quoteIsLive(q, now)).length,
@@ -292,3 +294,29 @@ export async function flagExpiries(now = new Date()): Promise<number> {
   return n;
 }
 export const procurementSummary = (now = new Date()) => { const s = st(); return { suppliers: s.suppliers, contracts: s.contracts.filter((c) => c.status === "active"), quotes: s.quotes.filter((q) => quoteIsLive(q, now)), negotiations: s.negotiations.filter((n) => !["agreed", "closed_no_deal"].includes(n.status)), tasks: s.tasks.filter((t) => t.status === "open"), messages: s.messages.filter((m) => m.status === "pending"), gaps: priceGaps(now) }; };
+
+// ---------------------------------------------------------------- the daily price request (templated by code: it commits MBAP to nothing and says nothing about costs)
+const dayName = (d: Date) => d.toISOString().slice(0, 10);
+export function priceRequestText(supplierId: string, now = new Date()): { subject: string; body: string } | null {
+  const sup = getSupplier(supplierId); if (!sup) return null;
+  const served = getSettings().marketing.airports, mine = sup.airports.length ? served.filter((x) => sup.airports.includes(x.icao)) : served, scope = mine.length ? mine : served;
+  const items = sup.category === "depot_into_plane" ? "your into-plane and depot service charge" : sup.category === "logistics" ? "your logistics charge" : "your delivered Jet A-1 price and your into-plane charge, where you provide it";
+  return { subject: `Price update request, ${dayName(now)}: Jet A-1`, body: `Good morning,\n\nPlease send us today's prices (${dayName(now)}) for ${items}, in USD per litre, for these airports:\n\n${scope.map((x) => `- ${x.city ?? x.icao} (${x.icao})`).join("\n")}\n\nFor each price please state: the airport, the price per litre in USD (or the unit you use), what it includes, the date until which it holds, and the payment terms. If a price is unchanged, please say so. If you do not supply an airport on the list, just tell us.\n\nThank you.` };
+}
+/** One templated request per cleared supplier per day. Returns what happened for each. */
+export async function sendPriceRequests(now = new Date()): Promise<{ sent: number; queued: number; refused: string[] }> {
+  const out = { sent: 0, queued: 0, refused: [] as string[] };
+  if (!getSettings().pricing.requestDaily) return out;
+  for (const x of dailyPlan(now).priceUpdateDue) {
+    const t = priceRequestText(x.id, now); if (!t) continue;
+    const r = await submitSupplierMessage({ supplierId: x.id, kind: "price_update", subject: t.subject, body: t.body }, "system", now);
+    if (r.startsWith("Sent")) out.sent++; else if (r.startsWith("Draft")) out.queued++; else out.refused.push(`${x.name}: ${r.slice(0, 120)}`);
+  }
+  return out;
+}
+/** Suppliers asked today who have not yet given a price today. */
+export function awaitingPrices(now = new Date()): { id: string; name: string }[] {
+  const s = st(), today = day(now);
+  return s.messages.filter((m) => m.kind === "price_update" && m.created === today && m.status === "sent").map((m) => m.supplierId).filter((id, i, a) => a.indexOf(id) === i)
+    .filter((id) => !s.quotes.some((q) => q.supplierId === id && q.receivedDate === today)).map((id) => ({ id, name: s.suppliers.find((x) => x.id === id)?.name ?? id }));
+}

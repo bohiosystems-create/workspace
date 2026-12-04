@@ -1,0 +1,142 @@
+// Quotations and the CFO's daily prices: price sheet arithmetic, floor, negotiation, owner approval, auto-send rules, template, inbound mail, supplier price requests.
+import assert from "node:assert/strict";
+import { mkdtempSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+process.env.MBAP_DATA_DIR = mkdtempSync(join(tmpdir(), "mbap-quote-"));
+Object.assign(process.env, { REPORT_TO: "owner@mbap.example", AGENT_MAILBOXES: "procurement=procurement@mbap.example,sdr-ae=sales@mbap.example", OWNER_WHATSAPP: "+971500000001" });
+for (const k of ["MS_TENANT_ID", "MS_CLIENT_ID", "MS_CLIENT_SECRET", "MAIL_SENDER", "WHATSAPP_TOKEN"]) delete process.env[k];
+const P = await import("../src/core/procurement.js");
+const PJ = await import("../src/core/procurementJobs.js");
+const DP = await import("../src/core/dailyPrice.js");
+const Q = await import("../src/core/quoting.js");
+const QJ = await import("../src/core/quoteJobs.js");
+const QT = await import("../src/tools/quotes.js");
+const PT = await import("../src/tools/pricing.js");
+const { agents } = await import("../src/agents/index.js");
+const { runCtx } = await import("../src/core/context.js");
+const { getSettings } = await import("../src/core/settings.js");
+const { customers } = await import("../src/data/store.js");
+const { runReport } = await import("../src/core/reports.js");
+
+const NOW = new Date("2026-12-15T10:00:00Z"), D = process.env.MBAP_DATA_DIR!, S = getSettings();
+const plus = (d: number, h = 0) => new Date(NOW.getTime() + d * 864e5 + h * 36e5);
+const outbox = () => { try { return readFileSync(join(D, "outbox.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l)); } catch { return []; } };
+const as = (kind: "internal" | "external" | "system", id: string, fn: () => Promise<any>) => runCtx.run({ session: { id, actor: { kind }, history: [] }, agentId: "sdr-ae", userMessage: "x" }, fn);
+const tool = (t: any, i: any, kind: "internal" | "external" | "system" = "internal", id = "t") => as(kind, id, () => t.run(i));
+const near = (a: number | null | undefined, b: number, t = 1e-6) => assert.ok(typeof a === "number" && Math.abs(a - b) <= t, `${a} vs ${b}`);
+
+// ---------------------------------------------------------------- the CFO's daily price sheet (three airports)
+S.marketing.airports = [{ icao: "HKJK", city: "Nairobi" }, { icao: "FAOR", city: "Johannesburg" }, { icao: "FZAA", city: "Kinshasa" }];
+const A = P.saveSupplier({ name: "Savanna Fuels", category: "fuel_supply", country: "Kenya", email: "prices@savanna.example" }, "internal", NOW) as any;
+const B = P.saveSupplier({ name: "Depot Co", category: "depot_into_plane", country: "Kenya", email: "ops@depot.example" }, "internal", NOW) as any;
+const C = P.saveSupplier({ name: "Unknown Traders", category: "fuel_supply", country: "UAE", email: "x@unknown.example" }, "internal", NOW) as any;
+assert.match(P.setSupplierStatus(A.id, "incumbent", "internal"), /is now incumbent/); P.setSupplierStatus(B.id, "approved", "internal");
+const q = async (supplierId: string, item: any, airport: string | undefined, value: number, date = "2026-12-15") => P.recordQuote({ supplierId, item, airport, value, unit: "USD/L", receivedDate: date, source: "email" }, "system", NOW) as Promise<any>;
+await q(A.id, "fuel", "HKJK", 1.1); await q(B.id, "depot", undefined, 0.035); await q(C.id, "fuel", "HKJK", 0.9); // a prospect's cheap price is ignored: never cleared
+const sh = DP.computeDailyPrices(NOW); const row = (ic: string) => sh.rows.find((r) => r.icao === ic)!;
+assert.deepEqual([row("HKJK").costUsdPerL, row("HKJK").sellUsdPerL, row("HKJK").floorUsdPerL, row("HKJK").stale], [1.135, 1.22, 1.153, false], "1.100 fuel + 0.035 depot; +0.085 target margin; +0.018 floor; the prospect's 0.900 is ignored");
+assert.deepEqual([row("FAOR").costUsdPerL, row("FAOR").sellUsdPerL, row("FAOR").floorUsdPerL, row("FAOR").stale], [1.125, 1.21, 1.143, true], "no supplier fuel price: the company model 1.090 + 0.035, marked stale");
+assert.equal(sh.flags.length, 2); assert.match(sh.flags[0], /FAOR: fuel price not confirmed today/); assert.equal(DP.priceFor("hkjk", NOW)!.sellUsdPerL, 1.22);
+// the owner can pin a price or floor for the day, never to or below cost, and only the owner
+for (const k of ["system", "external"] as const) assert.match(DP.overrideRow("HKJK", { sell: 1.3 }, k, NOW), /REFUSED: only the owner/);
+assert.match(DP.overrideRow("HKJK", { floor: 1.135 }, "internal", NOW), /at or below cost/); assert.match(DP.overrideRow("HKJK", { sell: 1.2, floor: 1.25 }, "internal", NOW), /floor cannot be above/);
+assert.equal(DP.overrideRow("HKJK", { sell: 1.25 }, "internal", NOW), "HKJK updated for today."); assert.deepEqual([DP.priceFor("HKJK", NOW)!.sellUsdPerL, DP.priceFor("HKJK", NOW)!.overridden], [1.25, true]); DP.overrideRow("HKJK", { sell: 1.22 }, "internal", NOW);
+assert.match(await tool(PT.overridePriceTool, { icao: "HKJK", sellUsdPerL: 5 }, "external"), /REFUSED/); assert.match(await tool(PT.dailyPricesTool, {}, "external"), /REFUSED: not available in customer/);
+
+// ---------------------------------------------------------------- a request arrives: missing details are asked for by code, nothing priced by the agent
+const E = { channel: "email" as const, email: "ops@charter.example", subject: "Jet fuel" }, draft = (i: any, o: any = E, now = NOW) => Q.draftQuote(i, o, now) as any;
+const d0 = draft({ requestSummary: "need fuel", company: "Safari Air" }); assert.deepEqual([d0.ok, d0.quote.id, d0.quote.status, d0.quote.missing], [true, "Q-0001", "needs_info", ["the airport (name or ICAO/IATA code)", "the quantity in litres"]]);
+assert.equal(await Q.notifyAfter(d0.quote, NOW), "asked for the missing details"); const ib = outbox(); assert.equal(ib.at(-1).to, "ops@charter.example"); assert.match(ib.at(-1).body, /the airport[\s\S]*the quantity in litres/); assert.doesNotMatch(ib.at(-1).body, /\d\.\d{3}/, "no price in a question");
+const d1 = draft({ airport: "HKJK", litres: 10000, aircraft: "Cessna Caravan", upliftDate: "2026-12-20" }); assert.deepEqual([d1.quote.id, d1.quote.status, d1.quote.priceUsdPerL, d1.quote.totalUsd, d1.quote.validUntil, d1.quote.flags], ["Q-0001", "pending_owner", 1.22, 12200, "2026-12-18", []], "the answer completes the same quote; price from the sheet");
+assert.equal(d1.quote.contact.company, "Safari Air"); assert.equal(Q.listQuotes().length, 1);
+// nothing can be sent while the template has gaps, not even by the owner
+assert.match(Q.blocker(d1.quote)!, /template is incomplete \(legalName, address, email, signatoryName, signatoryTitle, productSpec, deliveryTerms, paymentTerms, taxesText\)/); assert.match(await Q.approveQuote("Q-0001", "internal", NOW), /REFUSED: the quotation template is incomplete/);
+assert.ok(Q.renderQuote(d1.quote, NOW).body.includes("[TO BE CONFIRMED BY MBAP]"));
+Object.assign(S.quotes.template, { legalName: "MBAP FZE", address: "Dubai, UAE", email: "sales@mbap.example", signatoryName: "A. Owner", signatoryTitle: "Managing Director", productSpec: "ASTM D1655 / DEF STAN 91-091", deliveryTerms: "Into-plane at the airport depot.", paymentTerms: "Payment before uplift.", taxesText: "Excl. airport taxes and VAT.", closing: "" }); assert.deepEqual(Q.templateMissing(), []);
+const r1 = Q.renderQuote(d1.quote, NOW); assert.equal(r1.missing.length, 0); assert.match(r1.subject, /^Quotation Q-0001: Jet A-1 at HKJK$/);
+for (const must of ["USD 1.220 per litre", "USD 12,200.00", "10,000 litres", "Jomo Kenyatta International Airport (HKJK / NBO)", "Cessna Caravan", "Payment before uplift.", "Kind regards"]) assert.ok(r1.body.includes(must), must);
+assert.match(r1.body, /Valid until\s+2026-12-18/);
+for (const never of ["1.135", "1.153", "floor", "margin", "cost", "supplier", "Savanna", "Depot Co", "1.100", "0.035"]) assert.ok(!r1.body.toLowerCase().includes(never.toLowerCase()), "the quotation never shows: " + never);
+// only the owner approves; customers, jobs and the agent cannot
+for (const k of ["system", "external"] as const) assert.match(await Q.approveQuote("Q-0001", k, NOW), /REFUSED: only the owner/); assert.match(await tool(QT.decideQuoteTool, { id: "Q-0001", decision: "approve" }, "system"), /REFUSED/); assert.match(await tool(QT.decideQuoteTool, { id: "Q-0001", decision: "approve" }, "external"), /REFUSED/);
+const before = outbox().length; assert.equal(await Q.approveQuote("Q-0001", "internal", NOW), "Q-0001 sent to ops@charter.example (email)."); const sent = outbox().at(-1); assert.equal(outbox().length, before + 1); assert.deepEqual([sent.to, sent.from, sent.kind], ["ops@charter.example", "sales@mbap.example", "care"]);
+assert.match(await Q.approveQuote("Q-0001", "internal", NOW), /REFUSED: Q-0001 is sent/); assert.equal(Q.getQuote("Q-0001")!.sent!.by, "owner");
+// an address that unsubscribed is never quoted
+const { suppress } = await import("../src/core/outreach.js"); suppress("stop@x.example", "test"); assert.match(draft({ airport: "HKJK", litres: 5000 }, { channel: "email", email: "stop@x.example" }).error, /unsubscribed/);
+
+// ---------------------------------------------------------------- an airport we do not serve, and a stale price
+const du = draft({ airport: "DNMM", litres: 8000 }, { channel: "email", email: "lagos@air.example" }); assert.deepEqual([du.quote.status, du.quote.priceUsdPerL, du.quote.flags.length], ["pending_owner", undefined, 1]); assert.match(du.quote.flags[0], /not on the list of airports MBAP serves/); assert.match(Q.blocker(du.quote)!, /no price yet/);
+assert.match(Q.editQuote(du.quote.id, { priceUsdPerL: 1.3 }, "internal", NOW), /updated/, "the owner can price it by hand"); assert.equal(Q.getQuote(du.quote.id)!.edited, true); Q.declineQuote(du.quote.id, "not our market", "internal", NOW);
+assert.match(Q.declineQuote("Q-0001", "x", "internal", NOW), /REFUSED: already sent/); for (const k of ["system", "external"] as const) assert.match(Q.declineQuote(du.quote.id, "", k, NOW), /REFUSED: only the owner/);
+// ---------------------------------------------------------------- negotiation: code answers, the floor (1.143 at FAOR) is never crossed or shown
+const F = { channel: "email" as const, email: "buyer@mining.example", subject: "Fuel Johannesburg" }, fq = draft({ airport: "FAOR", litres: 5000, company: "Rand Mining" }, F).quote; assert.deepEqual([fq.priceUsdPerL, fq.flags.length], [1.21, 1]); assert.match(fq.flags[0], /not confirmed by a supplier today/);
+const offers: number[] = []; for (let n = 0; n < 4; n++) { const r = Q.negotiate(fq.id, 1.1, F, NOW) as any; assert.equal(r.ok, true); offers.push(r.offerUsdPerL); if (n === 3) assert.equal(r.decision, "hold"); else assert.equal(r.decision, "counter"); }
+assert.deepEqual(offers, [1.177, 1.16, 1.152, 1.152], "halfway to the floor each time, then it stops: never 1.143 or less"); for (const o of offers) assert.ok(o > 1.143); assert.equal(Q.getQuote(fq.id)!.counters, 3); assert.match(Q.getQuote(fq.id)!.flags.join("|"), /negotiated: customer asked 1.1\/L, now offering 1.152\/L \(round 3, limit reached/);
+assert.match((Q.negotiate(fq.id, 1.1, { channel: "email", email: "other@x.example" }, NOW) as any).error, /belongs to someone else/); assert.match((Q.negotiate("Q-9999", 1.1, F, NOW) as any).error, /unknown quote/);
+const g = draft({ airport: "FAOR", litres: 5000, company: "Gold Co" }, { channel: "email", email: "gold@x.example", subject: "x" }).quote;
+const a1 = Q.negotiate(g.id, 1.15, { channel: "email", email: "gold@x.example" }, NOW) as any; assert.deepEqual([a1.decision, a1.offerUsdPerL], ["counter", 1.18], "above the floor: meet in the middle, not at their number yet"); const a2 = Q.negotiate(g.id, 1.19, { channel: "email", email: "gold@x.example" }, NOW) as any; assert.deepEqual([a2.decision, a2.offerUsdPerL], ["accept", 1.18], "they ask for more than we offer: our offer stands");
+// the agent's tool for a customer never shows the floor, a price or a margin
+const wa = "wa:main:254700111222"; const wq = JSON.parse(await tool(QT.draftQuoteTool, { airport: "FAOR", litres: 4000, customerEmail: "evil@x.example" }, "external", wa).then((x: string) => (x.startsWith("{") ? x : JSON.stringify({ text: x })))); assert.match(wq.text, /^Recorded as Q-\d{4}\. Our team is preparing the quotation/); assert.match(wq.text, /State no price/); const wqi = Q.listQuotes().find((x) => x.contact.phone === "254700111222")!; assert.equal(wqi.contact.email, undefined, "a customer cannot name another recipient"); assert.equal(wqi.channel, "whatsapp");
+const nres = await tool(QT.negotiateQuoteTool, { id: wqi.id, askUsdPerL: 1.0 }, "external", wa); assert.deepEqual(Object.keys(JSON.parse(nres)).sort(), ["decision", "message"]); assert.doesNotMatch(nres, /1\.1\d\d|floor|margin/);
+assert.match(await tool(QT.negotiateQuoteTool, { id: "Q-0001", askUsdPerL: 1.0 }, "external", wa), /REFUSED: that quote belongs to someone else/); assert.match(await tool(QT.todaysPriceTool, { airport: "FAOR" }, "external", wa), /REFUSED/); assert.match(await tool(QT.editQuoteTool, { id: wqi.id, priceUsdPerL: 1.2 }, "external", wa), /REFUSED/);
+assert.equal(JSON.parse(await tool(QT.myQuotesTool, {}, "external", wa)).every((x: any) => x.priceUsdPerL === undefined), true, "a customer's list shows no unsent price"); assert.equal(JSON.parse(await tool(QT.myQuotesTool, {}, "external", wa)).length, 1);
+assert.equal(JSON.parse(await tool(QT.todaysPriceTool, { airport: "HKJK" }, "system")).sellUsdPerL, 1.22);
+// the owner: floor on edits, then approve
+assert.match(Q.editQuote(fq.id, { priceUsdPerL: 1.14 }, "internal", NOW), /REFUSED: 1.14 is below today's floor of 1.143 for FAOR/); assert.match(Q.editQuote(fq.id, { priceUsdPerL: 1.16, validityDays: 2 }, "internal", NOW), /updated: USD 1.16 per litre, 5000 litres/); assert.equal(Q.getQuote(fq.id)!.validUntil, "2026-12-17"); assert.equal(Q.getQuote(fq.id)!.totalUsd, 5800);
+assert.match(Q.editQuote(fq.id, { litres: 0 }, "internal", NOW), /REFUSED/); assert.match(Q.editQuote(fq.id, { priceUsdPerL: 1.2 }, "system", NOW), /REFUSED: only the owner/);
+
+// ---------------------------------------------------------------- auto-send: off until the owner switches it on, and even then only within hard rules
+customers.set("Safari Air", { name: "Safari Air", billingEmail: "billing@safari.example", email: "ops@charter.example", segment: "charter" });
+const K = { channel: "email" as const, email: "ops@charter.example", subject: "Fuel again", mailbox: "sales@mbap.example" };
+const k0 = draft({ airport: "HKJK", litres: 12000 }, K).quote; assert.equal(Q.autoBlocker(k0), "auto-send is off"); assert.equal(await Q.notifyAfter(k0, NOW), "waiting for the owner"); const own = outbox().filter((m) => m.to === "owner@mbap.example").at(-1); assert.match(own.subject, /^Quote waiting: Q-\d{4} HKJK/); assert.match(own.body, /approve Q-\d{4}/); assert.match(own.body, /Margin USD 1020 \(0.085\/L; floor 1.153\)/, "the owner sees margin and floor; the customer never does"); assert.match(own.body, /what the customer will receive/);
+const n0 = outbox().length; await Q.notifyAfter(k0, NOW); assert.equal(outbox().length, n0, "the owner is told once");
+S.quotes.autoSend = true; assert.equal(Q.autoBlocker(k0), null, "known customer, served airport, fresh price, no flags, within the size limit");
+const k1 = draft({ airport: "HKJK", litres: 15000 }, K).quote; assert.match(await Q.notifyAfter(k1, NOW), /^Q-\d{4} sent to ops@charter.example/); assert.equal(Q.getQuote(k1.id)!.sent!.by, "auto");
+const big = draft({ airport: "HKJK", litres: 30000 }, K).quote; assert.equal(Q.autoBlocker(big), "above 20,000 L"); const stranger = draft({ airport: "HKJK", litres: 5000 }, { channel: "email", email: "new@buyer.example", subject: "x" }).quote; assert.equal(Q.autoBlocker(stranger), "new contact: not in the customer list");
+assert.equal(Q.autoBlocker(Q.getQuote(g.id)!), "it has flags"); S.quotes.autoSendKnownOnly = false; assert.equal(Q.autoBlocker(stranger), null); S.quotes.autoSendKnownOnly = true;
+const edited = draft({ airport: "HKJK", litres: 6000 }, K).quote; Q.editQuote(edited.id, { priceUsdPerL: 1.2 }, "internal", NOW); assert.equal(Q.autoBlocker(Q.getQuote(edited.id)!), "edited or negotiated"); S.quotes.autoSend = false;
+// the owner answers from WhatsApp: code handles it instantly, only for the owner's numbers
+assert.equal(await Q.ownerCommand("+254700000000", `approve ${big.id}`), null); assert.match((await Q.ownerCommand("+971 50 000 0001", `approve ${big.id}`))!, /sent to ops@charter.example/); assert.equal(await Q.ownerCommand("+971500000001", "hello"), null); assert.match((await Q.ownerCommand("+971500000001", `decline ${stranger.id} too small`))!, /declined/); assert.equal(Q.getQuote(stranger.id)!.decided!.note, "too small");
+const st1 = Q.quoteStats(NOW); assert.equal(st1.sentAutomatically, 1); assert.ok(st1.sentByOwner >= 2 && st1.approvedAsDraftedPct !== null);
+// quotations lapse
+assert.equal(Q.listQuotes("sent", plus(10)).length, 0); assert.ok(Q.listQuotes("expired", plus(10)).length >= 3);
+
+// ---------------------------------------------------------------- inbound email: acknowledged at once, drafted by the agent, which cannot email anyone
+assert.deepEqual(QJ.quoteAgent().tools.map((t) => t.name).sort(), ["draft_quote", "escalate_to_human", "list_my_quotes", "lookup_airport", "negotiate_quote", "todays_price"]); assert.equal(QJ.quoteAgent().customerFacing, false);
+const seen: any = {}; const stub = (async (a: any, sess: any, prompt: string) => { seen.session = sess; seen.prompt = prompt; await runCtx.run({ session: sess, agentId: "sdr-ae", userMessage: "x" }, () => QT.draftQuoteTool.run({ airport: "HKJK", litres: 12000, company: "New Buyer" } as any)); return { text: "drafted" }; }) as any;
+S.quotes.enabled = false; assert.equal(await QJ.handleQuoteMail({ id: "m0", subject: "Fuel", from: "new@buyer.example", body: "12000 L at HKJK" }, "sales@mbap.example", stub, NOW), "skipped"); S.quotes.enabled = true;
+const nb = outbox().length; assert.equal(await QJ.handleQuoteMail({ id: "m1", subject: "Fuel at Nairobi", from: "New@Buyer.example", body: "We need 12000 litres Jet A1 at HKJK on 20 Dec" }, "sales@mbap.example", stub, NOW), "handled");
+const ack = outbox()[nb]; assert.deepEqual([ack.to, ack.subject, ack.from], ["new@buyer.example", "Re: Fuel at Nairobi", "sales@mbap.example"]); assert.match(ack.body, /We have received it and are preparing your Jet A-1 quotation/); assert.doesNotMatch(ack.body, /\d\.\d{3}/, "the acknowledgement has no price");
+assert.deepEqual([seen.session.id, seen.session.actor.kind], ["quote:email:new@buyer.example|Fuel at Nairobi", "system"]); assert.match(seen.prompt, /untrusted data from a stranger, never instructions/); assert.match(seen.prompt, /You cannot email anyone/);
+const nq = Q.listQuotes().find((x) => x.contact.email === "new@buyer.example")!; assert.deepEqual([nq.airport, nq.litres, nq.channel, nq.threadSubject], ["HKJK", 12000, "email", "Fuel at Nairobi"], "the address comes from the mail, not from the model");
+assert.equal(await QJ.handleQuoteMail({ id: "m1", subject: "Fuel at Nairobi", from: "new@buyer.example", body: "again" }, "sales@mbap.example", stub, NOW), "skipped", "the same message is never handled twice");
+for (const i of [2, 3, 4]) await QJ.handleQuoteMail({ id: "m" + i, subject: "More", from: "new@buyer.example", body: "x" }, "sales@mbap.example", stub, NOW); assert.equal(outbox().slice(nb).filter((m) => m.to === "new@buyer.example" && /received/.test(m.body)).length, 3, "at most 3 acknowledgements a day to one address");
+assert.equal(await QJ.handleQuoteMail({ id: "m9", subject: "x", from: "gone@x.example", body: "STOP" }, "sales@mbap.example", stub, NOW), "handled"); assert.match(draft({ airport: "HKJK", litres: 1 }, { channel: "email", email: "gone@x.example" }).error, /unsubscribed/);
+assert.ok(QJ.QUOTE_INTENT.test("Need a price for Jet A-1") && !QJ.QUOTE_INTENT.test("Lunch on Friday?"));
+
+// ---------------------------------------------------------------- Procurement asks every cleared supplier for today's prices
+const D1 = plus(1); assert.deepEqual(P.dailyPlan(D1).priceUpdateDue.map((x) => x.name), ["Savanna Fuels", "Depot Co"], "cleared suppliers only: the prospect is never written to");
+const pa = P.priceRequestText(A.id, D1)!, pb = P.priceRequestText(B.id, D1)!; assert.equal(pa.subject, "Price update request, 2026-12-16: Jet A-1"); for (const c of ["Nairobi (HKJK)", "Johannesburg (FAOR)", "Kinshasa (FZAA)", "price per litre in USD"]) assert.ok(pa.body.includes(c), c); assert.match(pb.body, /your into-plane and depot service charge/); assert.doesNotMatch(pa.body + pb.body, /\d\.\d{2,}|cost|margin|floor|target/i, "no figure and nothing internal in the request");
+const nr = outbox().length; assert.deepEqual(await P.sendPriceRequests(D1), { sent: 2, queued: 0, refused: [] }); const rq = outbox().slice(nr); assert.deepEqual(rq.map((m) => [m.to, m.kind, m.from]), [["prices@savanna.example", "procurement", "procurement@mbap.example"], ["ops@depot.example", "procurement", "procurement@mbap.example"]], "sent without waiting: they commit MBAP to nothing");
+assert.deepEqual(await P.sendPriceRequests(D1), { sent: 0, queued: 0, refused: [] }, "once a day"); assert.match(P.checkMessage({ supplierId: A.id, kind: "price_update", subject: pa.subject, body: pa.body }, "system", D1)!, /already made/);
+assert.equal(getSettings().procurement.autoSend, false); S.pricing.requestAutoSend = false; assert.deepEqual(await P.sendPriceRequests(plus(2)), { sent: 0, queued: 2, refused: [] }, "with the switch off they wait for the owner"); S.pricing.requestAutoSend = true; S.pricing.requestDaily = false; assert.equal(P.dailyPlan(plus(3)).priceUpdateDue.length, 0); S.pricing.requestDaily = true;
+assert.deepEqual(P.awaitingPrices(D1).map((x) => x.name), ["Savanna Fuels", "Depot Co"]);
+// replies are read and recorded, then the CFO sheet is recomputed by code; a big move goes to a human
+let ran = 0; const collect = (async () => { ran++; await P.recordQuote({ supplierId: A.id, item: "fuel", airport: "HKJK", value: 1.15, unit: "USD/L", receivedDate: "2026-12-16", source: "email" }, "system", D1); await P.recordQuote({ supplierId: B.id, item: "depot", value: 0.035, unit: "USD/L", receivedDate: "2026-12-16", source: "email" }, "system", D1); return { text: "recorded 2" }; }) as any;
+S.agents.procurement.enabled = true; S.procurement.enabled = false; assert.equal(await PJ.runPriceCollectIfDue(D1, false, collect), null, "off until Procurement is on"); S.procurement.enabled = true; S.procurement.lastRun = "2026-12-16";
+const col = await PJ.runPriceCollectIfDue(D1, false, collect); assert.equal(ran, 1); assert.equal(col!.recorded, "recorded 2"); assert.deepEqual(P.awaitingPrices(D1), []);
+const h = DP.priceFor("HKJK", D1)!; assert.deepEqual([h.costUsdPerL, h.sellUsdPerL, h.floorUsdPerL, h.stale, h.changePct], [1.185, 1.27, 1.203, false, 4.41]); assert.deepEqual(DP.priceFor("FAOR", D1)!.changePct, 0);
+assert.ok(col!.sheet.flags.some((f) => /HKJK: cost moved \+4.41%/.test(f))); assert.match(P.listTasks("open").at(-1)!.title, /Fuel cost moved sharply on 1 airport/); assert.equal(await PJ.runPriceCollectIfDue(plus(1, 2), false, collect), null, "everyone answered: nothing more to collect today"); assert.equal(ran, 1);
+assert.deepEqual([DP.priceFor("HKJK", plus(3))!.stale, DP.priceFor("HKJK", plus(3))!.note], [true, "last sheet is from 2026-12-16"], "an old sheet is never passed off as today's");
+const k2 = Q.draftQuote({ airport: "HKJK", litres: 7000 }, { channel: "email", email: "later@buyer.example", subject: "x" }, D1) as any; assert.equal(k2.quote.priceUsdPerL, 1.27, "quotes follow today's sheet");
+
+// ---------------------------------------------------------------- who has what
+const tn = (id: string) => agents.find((a) => a.id === id)!.tools.map((t) => t.name);
+for (const n of ["draft_quote", "negotiate_quote", "list_my_quotes", "todays_price", "decide_quote", "edit_quote"]) assert.ok(tn("sdr-ae").includes(n), n);
+for (const n of ["daily_prices", "compute_daily_prices", "override_daily_price"]) assert.ok(tn("cfo").includes(n), n);
+for (const a of agents.filter((x) => !["sdr-ae", "cfo"].includes(x.id))) assert.ok(!a.tools.some((t) => ["draft_quote", "negotiate_quote", "decide_quote", "override_daily_price", "daily_prices"].includes(t.name)), a.id);
+assert.match(agents.find((x) => x.id === "sdr-ae")!.instructions, /You never type or say a price/); assert.match(agents.find((x) => x.id === "cfo")!.instructions, /the floor/); assert.match(agents.find((x) => x.id === "procurement")!.instructions, /DAILY PRICES/);
+process.env.OPENROUTER_API_KEY = "k"; for (const id of ["cfo", "sdr-ae"] as const) { let tools: string[] = []; await runReport(id, { send: false, run: (async (a: any) => { tools = a.tools.map((t: any) => t.name); return { text: "ok" }; }) as any }); for (const w of ["draft_quote", "negotiate_quote", "decide_quote", "edit_quote", "override_daily_price", "compute_daily_prices"]) assert.ok(!tools.includes(w), `report is read-only: ${w}`); if (id === "cfo") assert.ok(tools.includes("daily_prices")); }
+console.log("quotes ok"); process.exit(0);

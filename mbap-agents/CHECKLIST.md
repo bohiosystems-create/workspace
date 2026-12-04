@@ -103,6 +103,13 @@
 - [ ] Read every draft before approving: the agent cites sources, but you check facts, price and compliance wording; publish yourself and mark it published
 - [ ] Search Console, the engines' API answers and the audit are tested only against mocks: confirm the first real run end to end
 
+## 6a2. Quotations and daily prices
+- [ ] Quotes tab, template: legal name, address, sales email, signatory name and title, fuel specification, delivery terms, payment terms, taxes statement (all required); registration number, phone, quality documents, cancellation terms optional
+- [ ] Set the margins: selling price = cost + target margin (default 0.085 USD/L), floor = cost + minimum margin (default 0.018: confirm it is the real bottom)
+- [ ] Clear the fuel and depot suppliers in Procurement (only cleared suppliers are asked for prices or used in the sheet) and give each a contact email; add the contracts you have
+- [ ] Optionally set `QUOTE_MAILBOX` (default: the sales agent's mailbox in `AGENT_MAILBOXES`), switch on "Answer quotation requests", and put your WhatsApp in `OWNER_WHATSAPP` to approve with `approve Q-0001`
+- [ ] Leave "Send quotes without asking me" off until the Quotes tab shows the drafts are right
+
 ## 6a3. Procurement
 - [ ] Give the Procurement agent its own mailbox (`procurement=...` in `AGENT_MAILBOXES`) and, if you want it on WhatsApp, a line (`procurement=...` in `WHATSAPP_LINES`)
 - [ ] Tell it your suppliers in chat ("our fuel partner is X, contact y@x.com, we pay 1.090 per litre until 2027-06-30"): it saves them, you clear them, and record the contracts (only you can)

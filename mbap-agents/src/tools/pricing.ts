@@ -1,0 +1,10 @@
+import { betaZodTool } from "@anthropic-ai/sdk/helpers/beta/zod";
+import { z } from "zod";
+import { ctx, isExternal, NOT_FOR_CUSTOMERS } from "../core/context.js";
+import { computeDailyPrices, currentSheet, overrideRow, raiseFlags, sheetText } from "../core/dailyPrice.js";
+
+const actor = () => ctx()?.session.actor.kind ?? "external";
+export const dailyPricesTool = betaZodTool({ name: "daily_prices", description: "The daily price sheet per airport: cost today (from the suppliers' latest prices), selling price (cost plus the target margin), and the floor (cost plus the minimum margin: the very bottom that may be offered), with where each cost came from and whether a supplier confirmed it today. Computed in code: never work these out yourself.", inputSchema: z.object({}), run: async () => { if (isExternal()) return NOT_FOR_CUSTOMERS; const sh = currentSheet(); return JSON.stringify({ sheet: sh, text: sheetText(sh) }); } });
+export const computePricesTool = betaZodTool({ name: "compute_daily_prices", description: "Recalculate the price sheet now from the latest supplier prices (the owner or the scheduled job; the sheet is also recalculated automatically each time answers are collected).", inputSchema: z.object({}), run: async () => { if (actor() === "external") return NOT_FOR_CUSTOMERS; const sh = computeDailyPrices(); await raiseFlags(sh); return JSON.stringify({ sheet: sh, text: sheetText(sh) }); } });
+export const overridePriceTool = betaZodTool({ name: "override_daily_price", description: "OWNER ONLY. Pin today's selling price and/or floor for one airport (never at or below cost), only when the owner tells you in this conversation.", inputSchema: z.object({ icao: z.string(), sellUsdPerL: z.number().optional(), floorUsdPerL: z.number().optional(), note: z.string().optional() }), run: async (i: any) => overrideRow(i.icao, { sell: i.sellUsdPerL, floor: i.floorUsdPerL, note: i.note }, actor()) });
+export const pricingTools = [dailyPricesTool, computePricesTool, overridePriceTool];

@@ -13,6 +13,8 @@ import { activeThread, updateMemory } from "./memory.js";
 import { suppress } from "./outreach.js";
 import { customers, type Customer } from "../data/store.js";
 import { findProspectByContact, markDoNotContact, markReplied } from "./prospectStore.js";
+import { handleQuoteMail, QUOTE_INTENT, quoteMailbox } from "./quoteJobs.js";
+import { ownerCommand } from "./quoting.js";
 import type { AgentDef } from "./types.js";
 
 const OPT_OUT = /^\s*(stop|unsubscribe|cancel|opt[\s-]?out|remove me)\b/i;
@@ -34,6 +36,7 @@ function pickAgent(customerThread: boolean, message: string): Promise<AgentDef> 
 
 export async function handleWhatsApp(from: string, text: string, msgId: string, opts: { phoneId?: string; mediaId?: string; run?: typeof runAgent } = {}) {
   if (dedupe(msgId)) return;
+  const cmd = await ownerCommand(from, text); if (cmd !== null) { for (const part of chunk(cmd)) await sendWhatsAppText(from, part, opts.phoneId); return; } // "approve Q-0003": code, instantly
   const run = opts.run ?? runAgent, phoneId = opts.phoneId;
   const reply = async (t: string) => { for (const part of chunk(t)) await sendWhatsAppText(from, part, phoneId); };
   const lineId = agentForLine(phoneId), lineDef = lineId ? agents.find((a) => a.id === lineId) : undefined;
@@ -95,6 +98,11 @@ async function pollMailbox(mailbox: string): Promise<number> {
   for (const m of value) {
     const addr = m.from?.emailAddress.address?.toLowerCase() ?? "";
     const cust = byEmail(addr), thread = cust && activeThread("email", cust.email ?? addr);
+    if (mailbox.toLowerCase() === quoteMailbox() && addr && !ROBOT.test(addr) && !AUTO.test(m.subject ?? "") && QUOTE_INTENT.test(`${m.subject ?? ""} ${m.body.content}`)) { // a request for a quotation: handled within seconds
+      if (!cust && findProspectByContact({ email: addr })) markReplied({ email: addr }, `asked for a quote: "${(m.subject ?? "").slice(0, 80)}"`);
+      const r = await handleQuoteMail({ id: m.id, subject: m.subject ?? "", from: addr, body: stripQuoted(m.body.content) }, mailbox);
+      if (r === "handled") { await fetch(`https://graph.microsoft.com/v1.0/users/${box}/messages/${m.id}`, { method: "PATCH", headers: { ...auth, "content-type": "application/json" }, body: JSON.stringify({ isRead: true }) }); handled++; continue; }
+    }
     if (addr && !cust && findProspectByContact({ email: addr })) { // a prospect answered: stop follow-ups now, leave the mail unread for the owner
       if (OPT_OUT.test(stripQuoted(m.body.content))) { suppress(addr, "unsubscribed by email reply"); markDoNotContact({ email: addr }, "asked to stop by email"); }
       else markReplied({ email: addr }, `replied by email: "${(m.subject ?? "").slice(0, 80)}"`);

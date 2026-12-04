@@ -1,0 +1,52 @@
+import { betaZodTool } from "@anthropic-ai/sdk/helpers/beta/zod";
+import { z } from "zod";
+import { ctx, isExternal, NOT_FOR_CUSTOMERS } from "../core/context.js";
+import * as Q from "../core/quoting.js";
+import { priceFor } from "../core/dailyPrice.js";
+import { digits } from "../core/whatsapp.js";
+
+const actor = () => ctx()?.session.actor.kind ?? "external";
+/** Who is asking, from the conversation itself. The model can never name a different recipient for a customer's quote. */
+export function originOf(): Q.Origin | null {
+  const id = ctx()?.session.id ?? "", m = /^quote:email:(.+?)(?:\|(.*))?$/.exec(id) ?? /^em:(.+)$/.exec(id);
+  if (m) return { channel: "email", email: m[1].toLowerCase(), mailbox: undefined, subject: m[2] };
+  const w = /^wa:[^:]*:(\d{6,})$/.exec(id); if (w) return { channel: "whatsapp", phone: w[1] };
+  return null;
+}
+const mine = (): Q.Quote[] => { const o = originOf(); return o ? Q.openQuotesFor({ email: o.email, phone: o.phone }) : []; };
+
+export const draftQuoteTool = betaZodTool({
+  name: "draft_quote",
+  description: "Turn a request for jet fuel into a quotation draft. Give what the customer said: airport (name or ICAO/IATA), litres, uplift date, aircraft, company, name. Code sets the price from today's sheet and fills the template; the owner approves before anything is sent. Missing airport or litres: the customer gets a short question automatically. Pass id to complete an earlier draft. If a customer asks for a lower price, record it as requestedPriceUsdPerL and use negotiate_quote. NEVER state a price to a customer yourself.",
+  inputSchema: z.object({ airport: z.string().optional(), litres: z.number().optional(), product: z.string().optional().describe("default Jet A-1"), upliftDate: z.string().optional(), aircraft: z.string().optional(), company: z.string().optional(), contactName: z.string().optional(), requestSummary: z.string().optional().describe("One line of what they asked"), requestedPriceUsdPerL: z.number().optional(), id: z.string().optional(), customerEmail: z.string().optional().describe("Owner only: for a request the owner dictates"), customerPhone: z.string().optional().describe("Owner only") }),
+  run: async (i: any) => {
+    const o = originOf() ?? (actor() === "internal" ? ((i.customerEmail || i.customerPhone) ? { channel: "panel" as const, email: i.customerEmail, phone: i.customerPhone ? digits(i.customerPhone) : undefined } : null) : null);
+    if (!o) return "REFUSED: no reply address for this request.";
+    const r = Q.draftQuote(i, o); if (!r.ok) return `REFUSED: ${r.error}.`;
+    const q = r.quote; void Q.notifyAfter(q);
+    if (isExternal()) return q.status === "needs_info" ? `Recorded as ${q.id}. We still need: ${q.missing.join("; ")}. Ask for just that. State no price.` : `Recorded as ${q.id}. Our team is preparing the quotation and it will be sent shortly. State no price.`;
+    return JSON.stringify({ id: q.id, status: q.status, airport: q.airport, litres: q.litres, priceUsdPerL: q.priceUsdPerL, flags: q.flags, missing: q.missing, note: q.status === "pending_owner" ? "waiting for the owner" : "the customer was asked for the missing details" });
+  },
+});
+export const negotiateQuoteTool = betaZodTool({
+  name: "negotiate_quote",
+  description: "The customer asked for a lower price on a quote. Pass the quote id and the price per litre (USD) they asked for. Code decides what can be offered, within limits you cannot see, and prepares a revised quotation for the owner's approval. It returns whether we counter, accept their number or have reached the limit (then the owner decides). Never say a price to the customer until a quotation is sent.",
+  inputSchema: z.object({ id: z.string(), askUsdPerL: z.number().positive() }),
+  run: async (i: any) => { const o = originOf() ?? (actor() === "internal" ? { channel: "panel" as const } : null); if (!o) return "REFUSED: no reply address for this request."; const r = Q.negotiate(i.id, i.askUsdPerL, o); if (!r.ok) return `REFUSED: ${r.error}.`; void Q.notifyAfter(Q.getQuote(r.quoteId)!); return JSON.stringify(isExternal() ? { decision: r.decision, message: r.message } : r); },
+});
+export const myQuotesTool = betaZodTool({
+  name: "list_my_quotes",
+  description: "Quotations for the person you are talking to (status, airport, litres; the price only once a quotation was sent). The owner sees all of them.",
+  inputSchema: z.object({}),
+  run: async () => JSON.stringify((actor() === "internal" ? Q.listQuotes() : mine()).slice(0, 30).map((q) => ({ id: q.id, status: q.status, airport: q.airport, litres: q.litres, missing: q.missing, ...(q.sent || actor() === "internal" ? { priceUsdPerL: q.priceUsdPerL, validUntil: q.validUntil } : {}), ...(actor() === "internal" ? { flags: q.flags } : {}) }))),
+});
+export const todaysPriceTool = betaZodTool({
+  name: "todays_price",
+  description: "Today's selling price per litre (USD) at an airport from the CFO's sheet, for your own understanding of a request. Never repeat it to a customer: they receive prices only in a sent quotation.",
+  inputSchema: z.object({ airport: z.string() }),
+  run: async (i: any) => { if (isExternal()) return NOT_FOR_CUSTOMERS; const r = priceFor(String(i.airport).trim().toUpperCase()); return r ? JSON.stringify({ icao: r.icao, sellUsdPerL: r.sellUsdPerL, confirmedToday: !r.stale }) : "No price for that airport today."; },
+});
+const owner = <T>(fn: (i: T) => unknown | Promise<unknown>) => async (i: T) => { if (actor() !== "internal") return "REFUSED: only the owner can approve, edit or decline quotes."; const r = await fn(i); return typeof r === "string" ? r : JSON.stringify(r); };
+export const decideQuoteTool = betaZodTool({ name: "decide_quote", description: "OWNER ONLY. Approve (sends the quotation to the customer now) or decline a quote, only when the owner tells you in this conversation.", inputSchema: z.object({ id: z.string(), decision: z.enum(["approve", "decline"]), note: z.string().optional() }), run: owner((i: any) => (i.decision === "approve" ? Q.approveQuote(i.id, "internal") : Q.declineQuote(i.id, i.note, "internal"))) });
+export const editQuoteTool = betaZodTool({ name: "edit_quote", description: "OWNER ONLY. Change the price per litre, litres or validity (days) of a quote waiting for approval. Prices below today's floor are refused.", inputSchema: z.object({ id: z.string(), priceUsdPerL: z.number().optional(), litres: z.number().optional(), validityDays: z.number().optional() }), run: owner((i: any) => Q.editQuote(i.id, i, "internal")) });
+export const quoteTools = [draftQuoteTool, negotiateQuoteTool, myQuotesTool, todaysPriceTool, decideQuoteTool, editQuoteTool];
