@@ -94,6 +94,8 @@
 
 ## 6a4. Marketing: SEO and AI visibility
 - [ ] Set `SITE_URL` (your website) and, if the brand has other spellings, `BRAND_NAMES`
+- [ ] Marketing tab, "Airports we supply": enter each airport as `ICAO:City` (for example `HKJK:Nairobi, OMDB:Dubai`), save, then "Track their searches". Only these airports get pages and claims
+- [ ] Review each airport landing page: answer or replace every `[OWNER TO CONFIRM]` (lead times, payment terms, minimums) before approving; name the page URL with the airport code or city so it is detected as live
 - [ ] Search Console: add a Google service account as a user (read only) on your property, then set `GSC_SITE_URL` (for example `sc-domain:yourdomain.com`) and `GOOGLE_SERVICE_ACCOUNT_JSON`. Or paste a "Queries" export in the Marketing tab
 - [ ] Set `AI_VISIBILITY_MODELS` to the engines whose answers matter (OpenRouter model ids, comma separated; search-enabled ones such as `perplexity/sonar`), and check the ids against the model catalogue
 - [ ] Tell the agent your competitors and the 10 questions a buyer would ask; check none names MBAP. Watch the cost in the IT tab for a week before raising the probe limits

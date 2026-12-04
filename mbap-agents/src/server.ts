@@ -21,7 +21,7 @@ import { runMarketIfDue, marketRunning, marketSummary } from "./core/marketJobs.
 import { procurementOverview, procurementRunning, runProcurementIfDue } from "./core/procurementJobs.js";
 import { resolveMessage, resolveTask, setSupplierStatus } from "./core/procurement.js";
 import { marketingRunning, marketingState, runMarketingIfDue } from "./core/marketingJobs.js";
-import { addRanks, decideCampaign, decideContent, getContent, parseSearchConsoleCsv } from "./core/marketing.js";
+import { addRanks, seedAirportTargets, setOperatingAirports, decideCampaign, decideContent, getContent, parseSearchConsoleCsv } from "./core/marketing.js";
 import { runSdrIfDue, runRegWatchIfDue, sdrRunning, sdrSummary, watchRunning } from "./core/sdrJobs.js";
 import { graphConfigured } from "./core/mail.js";
 import { lines } from "./core/lines.js";
@@ -237,11 +237,16 @@ createServer(async (req, res) => {
       const b = JSON.parse((await readBody(req, 100_000)).toString() || "{}") as Record<string, unknown>, c = s.marketing;
       if (typeof b.enabled === "boolean") c.enabled = b.enabled;
       if (typeof b.time === "string") { if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(b.time)) return json(res, 400, { error: "time must be HH:MM" }); c.time = b.time; }
-      for (const [k, lo, hi] of [["aiProbeDays", 1, 60], ["probesPerRun", 1, 60], ["auditDays", 1, 60], ["maxDraftsPerWeek", 1, 14], ["flagBudgetUsd", 0, 1e9]] as const) {
+      if (Array.isArray(b.airports)) {
+        const list = (b.airports as unknown[]).map((x) => (typeof x === "string" ? { icao: x.trim().toUpperCase() } : { icao: String((x as { icao?: string }).icao ?? "").trim().toUpperCase(), city: (x as { city?: string }).city }));
+        const r = setOperatingAirports(list, "internal"); if (r.startsWith("REFUSED")) return json(res, 400, { error: r });
+      }
+      for (const [k, lo, hi] of [["aiProbeDays", 1, 60], ["probesPerRun", 1, 60], ["auditDays", 1, 60], ["maxDraftsPerWeek", 1, 14], ["airportPagesPerWeek", 1, 30], ["flagBudgetUsd", 0, 1e9]] as const) {
         if (b[k] === undefined) continue; const v = Number(b[k]); if (!Number.isFinite(v) || v < lo || v > hi) return json(res, 400, { error: `${k} must be between ${lo} and ${hi}` }); (c as unknown as Record<string, number>)[k] = v;
       }
       saveSettings(); return json(res, 200, c);
     }
+    if (req.method === "POST" && path === "/api/marketing/seed") return json(res, 200, seedAirportTargets());
     if (req.method === "POST" && path === "/api/marketing/run-now") {
       if (marketingRunning()) return json(res, 409, { error: "already running" });
       if (!s.agents.marketing.enabled) return json(res, 409, { error: "the marketing agent is switched off" });

@@ -12,7 +12,7 @@ export interface SdrCfg { enabled: boolean; time: string; newPerDay: number; fol
 export interface MarketCfg { enabled: boolean; time: string; /** airports whose fuel prices are watched (ICAO) */ airports: string[]; lastRun?: string }
 export interface ItCfg { enabled: boolean; time: string; /** monthly budget for agents + infrastructure, USD (0 = no budget) */ budgetMonthlyUsd: number; /** weekday for the tools market scan: 1 = Monday */ scanDay: number; lastRun?: string; lastScan?: string }
 export interface ProcCfg { enabled: boolean; time: string; /** messages to suppliers are sent without waiting for your approval (only to suppliers you cleared) */ autoSend: boolean; dailyCap: number; challengeEveryDays: number; rfqEveryDays: number; /** savings (USD a year) above which an award is flagged high priority */ escalateSavingsUsdYear: number; expiryWarnDays: number; /** weekday for the search for new suppliers: 1 = Monday */ scanDay: number; lastRun?: string; lastScan?: string }
-export interface MarketingCfg { enabled: boolean; time: string; /** ask the AI engines the tracked questions every N days */ aiProbeDays: number; /** model calls per run for those questions (each costs money) */ probesPerRun: number; /** audit our own site every N days */ auditDays: number; maxDraftsPerWeek: number; /** campaign budget (USD) above which a recommendation is flagged high priority */ flagBudgetUsd: number; lastRun?: string; lastProbe?: string; lastAudit?: string; lastGsc?: string }
+export interface MarketingCfg { enabled: boolean; time: string; /** ask the AI engines the tracked questions every N days */ aiProbeDays: number; /** model calls per run for those questions (each costs money) */ probesPerRun: number; /** audit our own site every N days */ auditDays: number; maxDraftsPerWeek: number; /** campaign budget (USD) above which a recommendation is flagged high priority */ flagBudgetUsd: number; /** the airports MBAP actually supplies at (owner-set): SEO pages and claims are only ever made for these */ airports: { icao: string; city?: string }[]; /** airport landing pages the agent may draft per week */ airportPagesPerWeek: number; lastRun?: string; lastProbe?: string; lastAudit?: string; lastGsc?: string }
 export interface Settings { ownerEmail: string; timezone: string; agents: Record<AgentId, AgentCfg>; care: CareCfg; sdr: SdrCfg; market: MarketCfg; it: ItCfg; procurement: ProcCfg; marketing: MarketingCfg }
 
 const DIR = process.env.MBAP_DATA_DIR ?? "data-out";
@@ -42,7 +42,7 @@ function defaults(): Settings {
     market: { enabled: false, time: "05:30", airports: ["OMDB", "OMDW", "HKJK", "DNMM", "FAOR", "HAAB", "UAAA", "UTTT"] },
     it: { enabled: false, time: "06:30", budgetMonthlyUsd: 0, scanDay: 1 },
     procurement: { enabled: false, time: "06:45", autoSend: false, dailyCap: 10, challengeEveryDays: 30, rfqEveryDays: 60, escalateSavingsUsdYear: 25000, expiryWarnDays: 90, scanDay: 3 },
-    marketing: { enabled: false, time: "06:50", aiProbeDays: 7, probesPerRun: 20, auditDays: 7, maxDraftsPerWeek: 3, flagBudgetUsd: 5000 } };
+    marketing: { enabled: false, time: "06:50", aiProbeDays: 7, probesPerRun: 20, auditDays: 7, maxDraftsPerWeek: 3, flagBudgetUsd: 5000, airports: [], airportPagesPerWeek: 4 } };
 }
 
 let cache: Settings | null = null;

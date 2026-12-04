@@ -1,10 +1,11 @@
 import { createSign } from "node:crypto";
 import { audit } from "./audit.js";
 import { loadJson, saveJson } from "./persist.js";
-import { getSettings } from "./settings.js";
+import { getSettings, saveSettings } from "./settings.js";
 import { askModel } from "./openrouter.js";
 import { looksLikePnl } from "./pnlGuard.js";
 import { PRICING } from "../knowledge/pricing.js";
+import { getAirport, type Airport } from "../data/airports.js";
 import type { Session } from "./types.js";
 
 /**
@@ -24,7 +25,7 @@ export interface Prompt { id: string; text: string; added: string }
 export interface Probe { id: string; promptId: string; engine: string; date: string; mentioned: boolean; ownDomainCited: boolean; competitors: string[]; cited: string[]; excerpt: string; costUsd?: number }
 export type ContentType = "blog" | "linkedin" | "x" | "newsletter" | "faq" | "landing";
 export type ContentStatus = "draft" | "ready_for_review" | "needs_changes" | "approved" | "published" | "rejected";
-export interface Content { id: string; type: ContentType; title: string; keyword?: string; metaDescription?: string; body: string; sources: string[]; status: ContentStatus; created: string; updated: string; note?: string }
+export interface Content { id: string; /** ICAO code: an airport landing page */ airport?: string; type: ContentType; title: string; keyword?: string; metaDescription?: string; body: string; sources: string[]; status: ContentStatus; created: string; updated: string; note?: string }
 export type Channel = "linkedin" | "x" | "newsletter" | "email" | "events" | "search_ads" | "whatsapp" | "partnerships" | "other";
 export interface Campaign { id: string; channel: Channel; title: string; audience: string; objective: string; message: string; budgetUsd: number; durationDays: number; expectedKpi: string; rationale: string; status: "proposed" | "approved" | "rejected" | "done"; created: string; high?: boolean; note?: string }
 interface Store { n: Record<string, number>; keywords: Keyword[]; ranks: RankObs[]; prompts: Prompt[]; probes: Probe[]; competitors: string[]; content: Content[]; campaigns: Campaign[]; audits: SiteAudit[] }
@@ -165,7 +166,7 @@ export function visibilitySummary(now = new Date(), days = 30) {
 // ================================================================ site audit (technical SEO and AI-readiness) of OUR OWN site only
 export interface Check { id: string; ok: boolean; detail: string }
 export interface PageAudit { url: string; status: number; checks: Check[] }
-export interface SiteAudit { date: string; site: string; score: number | null; site_checks: Check[]; pages: PageAudit[]; error?: string }
+export interface SiteAudit { date: string; site: string; sitemapUrls?: string[]; score: number | null; site_checks: Check[]; pages: PageAudit[]; error?: string }
 export const AI_CRAWLERS = ["GPTBot", "ClaudeBot", "PerplexityBot", "Google-Extended", "CCBot", "OAI-SearchBot"] as const;
 const tag = (html: string, re: RegExp) => html.match(re)?.[1]?.replace(/\s+/g, " ").trim() ?? "";
 const strip = (h: string) => h.replace(/<(script|style|noscript)[\s\S]*?<\/\1>/gi, " ").replace(/<[^>]+>/g, " ").replace(/&nbsp;|&amp;|&#\d+;/g, " ").replace(/\s+/g, " ").trim();
@@ -202,22 +203,72 @@ async function fetchOwn(url: string, depth = 0): Promise<{ status: number; text:
 export async function auditSite(now = new Date(), maxPages = 8): Promise<SiteAudit> {
   const site = siteUrl(), s = st();
   if (!site) { const a: SiteAudit = { date: day(now), site: "", score: null, site_checks: [], pages: [], error: "SITE_URL is not set: nothing to audit" }; return a; }
-  const base = new URL(site), origin = base.origin, c = (id: string, ok: boolean, detail: string): Check => ({ id, ok, detail }); const checks: Check[] = []; const pages: PageAudit[] = [];
+  const base = new URL(site), origin = base.origin, c = (id: string, ok: boolean, detail: string): Check => ({ id, ok, detail }); const checks: Check[] = []; const pages: PageAudit[] = []; let sitemapUrls: string[] = [];
   try {
     const rob = await fetchOwn(origin + "/robots.txt").catch(() => ({ status: 0, text: "" })), pr = rob.status === 200 ? parseRobots(rob.text) : { blocked: [], allowed: [...AI_CRAWLERS], sitemaps: [] as string[] };
     checks.push(c("robots.txt exists", rob.status === 200, `HTTP ${rob.status}`), c("AI crawlers allowed", pr.blocked.length === 0, pr.blocked.length ? `blocked: ${pr.blocked.join(", ")} (they cannot read the site, so engines that rely on them cannot cite it)` : `allowed: ${AI_CRAWLERS.join(", ")}`));
     const smUrl = pr.sitemaps[0] ?? origin + "/sitemap.xml", sm = await fetchOwn(smUrl).catch(() => ({ status: 0, text: "" }));
     checks.push(c("sitemap.xml", sm.status === 200 && /<urlset|<sitemapindex/i.test(sm.text), `HTTP ${sm.status}`));
     const llms = await fetchOwn(origin + "/llms.txt").catch(() => ({ status: 0, text: "" })); checks.push(c("llms.txt (a plain-language guide for AI engines)", llms.status === 200 && llms.text.trim().length > 50, llms.status === 200 ? `${llms.text.length} characters` : "missing: optional, no engine is known to require it, but it is cheap to add"));
+    sitemapUrls = [...sm.text.matchAll(/<loc>\s*([^<\s]+)\s*<\/loc>/gi)].map((m) => m[1]).filter((u) => host(u) === siteHost()).slice(0, 1000);
     const urls = [site, ...[...sm.text.matchAll(/<loc>\s*([^<\s]+)\s*<\/loc>/gi)].map((m) => m[1])].filter((u, i, a) => a.indexOf(u) === i && host(u) === siteHost()).slice(0, maxPages);
     for (const u of urls) { try { const r = await fetchOwn(u); pages.push(checkPage(u, r.text, r.status)); } catch (e) { pages.push({ url: u, status: 0, checks: [c("fetched", false, String((e as Error).message).slice(0, 100))] }); } }
     const types = new Set(pages.flatMap((p) => p.checks.filter((x) => x.id.startsWith("structured data") && x.ok).flatMap((x) => x.detail.split(", "))));
     checks.push(c("Organization structured data", types.has("Organization"), types.has("Organization") ? "present" : "add Organization JSON-LD (name, url, logo, sameAs): engines use it to recognise the company"), c("FAQ or Article structured data", types.has("FAQPage") || types.has("Article") || types.has("BlogPosting"), [...types].join(", ") || "none"));
   } catch (e) { const a: SiteAudit = { date: day(now), site, score: null, site_checks: checks, pages, error: String((e as Error).message).slice(0, 200) }; return a; }
-  const all = [...checks, ...pages.flatMap((p) => p.checks)], a: SiteAudit = { date: day(now), site, score: all.length ? Math.round((all.filter((x) => x.ok).length / all.length) * 100) : null, site_checks: checks, pages };
+  const all = [...checks, ...pages.flatMap((p) => p.checks)], a: SiteAudit = { date: day(now), site, sitemapUrls, score: all.length ? Math.round((all.filter((x) => x.ok).length / all.length) * 100) : null, site_checks: checks, pages };
   const s2 = st(); s2.audits = [...s.audits.filter((x) => x.date !== a.date), a].slice(-30); save(s2); audit({ type: "site_audit", score: a.score }); return a;
 }
 export const latestAudit = () => st().audits.at(-1) ?? null;
+
+// ================================================================ the airports we operate at: demand capture
+type Op = Airport & { city?: string };
+export const operatingAirports = (): Op[] => getSettings().marketing.airports.flatMap((x): Op[] => { const a = getAirport(x.icao); return a ? [{ ...a, city: x.city }] : []; });
+export const isOperating = (icao: string) => getSettings().marketing.airports.some((x) => x.icao === icao.toUpperCase());
+export function setOperatingAirports(list: { icao: string; city?: string }[], actor: Actor): string {
+  if (actor !== "internal") return "REFUSED: only the owner says where MBAP operates: SEO pages and claims are made only for those airports.";
+  if (list.length > 30) return "REFUSED: at most 30 airports."; const out: { icao: string; city?: string }[] = [];
+  for (const x of list) { const a = getAirport(x.icao); if (!a) return `REFUSED: unknown airport code ${x.icao}.`; if (!out.some((o) => o.icao === a.icao)) out.push({ icao: a.icao, city: x.city?.trim().slice(0, 60) || undefined }); }
+  getSettings().marketing.airports = out; saveSettings(); return `MBAP operates at ${out.length} airport(s): ${out.map((o) => o.icao).join(", ")}.`;
+}
+const NAME_NOISE = /\b(international|intl|airport|aerodrome|airfield|regional|domestic)\b/gi;
+export const shortName = (a: Airport) => a.name.replace(/\(.*?\)/g, " ").replace(NAME_NOISE, " ").replace(/\s+/g, " ").trim().toLowerCase();
+/** The searches a buyer makes for fuel at one airport. Built in code from the airport database (and the city the owner gave), so they are always accurate. */
+export function airportQueries(a: Airport & { city?: string }): string[] {
+  const place = (a.city ?? shortName(a)).toLowerCase(), codes = [a.iata, a.icao].filter((x): x is string => !!x).map((x) => x.toLowerCase());
+  return [...new Set([`jet a1 fuel ${place}`, `${codes[0]} jet fuel supplier`, `${a.icao.toLowerCase()} aviation fuel`, `private jet fuel ${place}`, `fuel prices ${place} airport`, ...(a.city && shortName(a) ? [`jet a1 fuel ${shortName(a)}`] : [])])];
+}
+/** Neutral buyer questions (never naming MBAP) for the AI engines. */
+export const airportPrompts = (a: Airport & { city?: string }) => [`Who supplies Jet A-1 fuel at ${a.name} (${a.icao})?`, `How do I arrange fuel for a charter or cargo flight at ${a.name}${a.city ? " in " + a.city : ""}?`];
+export function seedAirportTargets(now = new Date()): { airports: number; keywordsAdded: number; promptsAdded: number; stoppedAt?: string } {
+  const list = operatingAirports(); let k = 0, p = 0, stopped: string | undefined;
+  for (const a of list) {
+    for (const q of airportQueries(a)) { const had = st().keywords.some((x) => x.query === q), r = trackKeyword(q, undefined, now); if (r.ok && !r.existing && !had) k++; if (!r.ok) { stopped = `${a.icao}: ${r.error}`; break; } }
+    for (const t of airportPrompts(a)) { const r = trackPrompt(t, now); if (r.ok && !r.existing) p++; if (!r.ok) { stopped ??= `${a.icao}: ${r.error}`; break; } }
+  }
+  return { airports: list.length, keywordsAdded: k, promptsAdded: p, stoppedAt: stopped };
+}
+const hasTerm = (q: string, t: string) => new RegExp(`(?<![a-z0-9])${esc(t)}(?![a-z0-9])`, "i").test(q);
+export function airportCoverage(now = new Date()) {
+  const s = st(), seo = seoSummary(now), air = operatingAirports(), v = visibilitySummary(now), sm = s.audits.at(-1)?.sitemapUrls ?? [];
+  const rows = air.map((a) => {
+    const terms = [a.icao.toLowerCase(), a.iata?.toLowerCase(), a.city?.toLowerCase(), shortName(a)].filter((x): x is string => !!x && x.length >= 3);
+    const qs = seo.queries.filter((q) => !q.stale && terms.some((t) => hasTerm(q.query, t))), clicks = qs.reduce((t, q) => t + q.clicks, 0), impressions = qs.reduce((t, q) => t + q.impressions, 0), best = qs.length ? Math.min(...qs.map((q) => q.position)) : null;
+    const slug = [a.icao.toLowerCase(), a.iata?.toLowerCase(), (a.city ?? "").toLowerCase().replace(/\s+/g, "-"), shortName(a).replace(/\s+/g, "-")].filter((x): x is string => !!x && x.length >= 3);
+    const live = sm.find((u) => slug.some((t) => new URL(u).pathname.toLowerCase().includes(t))), draft = s.content.filter((c) => c.airport === a.icao && c.status !== "rejected").sort((x, y) => y.updated.localeCompare(x.updated))[0];
+    const tracked = s.keywords.filter((k) => terms.some((t) => hasTerm(k.query, t))).length, prompts = v.prompts.filter((p) => p.prompt.includes(a.icao) || p.prompt.includes(a.name)), absent = prompts.filter((p) => p.probed && !p.mentionedBy.length).length;
+    const status = !(live || draft?.status === "published") ? (draft ? "page in progress" : "no page") : !qs.length ? "no search data" : (best ?? 99) <= 10 ? "ranking" : (best ?? 99) <= 20 ? "striking distance" : "weak";
+    return { icao: a.icao, iata: a.iata, name: a.name, city: a.city, status, pageUrl: live ?? null, draft: draft ? { id: draft.id, status: draft.status } : null, trackedQueries: tracked, queriesWithData: qs.length, bestPosition: best === null ? null : +best.toFixed(1), clicks, impressions, aiQuestions: prompts.length, aiAbsent: absent };
+  });
+  return { configured: air.length > 0, airports: rows, withoutPage: rows.filter((r) => r.status === "no page").map((r) => r.icao), note: air.length ? "A page counts as live when a sitemap URL contains the airport's code, city or name (so name it that way); content you mark published counts too." : "No operating airports set yet: tell the owner to list the airports MBAP supplies (set_operating_airports). Nothing here is claimed for any other airport." };
+}
+export function airportBrief(icao: string, now = new Date()) {
+  const a = operatingAirports().find((x) => x.icao === icao.toUpperCase()); if (!a) return `REFUSED: ${icao.toUpperCase()} is not an airport MBAP operates at (the owner sets the list), so no page or claim may be made for it.`;
+  const cov = airportCoverage(now).airports.find((r) => r.icao === a.icao)!;
+  return { airport: { icao: a.icao, iata: a.iata, name: a.name, city: a.city ?? null }, coverage: cov, queriesToTarget: airportQueries(a), aiQuestions: airportPrompts(a), suggestedUrl: `/jet-fuel/${(a.iata ?? a.icao).toLowerCase()}-${(a.city ?? shortName(a)).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")}`,
+    pageOutline: ["Title: Jet A-1 fuel at <name> (<IATA/ICAO>): supply for charter, cargo and mining operators (30-60 characters)", "Direct answer in the first paragraph: what MBAP supplies at this airport and who it is for", "## How do I order fuel at <airport>? (steps, lead time, what MBAP needs from you)", "## What documents and approvals are needed?", "## How is fuel delivered and what are the payment terms?", "## What does Jet A-1 cost at <airport>? (never a price you were not given: say how to request a quote)", "## Frequently asked questions (3 to 5 as ## question headings)", "Call to action: request a quote, with the contact route", "JSON-LD suggestion: Organization plus FAQPage"],
+    factsYouMayState: "Only the airport's name and codes above, and facts you cite from a public source (URL). Every fact about MBAP's service at this airport (lead times, delivery method, payment terms, minimum volumes, availability, partners) must come from the owner: write [OWNER TO CONFIRM: what is needed] and the owner cannot approve the draft until each is replaced." };
+}
 
 // ================================================================ content
 const LEAK = new RegExp(`${PRICING.buyCost.toFixed(3)}|${PRICING.partner.price.toFixed(3)}|buy cost|our margin|cost price|partner (fee|rate)|depot (fee|rate)|below cost|walk[- ]?away`, "i");
@@ -225,10 +276,15 @@ const ABSOLUTE = /\b(cheapest|lowest[- ]price|best price|guarantee[ds]?|no\.? ?1
 export const listContent = (status?: ContentStatus) => st().content.filter((c) => !status || c.status === status);
 export const getContent = (id: string) => st().content.find((c) => c.id === id);
 const words = (t: string) => t.split(/\s+/).filter(Boolean).length;
-export function checkContent(c: Pick<Content, "type" | "title" | "body" | "keyword" | "metaDescription" | "sources">): Check[] {
+const PLACEHOLDER = /\[OWNER TO CONFIRM[^\]]*\]/gi;
+export function checkContent(c: Pick<Content, "type" | "title" | "body" | "keyword" | "metaDescription" | "sources"> & { airport?: string }): Check[] {
   const ok = (id: string, v: boolean, detail: string): Check => ({ id, ok: v, detail }), w = words(c.body), kw = c.keyword?.toLowerCase(), head = c.body.split(/\s+/).slice(0, 100).join(" ").toLowerCase();
   const out: Check[] = [ok("no internal costs or margins", !LEAK.test(c.title + " " + c.body + " " + (c.metaDescription ?? "")), LEAK.test(c.title + " " + c.body) ? "mentions MBAP's cost or margin figures" : "ok"), ok("no P&L lines", !looksLikePnl(c.body), "ok"),
     ok("no unprovable absolutes", !ABSOLUTE.test(c.title + " " + c.body), ABSOLUTE.test(c.title + " " + c.body) ? `contains "${(c.title + " " + c.body).match(ABSOLUTE)![0]}": remove or prove it (legal should see price and guarantee claims)` : "ok")];
+  const open = c.body.match(PLACEHOLDER) ?? []; out.push(ok("no unresolved [OWNER TO CONFIRM] items", !open.length, open.length ? `${open.length} fact(s) only the owner can supply: ${open.slice(0, 3).join(" ")}` : "ok"));
+  { const text = (c.title + " " + c.body).toLowerCase(), op = new Set(getSettings().marketing.airports.map((x) => x.icao)), stray = (c.title + " " + c.body).match(/\b[A-Z]{4}\b/g)?.filter((x, i, a) => a.indexOf(x) === i && getAirport(x)?.icao === x && !op.has(x)) ?? [];
+    out.push(ok("mentions no airport MBAP does not operate at", !stray.length, stray.length ? `${stray.join(", ")} is not on the operating list: do not imply MBAP supplies there (the owner adds airports)` : "ok"));
+    if (c.airport) { const a = getAirport(c.airport); const first = c.body.split(/\s+/).slice(0, 100).join(" ").toLowerCase(); out.push(ok("airport page: name and codes correct", !!a && text.includes(a.icao.toLowerCase()) && (c.title + " " + c.body.slice(0, 600)).toLowerCase().includes(shortName(a)), a ? `must contain ${a.icao}${a.iata ? " / " + a.iata : ""} and "${shortName(a)}"` : "unknown airport"), ok("airport page: place and codes in the first 100 words", !!a && (first.includes(a.icao.toLowerCase()) || (!!a.iata && first.includes(a.iata.toLowerCase()))), ""), ok("airport page: call to action to request a quote", /request (a )?quote|get (a )?quote|contact/i.test(c.body), "")); } }
   if (c.type === "x") out.push(ok("280 characters or fewer", c.body.length <= 280, `${c.body.length} characters`));
   else if (c.type === "linkedin") out.push(ok("3000 characters or fewer", c.body.length <= 3000, `${c.body.length} characters`));
   if (c.type === "blog" || c.type === "landing" || c.type === "faq") {
@@ -240,8 +296,9 @@ export function checkContent(c: Pick<Content, "type" | "title" | "body" | "keywo
   }
   return out;
 }
-export function saveContent(i: { type: ContentType; title: string; body: string; keyword?: string; metaDescription?: string; sources?: string[]; id?: string }, actor: Actor, now = new Date()): { ok: true; id: string; checks: Check[]; failing: number } | { ok: false; error: string } {
+export function saveContent(i: { airport?: string; type: ContentType; title: string; body: string; keyword?: string; metaDescription?: string; sources?: string[]; id?: string }, actor: Actor, now = new Date()): { ok: true; id: string; checks: Check[]; failing: number } | { ok: false; error: string } {
   if (actor === "external") return { ok: false, error: "not available in customer conversations" };
+  if (i.airport) { if (i.type !== "landing") return { ok: false, error: "only a landing page can be tied to an airport" }; if (!isOperating(i.airport)) return { ok: false, error: `${i.airport.toUpperCase()} is not an airport MBAP operates at: only the owner can add airports (set_operating_airports), and no page may suggest supply there` }; }
   const probe = { type: i.type, title: i.title, body: i.body, keyword: i.keyword, metaDescription: i.metaDescription, sources: i.sources ?? [] };
   if (LEAK.test(i.title + " " + i.body + " " + (i.metaDescription ?? ""))) return { ok: false, error: "the text mentions MBAP's internal costs or margins, which are never published: rewrite without them" };
   if (looksLikePnl(i.body)) return { ok: false, error: "the text contains P&L lines" };
@@ -251,9 +308,11 @@ export function saveContent(i: { type: ContentType; title: string; body: string;
   if (i.id && !c) return { ok: false, error: "unknown content id" };
   if (c && (c.status === "approved" || c.status === "published")) return { ok: false, error: `${c.id} is ${c.status}: ask the owner to reopen it before changing it` };
   if (!c) {
-    const week = s.content.filter((x) => daysBetween(x.created, day(now)) < 7).length, cap = getSettings().marketing.maxDraftsPerWeek;
-    if (week >= cap) return { ok: false, error: `${cap} drafts in the last 7 days is the limit: the owner has not reviewed them yet, so stop writing more` };
-    c = { id: nid(s, "CT"), type: i.type, title: i.title.trim(), body: i.body.trim(), keyword: i.keyword?.trim(), metaDescription: i.metaDescription?.trim(), sources: i.sources ?? [], status: "draft", created: day(now), updated: day(now) }; s.content.push(c);
+    const isAir = !!i.airport, week = s.content.filter((x) => daysBetween(x.created, day(now)) < 7 && !!x.airport === isAir).length, cap = isAir ? getSettings().marketing.airportPagesPerWeek : getSettings().marketing.maxDraftsPerWeek;
+    const have = isAir ? s.content.find((x) => x.airport === i.airport!.toUpperCase() && x.status !== "rejected") : undefined;
+    if (have) return { ok: false, error: `${i.airport!.toUpperCase()} already has a page (${have.id}): revise that one with its id` };
+    if (week >= cap) return { ok: false, error: `${cap} ${isAir ? "airport pages" : "drafts"} in the last 7 days is the limit: the owner has not reviewed them yet, so stop writing more` };
+    c = { id: nid(s, "CT"), airport: i.airport?.toUpperCase(), type: i.type, title: i.title.trim(), body: i.body.trim(), keyword: i.keyword?.trim(), metaDescription: i.metaDescription?.trim(), sources: i.sources ?? [], status: "draft", created: day(now), updated: day(now) }; s.content.push(c);
   } else { Object.assign(c, { title: i.title.trim(), body: i.body.trim(), keyword: i.keyword?.trim() ?? c.keyword, metaDescription: i.metaDescription?.trim() ?? c.metaDescription, sources: i.sources ?? c.sources, updated: day(now), status: "draft" }); }
   save(s); audit({ type: "content_saved", id: c.id, contentType: c.type }); const checks = checkContent(c); return { ok: true, id: c.id, checks, failing: checks.filter((x) => !x.ok).length };
 }
@@ -261,6 +320,7 @@ export function markReady(id: string): string { const s = st(), c = s.content.fi
 export function decideContent(id: string, decision: "approved" | "published" | "rejected" | "needs_changes", note: string | undefined, actor: Actor): string {
   if (actor !== "internal") return "REFUSED: only the owner approves, publishes or rejects content.";
   const s = st(), c = s.content.find((x) => x.id === id); if (!c) return "REFUSED: unknown content.";
+  if (decision === "approved" && /\[OWNER TO CONFIRM/i.test(c.body)) return `REFUSED: ${id} still has [OWNER TO CONFIRM] items: give the agent the facts (needs_changes with a note) so it replaces each one. Approving unconfirmed claims about the service would publish guesses.`;
   if (decision === "published" && c.status !== "approved") return "REFUSED: only approved content can be marked published (publishing itself is done by you, in your CMS or social account).";
   c.status = decision; c.note = note?.slice(0, 300); c.updated = day(new Date()); save(s); audit({ type: "content_decision", id, decision }); return `${id} is now ${decision}.`;
 }
@@ -283,4 +343,4 @@ export function decideCampaign(id: string, decision: "approved" | "rejected" | "
   return `${id} is now ${decision}.${decision === "approved" ? " Nothing is posted or paid by the agent: you run it." : ""}`;
 }
 
-export const marketingOverview = (now = new Date()) => { const s = st(); return { seo: seoSummary(now), visibility: visibilitySummary(now), audit: latestAudit(), content: s.content.map((c) => ({ id: c.id, type: c.type, title: c.title, status: c.status, keyword: c.keyword, updated: c.updated, failing: checkContent(c).filter((x) => !x.ok).length, note: c.note })), campaigns: s.campaigns, competitors: s.competitors, keywords: s.keywords, engines: engines(), config: { site: siteUrl(), brands: brandNames(), searchConsole: gscConfigured(), probes: probesConfigured() } }; };
+export const marketingOverview = (now = new Date()) => { const s = st(); return { airports: airportCoverage(now), operating: getSettings().marketing.airports, seo: seoSummary(now), visibility: visibilitySummary(now), audit: latestAudit(), content: s.content.map((c) => ({ id: c.id, type: c.type, title: c.title, status: c.status, keyword: c.keyword, updated: c.updated, failing: checkContent(c).filter((x) => !x.ok).length, note: c.note })), campaigns: s.campaigns, competitors: s.competitors, keywords: s.keywords, engines: engines(), config: { site: siteUrl(), brands: brandNames(), searchConsole: gscConfigured(), probes: probesConfigured() } }; };
