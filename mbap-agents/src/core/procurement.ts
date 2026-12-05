@@ -1,3 +1,4 @@
+import { ceilingFor } from "../data/ceilings.js";
 import { audit } from "./audit.js";
 import { loadJson, saveJson } from "./persist.js";
 import { sendMail } from "./mail.js";
@@ -297,11 +298,13 @@ export const procurementSummary = (now = new Date()) => { const s = st(); return
 
 // ---------------------------------------------------------------- the daily price request (templated by code: it commits MBAP to nothing and says nothing about costs)
 const dayName = (d: Date) => d.toISOString().slice(0, 10);
+/** Suppliers are asked to confirm any government price or ceiling at the airports we serve: the owner approves what the agent may then apply. */
+const ceilAsk = (icaos: string[]) => { const c = icaos.map((i) => ceilingFor(i)).filter(Boolean); return c.length ? `\n\nGovernment-regulated price: for ${c.map((x) => `${x!.place} (${x!.icao})`).join(", ")}, please confirm whether a regulated Jet A-1 price or ceiling currently applies, the figure and currency, and the date it took effect. If it changed recently, please send the order or notice.` : `\n\nGovernment-regulated price: if a government price or ceiling applies to Jet A-1 at any of these airports, please tell us the figure, the currency and the date it took effect.`; };
 export function priceRequestText(supplierId: string, now = new Date()): { subject: string; body: string } | null {
   const sup = getSupplier(supplierId); if (!sup) return null;
   const served = getSettings().marketing.airports, mine = sup.airports.length ? served.filter((x) => sup.airports.includes(x.icao)) : served, scope = mine.length ? mine : served;
   const items = sup.category === "depot_into_plane" ? "your into-plane and depot service charge" : sup.category === "logistics" ? "your logistics charge" : "your delivered Jet A-1 price and your into-plane charge, where you provide it";
-  return { subject: `Price update request, ${dayName(now)}: Jet A-1`, body: `Good morning,\n\nPlease send us today's prices (${dayName(now)}) for ${items}, in USD per litre, for these airports:\n\n${scope.map((x) => `- ${x.city ?? x.icao} (${x.icao})`).join("\n")}\n\nFor each price please state: the airport, the price per litre in USD (or the unit you use), what it includes, the date until which it holds, and the payment terms. If a price is unchanged, please say so. If you do not supply an airport on the list, just tell us.\n\nThank you.` };
+  return { subject: `Price update request, ${dayName(now)}: Jet A-1`, body: `Good morning,\n\nPlease send us today's prices (${dayName(now)}) for ${items}, in USD per litre, for these airports:\n\n${scope.map((x) => `- ${x.city ?? x.icao} (${x.icao})`).join("\n")}${ceilAsk(scope.map((x) => x.icao))}\n\nFor each price please state: the airport, the price per litre in USD (or the unit you use), what it includes, the date until which it holds, and the payment terms. If a price is unchanged, please say so. If you do not supply an airport on the list, just tell us.\n\nThank you.` };
 }
 /** One templated request per cleared supplier per day. Returns what happened for each. */
 export async function sendPriceRequests(now = new Date()): Promise<{ sent: number; queued: number; refused: string[] }> {

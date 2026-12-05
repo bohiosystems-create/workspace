@@ -14,9 +14,10 @@ import type { AgentDef, Session } from "./types.js";
  * Before the agent starts, CODE flags contracts about to end and computes who is due a challenge or a quote request. The agent is told the plan,
  * but the same limits are enforced again when it tries to send (cadence, daily cap, cleared suppliers only, no commitments).
  */
+// ceiling proposals are filed by the weekly ceiling check and by supplier replies (the owner approves)
 const PHASE_TOOLS = {
   negotiate: ["list_suppliers", "list_contracts", "list_quotes", "price_gaps", "record_quote", "open_negotiation", "list_negotiations", "log_negotiation_round", "update_negotiation", "send_supplier_message", "recommend_award", "involve_human", "list_decisions", "price_trend", "mbap_position", "convert_price", "read_inbox", "read_email"],
-  collect: ["list_suppliers", "list_contracts", "list_quotes", "record_quote", "convert_price", "involve_human", "read_inbox", "read_email"],
+  collect: ["list_suppliers", "list_contracts", "list_quotes", "record_quote", "convert_price", "involve_human", "read_inbox", "read_email", "propose_price_ceiling"],
   scout: ["list_suppliers", "save_supplier", "record_quote", "involve_human", "lookup_airport", "convert_price", "price_gaps", "list_contracts"],
 } as const;
 export type ProcPhase = keyof typeof PHASE_TOOLS;
@@ -80,7 +81,7 @@ export async function runPriceCollect(now = new Date(), run: Runner = runAgent):
   if (waiting.length) {
     try {
       const session: Session = { id: `procurement-collect-${date}-${now.getUTCHours()}`, actor: { kind: "system" }, history: [] };
-      text = (await run(phaseAgent("collect"), session, `You are collecting today's (${date}) Jet A-1 price answers for MBAP. ${RULES}\nSuppliers still to answer: ${JSON.stringify(waiting)}.\nRead your mailbox (read_inbox, read_email). For each supplier reply to the daily price request, call record_quote for every price it states (item fuel for the delivered Jet A-1 price, depot for into-plane and depot charges, logistics for separate logistics charges), with the airport ICAO, receivedDate ${date}, the unit exactly as stated, validUntil and terms. If a supplier says a price is unchanged, record it again with today's date at the same value. Do not negotiate, do not reply, do not guess a missing price. A supplier that says it does not serve an airport: note it. Finish with at most 5 lines: who answered, what you recorded, who is still silent.`)).text;
+      text = (await run(phaseAgent("collect"), session, `You are collecting today's (${date}) Jet A-1 price answers for MBAP. ${RULES}\nSuppliers still to answer: ${JSON.stringify(waiting)}.\nRead your mailbox (read_inbox, read_email). For each supplier reply to the daily price request, If a supplier states a government-regulated price or ceiling for an airport, call propose_price_ceiling with the figure in USD per litre and the supplier as source (the owner approves; never apply it yourself). Also call record_quote for every price it states (item fuel for the delivered Jet A-1 price, depot for into-plane and depot charges, logistics for separate logistics charges), with the airport ICAO, receivedDate ${date}, the unit exactly as stated, validUntil and terms. If a supplier says a price is unchanged, record it again with today's date at the same value. Do not negotiate, do not reply, do not guess a missing price. A supplier that says it does not serve an airport: note it. Finish with at most 5 lines: who answered, what you recorded, who is still silent.`)).text;
     } catch (e) { text = `Failed: ${String((e as Error).message ?? e).slice(0, 200)}`; audit({ type: "procurement_phase_failed", phase: "collect", error: String(e) }); }
   }
   s.pricing.lastCollect = now.toISOString(); saveSettings();

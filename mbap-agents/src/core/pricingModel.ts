@@ -88,3 +88,15 @@ export function recordSale(quoteId: string, litres: number, discountUsd: number,
 }
 /** The highest all-in supplier price at which our standard price still matches a client's price B (C_max = B - fee), and at the floor. */
 export function maxBuy(B: number, now = new Date(), date: Date | string = now) { return { fullFee: +(B - standardMarkup(date, now)).toFixed(4), atFloor: +(B - floorMarkup(date, now)).toFixed(4) }; }
+
+/** Cumulative planned and actual litres for every day of the current sales year through yesterday (for the graphs). An owner override for a quarter is spread evenly over that quarter's elapsed days. */
+export function dailySeries(now = new Date()): { date: string; planned: number; actual: number; plannedCum: number; actualCum: number }[] {
+  const q0 = quarterOf(now), y = yearOf(q0), through = new Date(now.getTime() - 864e5), sales = st().sales.filter((x) => x.paid), ov = getSettings().pricing.actualLitres, out: { date: string; planned: number; actual: number; plannedCum: number; actualCum: number }[] = []; let pc = 0, ac = 0;
+  for (let q = 4 * y; q < 4 * y + 4; q++) {
+    const e = dayIndex(q, through); for (let k = 0; k < e; k++) {
+      const date = day(new Date(startOfQuarter(q).getTime() + k * 864e5)), planned = PLAN_LITRES_Q[q] / daysInQuarter(q), actual = ov[q] != null ? ov[q]! / e : sales.filter((x) => x.day === date).reduce((a, x) => a + sold(x), 0);
+      pc += planned; ac += actual; out.push({ date, planned, actual, plannedCum: pc, actualCum: ac });
+    }
+  }
+  return out;
+}

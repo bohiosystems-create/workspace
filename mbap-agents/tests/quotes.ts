@@ -246,7 +246,7 @@ process.env.OPENROUTER_API_KEY = "k"; for (const id of ["cfo", "sdr-ae"] as cons
 }
 { // aircraft table, full tank, proof of payment
   const AC = await import("../src/data/aircraft.js"), ST = await import("../src/tools/salesYtd.js"), PM = await import("../src/core/pricingModel.js");
-  assert.equal(AC.DEFAULT_TANKS.length, 36); assert.deepEqual([AC.findTank("G550")!.litres, AC.findTank("Gulfstream G550")!.usg, AC.findTank("glf6")!.name, AC.findTank("Gulfstream G650ER")!.litres, AC.findTank("an-124")?.litres ?? AC.findTank("Antonov An-124")!.litres, AC.findTank("a Citation CJ4 please")!.code], [23416, 6186, "Gulfstream G650", 27375, 262715, "C25C"]); assert.equal(AC.findTank("zeppelin"), null);
+  assert.equal(AC.DEFAULT_TANKS.length, 39); assert.deepEqual([AC.findTank("G550")!.litres, AC.findTank("Gulfstream G550")!.usg, AC.findTank("glf6")!.name, AC.findTank("Gulfstream G650ER")!.litres, AC.findTank("an-124")?.litres ?? AC.findTank("Antonov An-124")!.litres, AC.findTank("a Citation CJ4 please")!.code], [23416, 6186, "Gulfstream G650", 27375, 262715, "C25C"]); assert.equal(AC.findTank("zeppelin"), null);
   for (const t of AC.DEFAULT_TANKS) assert.ok(Math.abs(t.litres / 3.785411784 - t.usg) / t.usg < 0.01, `${t.name}: litres and US gallons agree`);
   const FT = { channel: "email" as const, email: "tank@jet.example", subject: "full tank" }, ft = draft({ airport: "HKJK", aircraft: "Gulfstream G550", fullTank: true, company: "Tank Air" }, FT).quote; assert.equal(ft.litres, 23416); assert.match(ft.flags.join("|"), /full tank of Gulfstream G550: 23,416 L \(6,186 US gal\), capacity approximate/); assert.equal(ft.status, "pending_owner");
   assert.equal(draft({ airport: "HKJK", aircraft: "Gulfstream G550", fullTank: true, litres: 9000, company: "Tank Air" }, { ...FT, email: "t2@jet.example" }).quote.litres, 9000, "a stated quantity wins");
@@ -298,5 +298,18 @@ process.env.OPENROUTER_API_KEY = "k"; for (const id of ["cfo", "sdr-ae"] as cons
   const k2 = draft({ airport: "FZAA", mass: 4000, massUnit: "kg", company: "Kilo Air 2" }, { channel: "email", email: "k2@kilo.example", subject: "k2" }).quote; assert.equal(k2.litres, 5000, "4000 kg / 0.8"); assert.match(Q.renderQuote(k2, NOW).body, /4,000 kg at 0\.8 kg\/L/);
   const k3 = draft({ airport: "FZAA", mass: 8000, massUnit: "lb", company: "Pound Air" }, { channel: "email", email: "k3@kilo.example", subject: "k3" }).quote; assert.equal(k3.litres, Math.round(8000 * 0.45359237 / 0.8), "lb x 0.45359237 / density"); assert.match(Q.renderQuote(k3, NOW).body, /per lb/);
   const lq = draft({ airport: "FZAA", litres: 5000, company: "Litre Air" }, { channel: "email", email: "l2@air.example", subject: "l2" }).quote; assert.doesNotMatch(Q.renderQuote(lq, NOW).body, /per kg|per lb/, "weight shown only when the client asked");
+}
+{
+  // ceiling proposals: from a supplier or the web, never applied until the owner approves; stated on the quote; weekly web check files proposals
+  const CE = await import("../src/data/ceilings.js"), CW = await import("../src/core/ceilingWatch.js"), n0 = outbox().length;
+  assert.equal(CE.ceilingFor("DFFD")!.binding, false, "Burkina Faso advisory until confirmed"); assert.equal(CE.ceilingFor("FLKK")!.binding, true);
+  assert.match(await CW.proposeAndTell("FZAA", 0.95, "https://regulator.example/order-12", "order of Dec 2026"), /Filed as C-0001/); assert.equal(CE.ceilingFor("FZAA"), undefined, "a proposal is not applied");
+  assert.ok(outbox().length > n0, "owner told by email"); assert.match(await CW.proposeAndTell("FZAA", 0.95, "again", ""), /already waiting/);
+  assert.equal(await CW.ceilingCommand("+49000", "approve C-0001"), null, "only the owner's number"); assert.match((await CW.ceilingCommand("+971500000001", "approve C-0001"))!, /C-0001 approved/); assert.equal(CE.ceilingFor("FZAA")!.usdPerL, 0.95);
+  const sq = draft({ airport: "FZAA", litres: 5000, company: "Stated Air" }, { channel: "email", email: "st@air.example", subject: "st" }).quote; assert.equal(sq.priceUsdPerL, 0.915, "ceiling 0.95 is above our price: no cut"); assert.match(Q.renderQuote(sq, NOW).body, /Regulated price\s+A government-regulated maximum of USD 0\.950 per litre/);
+  assert.match(await tool((await import("../src/tools/ceilings.js")).decideCeilingTool, { id: "C-0001", approve: false }, "external"), /REFUSED/);
+  CE.removeCeiling("FZAA");
+  const asked: string[] = []; const out = await CW.runCeilingWatch(NOW, (async (_a: any, _s: any, prompt: string) => { asked.push(prompt); return { text: "checked", usage: {} } as any; }) as any); assert.equal(out, "checked"); assert.match(asked[0], /DFFD Ouagadougou: 1\.1507 USD\/L \(advisory\)/); assert.equal(await CW.runCeilingWatchIfDue(plus(2), (async () => ({ text: "x" })) as any), null, "weekly, not daily");
+  const req = (await import("../src/core/procurement.js")).priceRequestText(A.id, NOW); assert.match(req!.body, /Government-regulated price/);
 }
 console.log("quotes ok"); process.exit(0);

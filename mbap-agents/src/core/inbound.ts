@@ -17,6 +17,7 @@ import { handleQuoteMail, QUOTE_INTENT, quoteMailbox } from "./quoteJobs.js";
 import { ownerCommand, emailApproval } from "./quoting.js";
 import { priceListCommand, priceListEmailApproval, isRecipient, unsubscribe } from "./priceList.js";
 import { ownerLogisticsCommand } from "./logistics.js";
+import { ceilingCommand } from "./ceilingWatch.js";
 import type { AgentDef } from "./types.js";
 
 const OPT_OUT = /^\s*(stop|unsubscribe|cancel|opt[\s-]?out|remove me)\b/i;
@@ -38,7 +39,7 @@ function pickAgent(customerThread: boolean, message: string): Promise<AgentDef> 
 
 export async function handleWhatsApp(from: string, text: string, msgId: string, opts: { phoneId?: string; mediaId?: string; run?: typeof runAgent } = {}) {
   if (dedupe(msgId)) return;
-  const cmd = (await ownerCommand(from, text)) ?? (await priceListCommand(from, text)) ?? (await ownerLogisticsCommand(from, text)); if (cmd !== null) { for (const part of chunk(cmd)) await sendWhatsAppText(from, part, opts.phoneId); return; } // "approve Q-0003": code, instantly
+  const cmd = (await ownerCommand(from, text)) ?? (await priceListCommand(from, text)) ?? (await ownerLogisticsCommand(from, text)) ?? (await ceilingCommand(from, text)); if (cmd !== null) { for (const part of chunk(cmd)) await sendWhatsAppText(from, part, opts.phoneId); return; } // "approve Q-0003": code, instantly
   const run = opts.run ?? runAgent, phoneId = opts.phoneId;
   const reply = async (t: string) => { for (const part of chunk(t)) await sendWhatsAppText(from, part, phoneId); };
   const lineId = agentForLine(phoneId), lineDef = lineId ? agents.find((a) => a.id === lineId) : undefined;
