@@ -392,4 +392,14 @@ process.env.OPENROUTER_API_KEY = "k"; for (const id of ["cfo", "sdr-ae"] as cons
   process.env.RFQ_FORM_KEY = "k"; assert.equal((await WF.handleWebRfq({ email: "w@web.example", airport: "FZAA" }, "1.1.1.4", "wrong", run, NOW)).code, 401); delete process.env.RFQ_FORM_KEY;
   for (let i = 0; i < 5; i++) await WF.handleWebRfq({ email: "r@web.example", airport: "FZAA", quantity: "1" }, "9.9.9.9", undefined, run, NOW); assert.equal((await WF.handleWebRfq({ email: "r@web.example", airport: "FZAA", quantity: "1" }, "9.9.9.9", undefined, run, NOW)).code, 429);
 }
+{
+  const WF = await import("../src/core/webForm.js"); const twOut2 = () => readFileSync(join(D, "twilio-outbox.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+  const r = await WF.handleWebRfq({ phone: "+254 700 000 777", airport: "FZAA", quantity: "4000" }, "5.5.5.5", undefined, (async (a: any, s: any) => ({ text: s.id.startsWith("ack:") ? "We have received your request and are working on 4,000 litres at FZAA." : "ok" })) as any, NOW); assert.equal(r.code, 200); await new Promise((x) => setTimeout(x, 300)); assert.equal(twOut2().at(-1).To, "+254700000777", "phone-only: the acknowledgement goes by text");
+  process.env.TURNSTILE_SECRET = "s"; const ok = (v: boolean) => (async () => ({ json: async () => ({ success: v }) })) as any;
+  assert.equal(await WF.turnstileOk("tok", "1.1.1.1", ok(true)), true); assert.equal(await WF.turnstileOk("tok", "1.1.1.1", ok(false)), false); assert.equal(await WF.turnstileOk(undefined, "1.1.1.1", ok(true)), false);
+  assert.equal((await WF.handleWebRfq({ email: "t@web.example", airport: "FZAA", quantity: "1" }, "6.6.6.6", undefined, (async () => ({ text: "" })) as any, NOW, ok(true))).code, 403, "no token, no entry"); delete process.env.TURNSTILE_SECRET;
+  // the quotation PDF is attached to the email
+  const pq = draft({ airport: "FZAA", litres: 2000, company: "Pdf Air" }, { channel: "email", email: "pdf@air.example", subject: "p" }).quote; await Q.sendQuote(pq.id, "owner", NOW); const m = outbox().at(-1); assert.equal(m.to, "pdf@air.example"); assert.deepEqual(m.attachments.map((a: any) => a.name), [`Quotation-${pq.id}.pdf`]); assert.ok(m.attachments[0].bytes > 3000);
+  const VR = await import("../src/core/vendorReview.js"); let asked = ""; const txt = await VR.runVendorReview(NOW, (async (a: any, _s: any, p: string) => { asked = a.tools.map((t: any) => t.name).sort().join(",") + "|" + p; return { text: "# Verdict\nok" }; }) as any); assert.equal(txt, "# Verdict\nok"); assert.match(asked, /it_inventory.*save_tool_finding/); assert.doesNotMatch(asked.split("|")[0], /send_|reply_/, "research only"); assert.match(outbox().at(-1).subject, /weekly vendor challenge/); assert.equal(await VR.runVendorReviewIfDue(NOW, (async () => ({ text: "x" })) as any) !== undefined, true);
+}
 console.log("quotes ok"); process.exit(0);

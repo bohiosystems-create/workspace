@@ -15,6 +15,7 @@ import { localDay } from "../data/tz.js";
 import { chasesPaused } from "./pause.js";
 import { callOwner } from "./twilio.js";
 import { awayVerdict, countAway } from "./away.js";
+import { quotePdf, type PdfInput } from "./quotePdf.js";
 import { sendSms } from "./twilio.js";
 import { ceilingFor } from "../data/ceilings.js";
 import { densityAt, litresFromMass, LB_PER_KG } from "../data/density.js";
@@ -278,12 +279,18 @@ export function ackText(o: { echo?: string; dueBy?: Date; slaMinutes?: number } 
 }
 
 // ---------------------------------------------------------------- sending, approving, editing
-async function deliver(q: Quote, subject: string, body: string): Promise<string> {
+/** The quotation PDF in the m.b.a.p. design. The client never sees cost, margin or fee. */
+export function pdfInput(q: Quote, now = new Date()): PdfInput {
+  const tp = cfg().template, ap = q.airport ? airportCfg(q.airport) : undefined, when = q.upliftDate ?? q.validUntil ?? "the uplift date";
+  const notes = [`Valid until ${q.validUntil ?? "TBC"}: acceptable until the end of the uplift day at the airport. A different date or quantity needs a new quotation.`, q.ceilingUsdPerL !== undefined ? `A government-regulated maximum of USD ${q.ceilingUsdPerL.toFixed(3)} per litre applies at this airport.` : q.ceilingAdvisoryUsdPerL !== undefined ? `A government indicative price of USD ${q.ceilingAdvisoryUsdPerL.toFixed(3)} per litre is published for this airport.` : "", `Quantity is an estimate: invoicing is on the metered volume on the fuel delivery ticket.`, tp.taxesText && `Taxes and fees: ${tp.taxesText}`, tp.qualityDocs && `Quality: ${tp.qualityDocs}`, tp.cancellationTerms && `Cancellation: ${tp.cancellationTerms}`, ap?.note].filter(Boolean).join(" ");
+  return { q, issued: day(now), preparedBy: tp.signatoryName || "m.b.a.p.", airportLabel: `${shortName(q.airportName)} (${q.airport ?? "?"})`, terms: { payment: tp.paymentTerms, delivery: `${tp.deliveryTerms}${ap?.leadHours ? ` Request uplift at least ${ap.leadHours} hours ahead.` : ""}`, notes, basis: `Fixed price per litre for uplift on ${when}; ${/jet\s*a-?1/i.test(q.product) ? `Jet A-1 (${tp.productSpec})` : q.product}.` }, footer: { entity: tp.legalName || "MBAP Systems Consulting – FZCO", place: tp.address || "Dubai, UAE", email: tp.email || "mb@jeddahsicon.com", phone: tp.phone || "+966 54 836 3683" } };
+}
+async function deliver(q: Quote, subject: string, body: string, attachments?: { name: string; contentType: string; bytes: Buffer }[]): Promise<string> {
   if (q.channel === "instinct") return await relayToClient({ kind: /^Quotation\b/i.test(subject) ? "quote" : "info", quoteId: q.id, to: { name: q.contact.name, company: q.contact.company, email: q.contact.email, phone: q.contact.phone }, subject, body });
   if (q.channel === "sms" && q.contact.phone) { await sendSms(q.contact.phone, `${subject}\n\n${body}`); return "sms"; }
   if (q.channel === "whatsapp" || (!q.contact.email && q.contact.phone)) { if (!waConfigured()) throw new Error("WhatsApp is not configured"); await sendWhatsAppText(q.contact.phone!, `${subject}\n\n${body}`); return "whatsapp"; }
   if (!q.contact.email) throw new Error("no email address");
-  const from = q.mailbox ?? mailboxOf("sdr-ae"); await sendMail({ to: q.contact.email, subject, body, kind: "care", ref: q.id, ...(from ? { from } : {}) }); return "email";
+  const from = q.mailbox ?? mailboxOf("sdr-ae"); await sendMail({ to: q.contact.email, subject, body, kind: "care", ref: q.id, ...(attachments?.length ? { attachments } : {}), ...(from ? { from } : {}) }); return "email";
 }
 /** The reason a quote cannot go out, or null. Applies to the owner too. */
 export function blocker(q: Quote): string | null {
@@ -299,7 +306,7 @@ export async function sendQuote(id: string, by: "owner" | "auto", now = new Date
   const s = st(), q = s.quotes.find((x) => x.id === id); if (!q) return "REFUSED: unknown quote.";
   const b = blocker(q); if (b) return `REFUSED: ${b}.`;
   const r = renderQuote(q, now); if (r.missing.length) return `REFUSED: unconfirmed details (${r.missing.join(", ")}).`;
-  try { const via = await deliver(q, r.subject, r.body); q.status = "sent"; q.sent = { at: now.toISOString(), by, via }; q.updated = now.toISOString(); save(s); audit({ type: "quote_sent", id, by, via, airport: q.airport, litres: q.litres, price: q.priceUsdPerL, edited: !!q.edited }); return `${id} sent to ${q.contact.email ?? q.contact.phone} (${via}).`; }
+  try { const pdf = q.contact.email && q.channel !== "instinct" ? [{ name: `Quotation-${q.id}.pdf`, contentType: "application/pdf", bytes: await quotePdf(pdfInput(q, now)) }] : undefined; const via = await deliver(q, r.subject, r.body, pdf); q.status = "sent"; q.sent = { at: now.toISOString(), by, via }; q.updated = now.toISOString(); save(s); audit({ type: "quote_sent", id, by, via, airport: q.airport, litres: q.litres, price: q.priceUsdPerL, edited: !!q.edited }); return `${id} sent to ${q.contact.email ?? q.contact.phone} (${via}).`; }
   catch (e) { audit({ type: "quote_send_failed", id, error: String(e).slice(0, 160) }); return `FAILED: ${String((e as Error).message ?? e).slice(0, 160)}. The quote is still waiting.`; }
 }
 const ownerOnly = (a: Session["actor"]["kind"]) => (a === "internal" ? null : "REFUSED: only the owner can approve, edit or decline quotes.");

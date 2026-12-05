@@ -176,6 +176,12 @@ Emails go through Microsoft 365 once configured (CHECKLIST.md), else to `data-ou
 - **Books.** At confirmation a booking and an estimated invoice are logged; at fuelling the invoice is restated on the metered litres. Payment proof (bank statement, transfer confirmation, card receipt; email or WhatsApp; text, CSV and PDF are read, a picture is passed to the owner) is read by a tool-less model as data; code matches the booking, requires the amount to match the invoice within 2% and only then logs the payment. Litres sold count on the uplift day, on proven payment.
 - **CFO report** carries actual vs budget with two attached graphs (cumulative year and last 30 days).
 
+## Pack 9
+
+- **Quotation PDF** in the m.b.a.p. design (`quotePdf.ts`, pdfkit) is attached to every emailed quotation; it never shows cost, margin or fee. Blank boxes (registration, ETD, itinerary, signatures) are for the client to complete at acceptance.
+- **Website form**: phone-only submissions are accepted and answered by SMS. Optional Cloudflare Turnstile (`TURNSTILE_SECRET`).
+- **Weekly vendor challenge** (`vendorReview.ts`): research only; emailed to the owner with a verdict, per-vendor asks and draft challenge emails. It never writes to a vendor.
+
 ## Pricing guardrails (from the diagram)
 Buy cost $1.120/L flat; list $1.205. Never at or below cost; below the contract-year average sell price (Y1 1.139 / Y2 1.166 / Y3 1.165) needs approval. Enforced by `price_check` and by invoice creation.
 
