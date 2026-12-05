@@ -9,7 +9,7 @@ import { isSuppressed, ownerMailbox } from "./outreach.js";
 import { sendWhatsAppText, waConfigured, digits } from "./whatsapp.js";
 import { isOwnerNumber } from "./lines.js";
 import { currentSheet, priceFor } from "./dailyPrice.js";
-import { discountOf, maxBuy, floorInForce, standardMarkup, floorMarkup } from "./pricingModel.js";
+import { discountOf, maxBuy, floorInForce, standardMarkup, floorMarkup, feeLift } from "./pricingModel.js";
 import { addTask } from "./procurement.js";
 import { findTank } from "../data/aircraft.js";
 import { customers } from "../data/store.js";
@@ -117,7 +117,7 @@ export function draftQuote(i: DraftInput, o: Origin, now = new Date()): { ok: tr
       const row = priceFor(ap, now);
       if (!row) q.flags.push(`no price for ${ap} today (the CFO sheet has no row): set the price yourself or decline`);
       else {
-        { const v = validFor(q, row, now); q.validUntil = v.until; q.flags.push(...v.flags); q.priceUsdPerL = q.standardUsdPerL = row.overridden ? row.sellUsdPerL : c3(row.costUsdPerL + standardMarkup(v.until)); q.totalUsd = +(q.priceUsdPerL * q.litres!).toFixed(2); }
+        { const v = validFor(q, row, now); q.validUntil = v.until; q.flags.push(...v.flags); q.priceUsdPerL = q.standardUsdPerL = row.overridden ? row.sellUsdPerL : c3(row.costUsdPerL + standardMarkup(v.until)); q.totalUsd = +(q.priceUsdPerL * q.litres!).toFixed(2); if (!row.overridden && feeLift(v.until) > 0) q.flags.push(`fee lift: ${feeLift(v.until).toFixed(4)}/L is added to every quote this year because litres sold are behind plan`); }
         if (row.stale) q.flags.push(`the price for ${ap} was not confirmed by a supplier today${row.note ? ` (${row.note})` : ""}: check it`);
       }
       const min = airportCfg(ap)?.minLitres; if (min && q.litres! < min) q.flags.push(`below the ${min.toLocaleString("en-US")} L minimum for ${ap}`);
