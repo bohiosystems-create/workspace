@@ -1,0 +1,34 @@
+import { betaZodTool } from "@anthropic-ai/sdk/helpers/beta/zod";
+import { z } from "zod";
+import { ctx, NOT_FOR_CUSTOMERS } from "../core/context.js";
+import * as PM from "../core/pricingModel.js";
+import { getSettings, saveSettings } from "../core/settings.js";
+import { findTank, setTank, tanks } from "../data/aircraft.js";
+import { audit } from "../core/audit.js";
+
+const kind = () => ctx()?.session.actor.kind ?? "external";
+export const salesYtdTool = betaZodTool({
+  name: "sales_ytd", description: "Year-to-date sales for the daily report: revenue and litres from sales whose payment was PROVEN (bank statement or airport card receipt), sales confirmed but not yet paid, the quarter's launch discount budget left, and the floor in force. Read-only.",
+  inputSchema: z.object({}), run: async () => (kind() === "external" ? NOT_FOR_CUSTOMERS : JSON.stringify(PM.salesYtd())),
+});
+export const logPaymentProofTool = betaZodTool({
+  name: "log_payment_proof", description: "Log that a sale was PAID, only when a bank statement line or the airport's card receipt (email or WhatsApp, any format) shows it. Never on a client's word. Needs the quote id, what the proof is, and the amount received in USD. Only then does revenue and litres sold count.",
+  inputSchema: z.object({ quoteId: z.string(), proof: z.string().describe("what the proof is and where it came from"), amountUsd: z.number() }),
+  run: async (i: any) => { if (kind() === "external") return NOT_FOR_CUSTOMERS; const r = PM.recordPaymentProof(i.quoteId, i.proof, i.amountUsd); audit({ type: "payment_proof", quoteId: i.quoteId, amountUsd: i.amountUsd }); return r; },
+});
+export const setLitresSoldTool = betaZodTool({
+  name: "set_litres_sold", description: "OWNER ONLY. Override the litres sold in a quarter of trading (1 to 12), which drives the floor in force and the launch discount budget. Pass null litres to go back to the litres from proven payments.",
+  inputSchema: z.object({ quarter: z.number().int().min(1).max(12), litres: z.number().min(0).nullable() }),
+  run: async (i: any) => { if (kind() !== "internal") return "REFUSED: only the owner can override litres sold."; getSettings().pricing.actualLitres[i.quarter - 1] = i.litres === null ? null : Math.round(i.litres); saveSettings(); audit({ type: "litres_override", quarter: i.quarter, litres: i.litres }); return `Quarter ${i.quarter}: ${i.litres === null ? "back to litres from proven payments" : i.litres.toLocaleString("en-US") + " litres"}.`; },
+});
+export const aircraftTankTool = betaZodTool({
+  name: "aircraft_tank", description: "Full-tank capacity (litres and US gallons) of an aircraft type, by name or ICAO type code. With no name, the whole table.",
+  inputSchema: z.object({ aircraft: z.string().optional() }),
+  run: async (i: any) => { if (!i.aircraft) return JSON.stringify(tanks().map((t) => `${t.name} (${t.code}): ${t.litres} L / ${t.usg} USG`)); const t = findTank(i.aircraft); return t ? JSON.stringify(t) : "not in the table"; },
+});
+export const setAircraftTankTool = betaZodTool({
+  name: "set_aircraft_tank", description: "OWNER ONLY. Change or add the full-tank capacity of an aircraft: litres, and US gallons if given (else converted at 3.785411784).",
+  inputSchema: z.object({ aircraft: z.string(), litres: z.number(), usGallons: z.number().optional(), cargo: z.boolean().optional() }),
+  run: async (i: any) => (kind() !== "internal" ? "REFUSED: only the owner can change the aircraft table." : setTank(i.aircraft, i.litres, i.usGallons, i.cargo ? "cargo" : "private")),
+});
+export const salesTools = [salesYtdTool, logPaymentProofTool, setLitresSoldTool, aircraftTankTool, setAircraftTankTool];

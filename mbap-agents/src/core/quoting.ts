@@ -11,6 +11,7 @@ import { isOwnerNumber } from "./lines.js";
 import { currentSheet, priceFor } from "./dailyPrice.js";
 import { budget, discountOf, lowestByBudget, maxBuy, floorInForce, quarterOf } from "./pricingModel.js";
 import { addTask } from "./procurement.js";
+import { findTank } from "../data/aircraft.js";
 import { customers } from "../data/store.js";
 import { getAirport } from "../data/airports.js";
 import { PRICING } from "../knowledge/pricing.js";
@@ -70,7 +71,7 @@ export function attachRequest(id: string, text: string, now = new Date()) { cons
 export const getQuote = (id: string): Quote | undefined => st().quotes.find((q) => q.id === id);
 export const openQuotesFor = (c: { email?: string; phone?: string }): Quote[] => st().quotes.filter((q) => ["needs_info", "pending_owner", "sent"].includes(q.status) && ((c.email && q.contact.email?.toLowerCase() === c.email.toLowerCase()) || (c.phone && q.contact.phone && digits(q.contact.phone) === digits(c.phone))));
 
-export interface DraftInput { id?: string; airport?: string; litres?: number; product?: string; upliftDate?: string; aircraft?: string; company?: string; contactName?: string; requestSummary?: string; requestedPriceUsdPerL?: number }
+export interface DraftInput { id?: string; airport?: string; litres?: number; product?: string; upliftDate?: string; aircraft?: string; company?: string; contactName?: string; requestSummary?: string; requestedPriceUsdPerL?: number; /** the client wants a full tank of this aircraft: litres come from the tank table when none were given */ fullTank?: boolean }
 export interface Origin { channel: Quote["channel"]; email?: string; phone?: string; mailbox?: string; subject?: string }
 
 /** Build or update a quotation draft. The price is the code's, never the agent's. */
@@ -92,9 +93,12 @@ export function draftQuote(i: DraftInput, o: Origin, now = new Date()): { ok: tr
   const known = customerFor(q.contact); if (known) { q.contact.company ??= known.name; q.contact.name ??= known.contactName; }
   if (i.airport) { const a = getAirport(i.airport.trim()); if (a) { q.airport = a.icao; q.airportName = a.name; } else q.flags.push(`airport "${clean(i.airport, 30)}" is not in the directory`); }
   if (i.litres !== undefined) q.litres = Number.isFinite(i.litres) && i.litres > 0 && i.litres <= 5_000_000 ? Math.round(i.litres) : undefined;
+  let tankFlag = "";
+  if (i.fullTank && !(i.litres && i.litres > 0)) { const t = findTank(clean(i.aircraft, 60) ?? q.aircraft ?? ""); if (t) { q.litres = t.litres; tankFlag = `full tank of ${t.name}: ${t.litres.toLocaleString("en-US")} L (${t.usg.toLocaleString("en-US")} US gal)${t.approx ? ", capacity approximate" : ""}`; } }
   q.product = clean(i.product, 40) ?? q.product; q.upliftDate = clean(i.upliftDate, 40) ?? q.upliftDate; q.aircraft = clean(i.aircraft, 60) ?? q.aircraft;
   q.request = clean(i.requestSummary, 400) ?? q.request; if (i.requestedPriceUsdPerL && i.requestedPriceUsdPerL > 0) q.requestedPrice = +i.requestedPriceUsdPerL.toFixed(4);
   q.flags = [...new Set(q.flags.filter((f) => f.startsWith("airport \"")))]; // everything else is recomputed below
+  if (tankFlag) q.flags.push(tankFlag);
   q.missing = [...(q.airport ? [] : ["the airport (name or ICAO/IATA code)"]), ...(q.litres ? [] : ["the quantity in litres"])];
   q.updated = now.toISOString(); q.channel = q.channel ?? o.channel;
   if (q.missing.length) { q.status = "needs_info"; q.priceUsdPerL = q.totalUsd = q.validUntil = undefined; }

@@ -19,7 +19,7 @@ export const QUOTE_INTENT = /\b(quot(e|ation|ing)|rfq|price|pricing|jet\s*a-?1|a
 const OPT_OUT = /^\s*(stop|unsubscribe|cancel|opt[\s-]?out|remove me)\b/i;
 export const quoteMailbox = () => (process.env.QUOTE_MAILBOX ?? mailboxOf("sdr-ae") ?? process.env.MAIL_SENDER ?? "").toLowerCase();
 
-const TOOLS = ["lookup_airport", "confirm_sale", "draft_quote", "negotiate_quote", "list_my_quotes", "todays_price", "escalate_to_human"];
+const TOOLS = ["lookup_airport", "aircraft_tank", "confirm_sale", "draft_quote", "negotiate_quote", "list_my_quotes", "todays_price", "escalate_to_human"];
 /** Customers are waiting: the fastest model, low effort. Safety is in the code checks, the separate review and the owner, not in the model. */
 export function quoteAgent(): AgentDef { const b = agents.find((a) => a.id === "sdr-ae")!; return { ...b, model: process.env.MODEL_QUOTES ?? FAST_MODEL(), effort: "low", customerFacing: false, webSearch: false, tools: b.tools.filter((t) => TOOLS.includes(t.name)) }; }
 export function reviewAgent(): AgentDef { const b = agents.find((a) => a.id === "sdr-ae")!; return { ...b, model: process.env.MODEL_QUOTE_REVIEW ?? process.env.MODEL_QUOTES ?? FAST_MODEL(), effort: "low", customerFacing: false, webSearch: false, tools: b.tools.filter((t) => ["quote_context", "review_quote"].includes(t.name)) }; }

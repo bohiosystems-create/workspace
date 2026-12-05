@@ -100,6 +100,8 @@ m.b.a.p. still prices, checks and waits for your approval; Instinct only talks t
 - Floor in force = fixed overhead net of tender fees / projected litres of the year + AI cost + credit insurance per litre. At plan 0.0131 / 0.0030 / 0.0021 USD/L. If the year runs behind plan (litres invoiced entered in `pricing.actualLitres`, 12 quarters) it rises. Never below plan.
 - Launch discount budget (model 14's give-back): earned per litre of confirmed sales in the quarter, capped per quarter (Y1 Q1 has none), unused budget carries within the year. A quote below standard must fit it, or the owner sets the price on purpose (then it is flagged and charged against later quarters). Charged when the sale is confirmed.
 - The client's current price (`set_client_price`, owner only): if we cannot beat it the quote is flagged, a task asks you to negotiate with suppliers, and the quote is still sent.
+- Litres sold and revenue count only when a payment is proven (bank statement line or the airport card receipt: `log_payment_proof`, never on a client's word). The CFO's daily report carries "Sales year to date" (`sales_ytd`). Only the owner can override litres sold (`set_litres_sold`).
+- Full-tank requests use the aircraft table (`src/data/aircraft.ts`: litres and US gallons); the owner changes a row from WhatsApp (`set_aircraft_tank`).
 - Quotations show litres and US gallons (1 US gallon = 3.785411784 litres) and the price per litre and per US gallon.
 
 ## Logistics

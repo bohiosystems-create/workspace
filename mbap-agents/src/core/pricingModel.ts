@@ -24,15 +24,26 @@ export function quarterOf(date: Date | string): number {
 export const yearOf = (q: number) => Math.floor(q / 4);
 export function capFor(date: Date | string): number { const p = getSettings().pricing, q = quarterOf(date); return +(p.feeCapUsdPerL - (q * (p.feeCapUsdPerL - p.capEndUsdPerL)) / 11).toFixed(6); }
 
-interface Sale { quoteId: string; q: number; litres: number; discountUsd: number; at: string }
+interface Sale { quoteId: string; q: number; litres: number; discountUsd: number; at: string; revenueUsd?: number; /** proof of payment: a bank statement line or the airport's card receipt */ paid?: { at: string; proof: string } }
 const st = () => loadJson<{ sales: Sale[] }>("pricing-model", { sales: [] });
-/** litres sold in each quarter: invoiced litres entered by the owner, or at least the litres of the sales we confirmed */
-export function soldLitres(q: number): number { const rec = st().sales.filter((x) => x.q === q).reduce((a, x) => a + x.litres, 0); return Math.max(getSettings().pricing.actualLitres[q] ?? 0, rec); }
-
+/** litres sold in a quarter: the owner's override if there is one, else the litres of sales whose payment was proven */
+export function soldLitres(q: number): number { const o = getSettings().pricing.actualLitres[q]; return o ?? st().sales.filter((x) => x.q === q && x.paid).reduce((a, x) => a + x.litres, 0); }
+/** Payment proof (bank statement or card receipt): only then does a sale count as revenue and litres sold. Never on a client's word. */
+export function recordPaymentProof(quoteId: string, proof: string, revenueUsd: number, now = new Date()): string {
+  const s = st(), x = s.sales.find((y) => y.quoteId === quoteId); if (!x) return "REFUSED: no confirmed sale for that quote";
+  if (proof.trim().length < 5) return "REFUSED: say what the proof is (bank statement line, airport card receipt) and where it came from"; if (!(revenueUsd > 0)) return "REFUSED: the amount received must be positive";
+  x.paid = { at: now.toISOString(), proof: proof.trim().slice(0, 200) }; x.revenueUsd = +revenueUsd.toFixed(2); saveJson("pricing-model", s); return `Payment logged for ${quoteId}: USD ${x.revenueUsd.toLocaleString("en-US")}, ${x.litres.toLocaleString("en-US")} litres counted as sold.`;
+}
+/** Year to date (calendar year of now): revenue and litres from proven payments, plus what is still unpaid. */
+export function salesYtd(now = new Date()) {
+  const y = String(now.getUTCFullYear()), all = st().sales.filter((x) => x.at.startsWith(y)), paid = all.filter((x) => x.paid), q = quarterOf(now), avg = paid.length ? paid.reduce((a, x) => a + (x.revenueUsd ?? 0), 0) : 0;
+  const L = paid.reduce((a, x) => a + x.litres, 0), o = getSettings().pricing.actualLitres;
+  return { year: y, revenueUsd: +avg.toFixed(2), litresSold: L, salesConfirmed: all.length, unpaidSales: all.length - paid.length, unpaidLitres: all.filter((x) => !x.paid).reduce((a, x) => a + x.litres, 0), ownerOverrides: o.map((v, i) => (v === null ? null : { quarter: i + 1, litres: v })).filter(Boolean), quarter: q + 1, budget: budget(now), floorInForce: floorInForce(now) };
+}
 export interface Floor { floorUsdPerL: number; planFloorUsdPerL: number; projectedLitres: number; runRate: number }
 export function floorInForce(now = new Date()): Floor {
   const q = quarterOf(now), y = yearOf(q), plan = PLAN_LITRES_Q.slice(4 * y, 4 * y + 4), V = plan.reduce((a, b) => a + b, 0), act = getSettings().pricing.actualLitres.slice(4 * y, 4 * y + 4);
-  const reported = act.map((x) => x !== null && x !== undefined), sum = act.reduce((a: number, x) => a + (x ?? 0), 0), planRep = plan.reduce((a, p, i) => a + (reported[i] ? p : 0), 0);
+  const lit = plan.map((_, i) => { const qi = 4 * y + i; return act[i] !== null && act[i] !== undefined ? act[i]! : qi < q && soldLitres(qi) > 0 ? soldLitres(qi) : null; }), reported = lit.map((x) => x !== null), sum = lit.reduce((a: number, x) => a + (x ?? 0), 0), planRep = plan.reduce((a, p, i) => a + (reported[i] ? p : 0), 0);
   const runRate = planRep === 0 ? 1 : Math.min(1, sum / planRep), projected = sum + (V - planRep) * runRate;
   const planFloor = FIXED_NET[y] / V + PER_LITRE[y], proj = projected > 0 ? FIXED_NET[y] / projected + PER_LITRE[y] : Infinity;
   return { floorUsdPerL: +Math.max(planFloor, proj).toFixed(6), planFloorUsdPerL: +planFloor.toFixed(6), projectedLitres: projected, runRate };
