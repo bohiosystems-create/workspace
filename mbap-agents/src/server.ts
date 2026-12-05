@@ -236,6 +236,7 @@ createServer(async (req, res) => {
       if (Array.isArray(b.airports)) { const out = []; for (const a of b.airports) { const ap = getAirport(String(a?.icao ?? "")); if (!ap) return json(res, 400, { error: `unknown airport ${a?.icao}` }); out.push({ icao: ap.icao, minLitres: a.minLitres ? Number(a.minLitres) : undefined, leadHours: a.leadHours ? Number(a.leadHours) : undefined, note: a.note ? String(a.note).slice(0, 200) : undefined }); } c.airports = out; }
       saveSettings(); return json(res, 200, { settings: c, templateMissing: QT.templateMissing() });
     }
+    if (req.method === "POST" && path === "/api/quotes/client-price") { const b = JSON.parse((await readBody(req, 5_000)).toString() || "{}") as Record<string, any>, r = await QT.setClientPrice(String(b.id ?? ""), Number(b.usdPerL)); return r.startsWith("REFUSED") || r === "unknown quote" ? json(res, 400, { error: r }) : json(res, 200, { result: r }); }
     if (req.method === "POST" && path === "/api/quotes/decision") {
       const b = JSON.parse((await readBody(req, 20_000)).toString() || "{}") as Record<string, any>, id = String(b.id ?? "");
       if (b.decision === "decline") { const r = QT.declineQuote(id, b.note, "internal"); return r.startsWith("REFUSED") ? json(res, 400, { error: r }) : json(res, 200, { result: r }); }

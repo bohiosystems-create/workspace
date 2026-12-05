@@ -1,3 +1,4 @@
+import { listQuotes, quoteIsLive } from "./procurement.js";
 import { localDay } from "../data/tz.js";
 import { logBooking, setMetered } from "./bookings.js";
 import { awayActive, getAway } from "./away.js";
@@ -106,7 +107,7 @@ export async function confirmSale(i: SaleInput, o: Origin | "panel", now = new D
     d.litres = litres; j.originalQuantity = { value: i.quantity, unit };
   }
   if (j.status === "coordinating" || j.status === "confirmed") { const lock = ["eta", "etd", "registration", "litres", "aircraftType"] as const, prev = JSON.parse(before) as Details, ch = lock.filter((k) => prev[k] !== undefined && prev[k] !== d[k]); if (ch.length) { j.events.push({ ts: now.toISOString(), text: `details changed: ${ch.map((k) => `${k} ${prev[k]} -> ${d[k]}`).join("; ")}` }); await planMessages(j, "update", `Changes: ${ch.map((k) => `${k}: ${prev[k]} -> ${d[k]}`).join("; ")}.`, now, s); } }
-  const missing = missingDetails(d); j.updated = now.toISOString();
+  const missing = missingDetails(d); j.updated = now.toISOString(); if (created) { const t = supplierTerms(q.airport, now); if (t) j.events.push({ ts: now.toISOString(), text: `supplier terms to observe: ${t}` }); }
   if (!missing.length && j.status === "awaiting_details") { j.status = "coordinating"; j.events.push({ ts: now.toISOString(), text: "sale confirmed with complete details" }); markConfirmed(q.id, j.id); await planMessages(j, undefined, undefined, now, s); }
   else if (created) { j.events.push({ ts: now.toISOString(), text: "sale confirmed, details still needed" }); markConfirmed(q.id, j.id); }
   save(s); audit({ type: "logistics_sale_confirmed", job: j.id, quote: q.id, airport: j.airport, missing: missing.length });
@@ -229,4 +230,9 @@ export function riskCheck(now = new Date()): string[] {
 /** "dispatch U-0001" from an owner WhatsApp number: code, no model. */
 export async function ownerLogisticsCommand(from: string, text: string, now = new Date()): Promise<string | null> {
   const m = /^\s*(dispatch|release)\s+(U-\d{4})\b/i.exec(text); if (!m || !isOwnerNumber(from)) return null; return dispatchJob(m[2].toUpperCase(), "internal", now);
+}
+
+/** Terms of supply of the supplier behind today's price at an airport (notice, minimum, documents): the uplift is arranged to fit them. */
+function supplierTerms(icao: string | undefined, now: Date): string | undefined {
+  if (!icao) return undefined; const q = listQuotes({ status: "open" }).filter((x) => x.airport === icao && x.terms && quoteIsLive(x, now)).sort((a, b) => a.usdPerLitre - b.usdPerLitre)[0]; return q?.terms;
 }
