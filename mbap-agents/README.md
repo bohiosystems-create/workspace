@@ -98,7 +98,7 @@ m.b.a.p. still prices, checks and waits for your approval; Instinct only talks t
 
 - The owner is visibly copied (cc) on every email the agents send (set `ownerEmail`); not on his own reports.
 - Jet A-1 only: a request for another product (Avgas, Jet A, diesel...) is declined politely on the same channel, no price, no supplier asked. A request that names no product means Jet A-1.
-- The quote is promised within 5 minutes (`quotes.slaMinutes`); the owner is chased every 4 minutes from minute 4 (`quotes.nudgeMinutes`) until he decides.
+- No time is promised to the client. Internally the target is 5 minutes (`quotes.slaMinutes`) and the owner is chased every 4 minutes from minute 4 (`quotes.nudgeMinutes`) until he decides.
 
 ## Pricing rules (model 14, fixed fee per litre)
 

@@ -253,8 +253,7 @@ const hhmm = (d: Date, tz: string) => new Intl.DateTimeFormat("en-GB", { timeZon
 /** The immediate "received" note: says we are calculating, repeats the customer's own request word for word, and gives the exact time to expect the quotation. */
 export function ackText(o: { echo?: string; dueBy?: Date; slaMinutes?: number } = {}): string {
   const echo = (o.echo ?? "").replace(/https?:\/\/\S+/g, "[link]").replace(/\r/g, "").trim().slice(0, 800), tz = getSettings().timezone, d = o.dueBy;
-  const when = d ? `${hhmm(d, "UTC")} UTC (${hhmm(d, tz)} ${tz === "Asia/Dubai" ? "Dubai time" : tz})` : "";
-  return [`Thank you for your request. We have received it and are calculating your Jet A-1 quotation now.`, ...(echo ? ["", "Your request, exactly as we received it:", ...echo.split("\n").map((l) => `> ${l}`)] : []), "", d ? `You will receive our quotation by ${when}, within ${o.slaMinutes ?? cfg().slaMinutes} minutes of your request. If we need any detail from you we will ask immediately, and the time starts again when you answer.` : "You will hear from us shortly.", "", cfg().template.legalName || "MBAP"].join("\n");
+  return [`Thank you for your request. We have received it and are calculating your Jet A-1 quotation now.`, ...(echo ? ["", "Your request, exactly as we received it:", ...echo.split("\n").map((l) => `> ${l}`)] : []), "", "If we need any detail from you we will ask straight away.", "", cfg().template.legalName || "MBAP"].join("\n");
 }
 
 // ---------------------------------------------------------------- sending, approving, editing
