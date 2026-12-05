@@ -8,7 +8,7 @@ import { audit } from "../core/audit.js";
 
 const kind = () => ctx()?.session.actor.kind ?? "external";
 export const salesYtdTool = betaZodTool({
-  name: "sales_ytd", description: "Year-to-date sales for the daily report: revenue and litres from sales whose payment was PROVEN (bank statement or airport card receipt), sales confirmed but not yet paid, the quarter's launch discount budget left, and the floor in force. Read-only.",
+  name: "sales_ytd", description: "Year-to-date sales for the daily report: revenue and litres from sales whose payment was PROVEN (bank statement or airport card receipt), sales confirmed but not yet paid, the fee lift, the EBITDA given up on quotes below the standard fee, and the floor in force. Read-only.",
   inputSchema: z.object({}), run: async () => (kind() === "external" ? NOT_FOR_CUSTOMERS : JSON.stringify(PM.salesYtd())),
 });
 export const logPaymentProofTool = betaZodTool({
@@ -17,7 +17,7 @@ export const logPaymentProofTool = betaZodTool({
   run: async (i: any) => { if (kind() === "external") return NOT_FOR_CUSTOMERS; const r = PM.recordPaymentProof(i.quoteId, i.proof, i.amountUsd); audit({ type: "payment_proof", quoteId: i.quoteId, amountUsd: i.amountUsd }); return r; },
 });
 export const setLitresSoldTool = betaZodTool({
-  name: "set_litres_sold", description: "OWNER ONLY. Override the litres sold in a quarter of trading (1 to 12), which drives the floor in force and the launch discount budget. Pass null litres to go back to the litres from proven payments.",
+  name: "set_litres_sold", description: "OWNER ONLY. Override the litres sold in a quarter of trading (1 to 12), which drives the floor in force and the fee lift. Pass null litres to go back to the litres from proven payments.",
   inputSchema: z.object({ quarter: z.number().int().min(1).max(12), litres: z.number().min(0).nullable() }),
   run: async (i: any) => { if (kind() !== "internal") return "REFUSED: only the owner can override litres sold."; getSettings().pricing.actualLitres[i.quarter - 1] = i.litres === null ? null : Math.round(i.litres); saveSettings(); audit({ type: "litres_override", quarter: i.quarter, litres: i.litres }); return `Quarter ${i.quarter}: ${i.litres === null ? "back to litres from proven payments" : i.litres.toLocaleString("en-US") + " litres"}.`; },
 });

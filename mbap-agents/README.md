@@ -94,12 +94,12 @@ Plain HTTPS REST with JSON, one API key (`INSTINCT_API_KEY`, 24+ characters, `Au
 
 m.b.a.p. still prices, checks and waits for your approval; Instinct only talks to the client. Tested against mocks only.
 
-## Pricing rules (model 14)
+## Pricing rules (model 14, fixed fee per litre)
 
-- Standard price = landed cost + min(4% of landed cost, the quarter's cap). The cap falls in a straight line from 0.045 (quarter 1 of trading, from `salesStart`) to 0.038 (quarter 12). No overhead line.
-- Floor in force = fixed overhead net of tender fees / projected litres of the year + AI cost + credit insurance per litre. At plan 0.0131 / 0.0030 / 0.0021 USD/L. If the year runs behind plan (litres invoiced entered in `pricing.actualLitres`, 12 quarters) it rises. Never below plan.
-- Launch discount budget (model 14's give-back): earned per litre of confirmed sales in the quarter, capped per quarter (Y1 Q1 has none), unused budget carries within the year. A quote below standard must fit it, or the owner sets the price on purpose (then it is flagged and charged against later quarters). Charged when the sale is confirmed.
-- The client's current price (`set_client_price`, owner only): if we cannot beat it the quote is flagged, a task asks you to negotiate with suppliers, and the quote is still sent.
+- Price = the supplier's all-in cost (fuel in the aircraft, with into-plane, airport fees and taxes; or fuel plus each partner's quoted per-litre cost where services are bought separately) + a fixed fee per litre for the quarter of the uplift date: year 1 Q1 0.0223, Q2 0.0145, Q3-Q4 0.01225; year 2 0.0161; year 3 0.0153 (`pricing.feeUsdPerL`, 12 quarters from `salesStart`). No percentage, no cap, no overhead line, no discount budget.
+- Floor in force = fixed overhead / projected litres of the year + AI cost + credit insurance per litre (plan 0.0131 / 0.0064 / 0.0051). It is tested on the year's average fee: if the year runs behind plan (litres sold entered or proven), the fee lift (floor in force minus the planned average fee) is added to every quote for the rest of the year and flagged.
+- A quote's floor = the lower of the floor in force and that quarter's fee. A quote below the standard price is possible only with the owner, comes straight off EBITDA, is logged, and the month's total is reported. Absolute floor = cost + 0.0006, only when the owner says so.
+- If we cannot beat the client's current price (`set_client_price`, owner only): the quote is flagged with the maximum buy price (client price minus the fee), a task asks you to negotiate with suppliers, and the quote is still sent.
 - Litres sold and revenue count only when a payment is proven (bank statement line or the airport card receipt: `log_payment_proof`, never on a client's word). The CFO's daily report carries "Sales year to date" (`sales_ytd`). Only the owner can override litres sold (`set_litres_sold`).
 - Full-tank requests use the aircraft table (`src/data/aircraft.ts`: litres and US gallons); the owner changes a row from WhatsApp (`set_aircraft_tank`).
 - Quotations show litres and US gallons (1 US gallon = 3.785411784 litres) and the price per litre and per US gallon.

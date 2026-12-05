@@ -29,7 +29,7 @@ const tool = (t: any, i: any, kind: "internal" | "external" | "system" = "intern
 S.marketing.airports = [{ icao: "HKJK", city: "Nairobi" }]; DP.computeDailyPrices(NOW);
 Object.assign(S.quotes.template, { legalName: "MBAP FZE", address: "Dubai", email: "sales@mbap.example", signatoryName: "A. Owner", signatoryTitle: "MD", productSpec: "ASTM D1655", deliveryTerms: "Into-plane", paymentTerms: "Prepaid", taxesText: "Excl. taxes" });
 const E = { channel: "email" as const, email: "ops@charter.example", subject: "Fuel Nairobi" };
-const q1 = (Q.draftQuote({ airport: "HKJK", litres: 10000, company: "Safari Air" }, E, NOW) as any).quote; assert.equal(q1.priceUsdPerL, 1.165);
+const q1 = (Q.draftQuote({ airport: "HKJK", litres: 10000, company: "Safari Air" }, E, NOW) as any).quote; assert.equal(q1.priceUsdPerL, 1.143);
 const R = (i: any, o: any = E, now = NOW) => L.confirmSale({ quoteId: q1.id, ...i }, o, now);
 assert.match(((await R({})) as any).error, /has not been sent to the customer \(it is pending_owner\)/, "an unsent quotation cannot be confirmed"); await Q.approveQuote(q1.id, "internal", NOW);
 assert.match(((await L.confirmSale({ quoteId: "Q-9999" }, E, NOW)) as any).error, /unknown quote/); assert.match(((await R({}, { channel: "email", email: "other@x.example" })) as any).error, /belongs to someone else/); assert.match(((await R({}, E, plus(10))) as any).error, /expired on 2026-12-15/);
@@ -55,7 +55,7 @@ assert.deepEqual([r2.job.status, r2.missing, r2.job.details.litres, r2.job.origi
 const pend = L.pendingMessages(); assert.deepEqual(pend.map((m) => [m.kind, m.to]), [["fuel_request", "ops@nip.example"], ["depot_release", "depot@jkia.example"], ["handler_notice", "gh@handler.example"]]);
 const fr = pend[0]; assert.equal(fr.subject, "Fuel request U-0001: 5Y-ABC at HKJK, ETA 2026-12-20 14:30 UTC");
 for (const must of ["Operator", "Safari Air Ltd", "Cessna Caravan, 5Y-ABC", "2026-12-20 14:30 UTC", "2026-12-20 18:00 UTC", "DXB - NBO - JRO", "9,842 litres (2,600 US gallons)", "Capt Njoroge, +254700111222, crew@charter.example", "Jomo Kenyatta International Airport (HKJK)", "Jet A-1", "quoting U-0001"]) assert.ok(fr.body.includes(must), "the refuelling partner gets: " + must);
-for (const m of pend) for (const never of ["1.165", "USD", "price", "cost", "margin", "Q-000", "Safari Air Ltd".toUpperCase() + "X", "floor"]) assert.ok(!m.body.includes(never), `${m.kind} never contains ${never}`);
+for (const m of pend) for (const never of ["1.143", "USD", "price", "cost", "margin", "Q-000", "Safari Air Ltd".toUpperCase() + "X", "floor"]) assert.ok(!m.body.includes(never), `${m.kind} never contains ${never}`);
 assert.match(pend[1].body, /release reference/); assert.match(pend[2].body, /apron or stand allocation/);
 // the owner releases: only the owner
 assert.match(await L.dispatchJob("U-0001", "system", NOW), /REFUSED: only the owner/); assert.match(await L.resolveMessage(pend[0].id, true, "external", NOW), /REFUSED/); assert.match(await tool(T.dispatchTool, { jobId: "U-0001" }, "system"), /REFUSED/);

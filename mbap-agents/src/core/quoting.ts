@@ -9,7 +9,7 @@ import { isSuppressed, ownerMailbox } from "./outreach.js";
 import { sendWhatsAppText, waConfigured, digits } from "./whatsapp.js";
 import { isOwnerNumber } from "./lines.js";
 import { currentSheet, priceFor } from "./dailyPrice.js";
-import { budget, discountOf, lowestByBudget, maxBuy, floorInForce, quarterOf } from "./pricingModel.js";
+import { discountOf, maxBuy, floorInForce, standardMarkup, floorMarkup } from "./pricingModel.js";
 import { addTask } from "./procurement.js";
 import { findTank } from "../data/aircraft.js";
 import { customers } from "../data/store.js";
@@ -60,8 +60,9 @@ export function validFor(q: { upliftDate?: string }, row: { validThrough?: strin
   if (row?.validThrough && row.validThrough < until) { flags.push(`the supplier's price is valid only to ${row.validThrough}, before the uplift date: ask the supplier before this goes out`); until = row.validThrough >= today ? row.validThrough : today; }
   return { until, flags };
 }
-const floorFor = (icao?: string, now = new Date()) => (icao ? priceFor(icao, now)?.floorUsdPerL : undefined) ?? PRICING.buyCost + 0.001;
-const floorOf = (q: { airport?: string; strategic?: boolean }, now = new Date()) => q.strategic ? ((q.airport ? priceFor(q.airport, now)?.absoluteFloorUsdPerL : undefined) ?? PRICING.buyCost + 0.0006) : floorFor(q.airport, now);
+/** The floor for an airport on a day: its landed cost + the lower of the floor in force and that day's fee. */
+const floorFor = (icao?: string, now = new Date(), date?: string) => { const r = icao ? priceFor(icao, now) : null; return r ? c3(r.costUsdPerL + floorMarkup(date ?? now)) : PRICING.buyCost + 0.001; };
+const floorOf = (q: { airport?: string; strategic?: boolean; validUntil?: string }, now = new Date()) => q.strategic ? ((q.airport ? priceFor(q.airport, now)?.absoluteFloorUsdPerL : undefined) ?? PRICING.buyCost + 0.0006) : floorFor(q.airport, now, q.validUntil);
 
 /** Quotes past their validity are expired when read. */
 function sweep(s: Store, now: Date): boolean { let ch = false; for (const q of s.quotes) if (q.status === "sent" && q.validUntil && q.validUntil < day(now)) { q.status = "expired"; ch = true; } return ch; }
@@ -110,7 +111,7 @@ export function draftQuote(i: DraftInput, o: Origin, now = new Date()): { ok: tr
       const row = priceFor(ap, now);
       if (!row) q.flags.push(`no price for ${ap} today (the CFO sheet has no row): set the price yourself or decline`);
       else {
-        q.priceUsdPerL = q.standardUsdPerL = row.sellUsdPerL; q.totalUsd = +(q.priceUsdPerL * q.litres!).toFixed(2); { const v = validFor(q, row, now); q.validUntil = v.until; q.flags.push(...v.flags); }
+        { const v = validFor(q, row, now); q.validUntil = v.until; q.flags.push(...v.flags); q.priceUsdPerL = q.standardUsdPerL = row.overridden ? row.sellUsdPerL : c3(row.costUsdPerL + standardMarkup(v.until)); q.totalUsd = +(q.priceUsdPerL * q.litres!).toFixed(2); }
         if (row.stale) q.flags.push(`the price for ${ap} was not confirmed by a supplier today${row.note ? ` (${row.note})` : ""}: check it`);
       }
       const min = airportCfg(ap)?.minLitres; if (min && q.litres! < min) q.flags.push(`below the ${min.toLocaleString("en-US")} L minimum for ${ap}`);
@@ -139,7 +140,7 @@ export function verifyQuote(q: Quote, now = new Date()): Check[] {
   const row = q.airport ? priceFor(q.airport, now) : null, fl = floorOf(q, now), served = !!q.airport && isServed(q.airport);
   add("airport is one MBAP serves", served, `${q.airport ?? "none"} is not on the list`, true);
   add("price present and above the floor", q.priceUsdPerL !== undefined && q.priceUsdPerL >= fl && q.priceUsdPerL > PRICING.buyCost - 0.5, `price ${q.priceUsdPerL ?? "missing"} against a floor of ${fl.toFixed(3)}`, true);
-  add("price follows the CFO sheet", !row || q.priceUsdPerL === undefined || q.priceUsdPerL === row.sellUsdPerL || (!!(q.edited || q.counters) && q.priceUsdPerL <= row.sellUsdPerL * 1.5), `quoted ${q.priceUsdPerL} but the sheet says ${row?.sellUsdPerL}: not edited by the owner or negotiated`, true);
+  add("price follows the CFO sheet", !row || q.priceUsdPerL === undefined || q.priceUsdPerL === (q.standardUsdPerL ?? row.sellUsdPerL) || (!!(q.edited || q.counters) && q.priceUsdPerL <= row.sellUsdPerL * 1.5), `quoted ${q.priceUsdPerL} but the sheet says ${row?.sellUsdPerL}: not edited by the owner or negotiated`, true);
   add("total equals price x litres", q.priceUsdPerL !== undefined && !!q.litres && Math.abs((q.totalUsd ?? -1) - q.priceUsdPerL * q.litres) < 0.011, `total ${q.totalUsd} against ${q.priceUsdPerL} x ${q.litres}`, true);
   add("validity runs forward", !!q.validUntil && q.validUntil >= day(now), `valid until ${q.validUntil ?? "nothing"}`, true);
   add("template complete", templateMissing().length === 0, `missing: ${templateMissing().join(", ")}`, true);
@@ -147,10 +148,7 @@ export function verifyQuote(q: Quote, now = new Date()): Check[] {
   add("product is Jet A-1", /jet\s*a-?1/i.test(q.product), `asked for "${q.product}"`, false);
   add("quantity is plausible", !!q.litres && q.litres >= 500 && q.litres <= 300_000, `${q.litres} litres is unusual: gallons or litres?`, false);
   { const std = q.standardUsdPerL ?? row?.sellUsdPerL;
-    if (std !== undefined && q.priceUsdPerL !== undefined && q.litres && q.priceUsdPerL < std - 1e-9) { const d = discountOf(std, q.priceUsdPerL, q.litres), b = budget(now), fits = d <= Math.max(0, b.leftUsd) + 0.01, early = b.capUsd === 0;
-      add("discount fits the launch budget", fits || !!q.edited, `a discount of USD ${d.toFixed(2)} against ${Math.max(0, b.leftUsd).toFixed(2)} left of the quarter's launch budget: quote the standard price, or set the price yourself`, true);
-      if (!fits && q.edited) add("discount is beyond the launch budget", false, `you set a price USD ${d.toFixed(2)} below standard, beyond the quarter's launch budget (${b.leftUsd.toFixed(2)} left)${early ? ": the first quarter has no budget, it is charged to the next quarter" : ""}`, false);
-      else if (fits && b.capUsd > 0 && b.leftUsd - d < 0.2 * b.capUsd) add("launch budget is nearly used", false, `after this quote less than 20% of the quarter's launch budget is left (${(b.leftUsd - d).toFixed(2)} of ${b.capUsd})`, false); } }
+    if (std !== undefined && q.priceUsdPerL !== undefined && q.litres && q.priceUsdPerL < std - 1e-9) add("below the standard fee", false, `USD ${discountOf(std, q.priceUsdPerL, q.litres).toFixed(2)} below the standard price: it comes straight off EBITDA and is yours to approve`, false); }
   add("price confirmed by a supplier today", !!row && !row.stale, "the sheet row is not confirmed today", false);
   const text = q.requestText ?? "";
   if (text) {
@@ -190,7 +188,7 @@ export function negotiate(id: string, ask: number, o: Origin, now = new Date()):
   if (!(ask > 0)) return { ok: false, error: "the customer's price is not a number" };
   if (q.status === "sent" || q.status === "expired") { const r = draftQuote({ id }, o, now); if (!r.ok) return r; q = r.quote; } // a new version for the owner to approve
   if (q.status !== "pending_owner" || q.priceUsdPerL === undefined || !q.airport) return { ok: false, error: "this quote has no price to negotiate yet" };
-  const std = q.standardUsdPerL ?? q.priceUsdPerL, floor = Math.max(floorFor(q.airport, now), c3(lowestByBudget(std, q.litres ?? 0, now))), cur = q.priceUsdPerL, max = getSettings().pricing.maxCounters, round = (q.counters ?? 0) + 1;
+  const floor = floorFor(q.airport, now, q.validUntil), cur = q.priceUsdPerL, max = getSettings().pricing.maxCounters, round = (q.counters ?? 0) + 1;
   const s = st(), x = s.quotes.find((y) => y.id === q!.id)!;
   let decision: "counter" | "accept" | "hold", offer = cur;
   if (ask >= cur) decision = "accept";
