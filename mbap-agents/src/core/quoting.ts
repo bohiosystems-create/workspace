@@ -9,7 +9,7 @@ import { isSuppressed, ownerMailbox } from "./outreach.js";
 import { sendWhatsAppText, waConfigured, digits } from "./whatsapp.js";
 import { isOwnerNumber } from "./lines.js";
 import { currentSheet, priceFor } from "./dailyPrice.js";
-import { discountOf, maxBuy, floorInForce, standardMarkup, floorMarkup, feeLift } from "./pricingModel.js";
+import { discountOf, maxBuy, floorInForce, standardMarkup, floorMarkup, feeLift, liftLost } from "./pricingModel.js";
 import { addTask } from "./procurement.js";
 import { findTank } from "../data/aircraft.js";
 import { customers } from "../data/store.js";
@@ -63,7 +63,7 @@ export function validFor(q: { upliftDate?: string }, row: { validThrough?: strin
   return { until, flags };
 }
 /** The floor for an airport on a day: its landed cost + the lower of the floor in force and that day's fee. */
-const floorFor = (icao?: string, now = new Date(), date?: string) => { const r = icao ? priceFor(icao, now) : null; return r ? c3(r.costUsdPerL + floorMarkup(date ?? now)) : PRICING.buyCost + 0.001; };
+const floorFor = (icao?: string, now = new Date(), date?: string) => { const r = icao ? priceFor(icao, now) : null; return r ? c3(r.costUsdPerL + floorMarkup(date ?? now, now)) : PRICING.buyCost + 0.001; };
 const floorOf = (q: { airport?: string; strategic?: boolean; validUntil?: string }, now = new Date()) => q.strategic ? ((q.airport ? priceFor(q.airport, now)?.absoluteFloorUsdPerL : undefined) ?? PRICING.buyCost + 0.0006) : floorFor(q.airport, now, q.validUntil);
 
 /** Quotes past their validity are expired when read. */
@@ -117,7 +117,7 @@ export function draftQuote(i: DraftInput, o: Origin, now = new Date()): { ok: tr
       const row = priceFor(ap, now);
       if (!row) q.flags.push(`no price for ${ap} today (the CFO sheet has no row): set the price yourself or decline`);
       else {
-        { const v = validFor(q, row, now); q.validUntil = v.until; q.flags.push(...v.flags); q.priceUsdPerL = q.standardUsdPerL = row.overridden ? row.sellUsdPerL : c3(row.costUsdPerL + standardMarkup(v.until)); q.totalUsd = +(q.priceUsdPerL * q.litres!).toFixed(2); if (!row.overridden && feeLift(v.until) > 0) q.flags.push(`fee lift: ${feeLift(v.until).toFixed(4)}/L is added to every quote this year because litres sold are behind plan`); }
+        { const v = validFor(q, row, now); q.validUntil = v.until; q.flags.push(...v.flags); q.priceUsdPerL = q.standardUsdPerL = row.overridden ? row.sellUsdPerL : c3(row.costUsdPerL + standardMarkup(v.until, now)); q.totalUsd = +(q.priceUsdPerL * q.litres!).toFixed(2); if (!row.overridden && feeLift(v.until, now) > 0) { const lost = liftLost(v.until, now); q.flags.push(lost > 0 ? `fee capped at ${getSettings().pricing.feeCapUsdPerL}/L: ${lost.toFixed(4)}/L of the volume-shortfall lift is not charged, the year will miss its plan` : `fee lift: ${feeLift(v.until, now).toFixed(4)}/L is added to every quote this year because litres sold are behind plan`); } }
         if (row.stale) q.flags.push(`the price for ${ap} was not confirmed by a supplier today${row.note ? ` (${row.note})` : ""}: check it`);
       }
       const min = airportCfg(ap)?.minLitres; if (min && q.litres! < min) q.flags.push(`below the ${min.toLocaleString("en-US")} L minimum for ${ap}`);

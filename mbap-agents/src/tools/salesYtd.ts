@@ -4,12 +4,13 @@ import { ctx, NOT_FOR_CUSTOMERS } from "../core/context.js";
 import * as PM from "../core/pricingModel.js";
 import { getSettings, saveSettings } from "../core/settings.js";
 import { findTank, setTank, tanks } from "../data/aircraft.js";
+import { volumeStatus, volumeText } from "../core/volumeWatch.js";
 import { audit } from "../core/audit.js";
 
 const kind = () => ctx()?.session.actor.kind ?? "external";
 export const salesYtdTool = betaZodTool({
-  name: "sales_ytd", description: "Year-to-date sales for the daily report: revenue and litres from sales whose payment was PROVEN (bank statement or airport card receipt), sales confirmed but not yet paid, the fee lift, the EBITDA given up on quotes below the standard fee, and the floor in force. Read-only.",
-  inputSchema: z.object({}), run: async () => (kind() === "external" ? NOT_FOR_CUSTOMERS : JSON.stringify(PM.salesYtd())),
+  name: "sales_ytd", description: "Year-to-date sales for the daily report, with ACTUAL VS BUDGET (litres sold against the daily budget, run-rate, projected year, fee lift and whether the cap swallows it): revenue and litres from sales whose payment was PROVEN (bank statement or airport card receipt), sales confirmed but not yet paid, the fee lift, the EBITDA given up on quotes below the standard fee, and the floor in force. Read-only.",
+  inputSchema: z.object({}), run: async () => (kind() === "external" ? NOT_FOR_CUSTOMERS : JSON.stringify({ ...PM.salesYtd(), actualVsBudget: volumeStatus(), summary: volumeText() })),
 });
 export const logPaymentProofTool = betaZodTool({
   name: "log_payment_proof", description: "Log that a sale was PAID, only when a bank statement line or the airport's card receipt (email or WhatsApp, any format) shows it. Never on a client's word. Needs the quote id, what the proof is, and the amount received in USD. Only then does revenue and litres sold count.",
