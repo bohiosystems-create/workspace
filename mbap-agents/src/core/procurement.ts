@@ -93,7 +93,7 @@ export function currentPrice(item: Item, airport?: string): { usdPerLitre: numbe
 
 // ---------------------------------------------------------------- quotes
 export const listQuotes = (f: { supplierId?: string; item?: Item; status?: Quote["status"] } = {}) => st().quotes.filter((q) => (!f.supplierId || q.supplierId === f.supplierId) && (!f.item || q.item === f.item) && (!f.status || q.status === f.status));
-export const quoteIsLive = (q: Quote, now = new Date()) => q.status === "open" && (q.validUntil ? q.validUntil >= day(now) : daysBetween(q.receivedDate, day(now)) <= 45);
+export const quoteIsLive = (q: Quote, now = new Date()) => q.status === "open" && (q.validUntil ? q.validUntil >= day(now) : daysBetween(q.receivedDate, day(now)) <= 7);
 export interface QuoteInput { supplierId: string; item: Item; airport?: string; value: number; unit: "USD/L" | "USD/gal" | "USD/bbl" | "USD/MT"; currency?: string; receivedDate: string; validUntil?: string; terms?: string; source: Quote["source"]; sourceUrl?: string }
 
 export async function recordQuote(i: QuoteInput, actor: Session["actor"]["kind"], now = new Date()): Promise<{ ok: true; id: string; usdPerLitre: number; duplicate?: boolean; vsCurrent: { current: number; diff: number; pct: number } | null; escalated?: string } | { ok: false; error: string }> {

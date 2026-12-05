@@ -41,7 +41,7 @@ export function computeDailyPrices(now = new Date(), opts: { publish?: boolean }
     const a = getAirport(x.icao); if (!a) return [];
     const allIn = itemCost("all_in", a.icao, now), fuel = allIn ?? itemCost("fuel", a.icao, now), depot = allIn ? null : itemCost("depot", a.icao, now), log = allIn ? null : itemCost("logistics", a.icao, now);
     if (!fuel || (!allIn && !depot)) { flags.push(`${a.icao}: no cost data for ${!fuel ? "fuel" : "depot"}`); return []; }
-    const cost = +(fuel.usd + (depot?.usd ?? 0) + (log?.usd ?? 0)).toFixed(4), parts = [fuel, ...(depot ? [depot] : []), ...(log ? [log] : [])];
+    const cost = +(fuel.usd + (depot?.usd ?? 0) + (log?.usd ?? 0) + p.overheadUsdPerL).toFixed(4), parts = [fuel, ...(depot ? [depot] : []), ...(log ? [log] : [])];
     const evidence = fuel.date, fresh = !!evidence && days(evidence, today) <= p.quoteMaxAgeDays;
     const fee = Math.min(p.feeRate * cost, capFor(now)), floorFee = floorInForce(now).floorUsdPerL;
     let sell = r3(cost + fee), floor = r3(cost + floorFee); const absFloor = +(cost + p.absoluteFloorUsdPerL).toFixed(4);

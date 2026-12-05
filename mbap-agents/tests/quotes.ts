@@ -179,7 +179,7 @@ process.env.OPENROUTER_API_KEY = "k"; for (const id of ["cfo", "sdr-ae"] as cons
   const z = DP.computeDailyPrices(NOW).rows.find((r) => r.icao === "FZAA")!;
   assert.deepEqual([z.costUsdPerL, z.sellUsdPerL, z.floorUsdPerL, z.absoluteFloorUsdPerL, z.validThrough], [0.9, 0.936, 0.914, 0.9006, "2026-12-18"], "0.9 + min(4% = 0.036, 0.045); floor fee 195,500 / 15,000,000 = 0.01303; absolute floor + 0.0006");
   { const PM = await import("../src/core/pricingModel.js"); const fl = (start: string) => { S.pricing.salesStart = start; return DP.computeDailyPrices(NOW).rows.find((r) => r.icao === "FZAA")!.floorUsdPerL; };
-    assert.equal(fl("2025-12-01"), 0.903, "year 2: 0.9 + 100,000 / 45M + 0.000768"); assert.equal(fl("2024-12-01"), 0.903, "year 3: 0.9 + 127,250 / 100M + 0.000841"); S.pricing.salesStart = "2026-07-01";
+    assert.equal(fl("2025-12-01"), 0.907, "year 2: 0.9 + 250,000 / 45M + 0.000817"); assert.equal(fl("2024-12-01"), 0.906, "year 3: 0.9 + 427,250 / 100M + 0.000841"); S.pricing.salesStart = "2026-07-01";
     near(PM.floorInForce(NOW).floorUsdPerL, 0.013146, 1e-6);
     const keep = S.pricing.actualLitres.slice(); S.pricing.actualLitres = [1_000_000, ...Array(11).fill(null)]; const b = PM.floorInForce(NOW); near(b.projectedLitres, 10_000_000, 1); near(b.floorUsdPerL, 0.019363, 1e-6); assert.ok(DP.computeDailyPrices(NOW).rows.find((r) => r.icao === "FZAA")!.floorUsdPerL > 0.919, "the floor rises when the year runs behind plan");
     S.pricing.actualLitres = [2_000_000, ...Array(11).fill(null)]; near(PM.floorInForce(NOW).floorUsdPerL, 0.013146, 1e-6); S.pricing.actualLitres = keep; // ahead of plan never lowers it

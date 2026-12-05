@@ -4,15 +4,15 @@ import { getSettings } from "./settings.js";
 /**
  * The company model's pricing rules (model 14), in code:
  *  - the fee cap falls in a straight line over the 12 quarters of trading, from feeCapUsdPerL to capEndUsdPerL
- *  - the floor in force: fixed overhead net of tender fees / projected litres of the year + AI cost + credit insurance per litre.
+ *  - the floor in force: fixed overhead (no tender fees in the plan) / projected litres of the year + AI cost + credit insurance per litre.
  *    Projected litres = litres sold so far + remaining plan x run-rate (sold / plan, at most 100%). Never below the plan floor.
  *  - the launch discount budget: model 14's "EBITDA given back", earned per litre sold in the quarter, capped per quarter.
  *    Unused budget carries within the year; a discount taken before it is earned (year 1 Q1) is charged to the next quarter.
  */
 export const PLAN_LITRES_Q = [1.5e6, 3e6, 4.5e6, 6e6, 9e6, 10.5e6, 12e6, 13.5e6, 21e6, 24e6, 26e6, 29e6];
-export const BUDGET_CAP_Q = [0, 35271, 72737, 95090, 102523, 125183, 162038, 180464, 305284, 355714, 392152, 438609];
-/** per year: fixed overhead net of tender fees, and AI cost + credit insurance per litre (from the model engine) */
-export const FIXED_NET = [186500, 100000, 127250], PER_LITRE = [0.0007128, 0.0007679, 0.000841];
+export const BUDGET_CAP_Q = [0, 35271, 72737, 95090, 83773, 106433, 143288, 161714, 236741, 282937, 317575, 360132];
+/** per year: fixed overhead (no tender fees in the plan), and AI cost + credit insurance per litre (from the model engine) */
+export const FIXED_NET = [186500, 250000, 427250], PER_LITRE = [0.0007128, 0.0008171, 0.000841];
 
 const day = (d: Date) => d.toISOString().slice(0, 10);
 /** 0..11: the business quarter of a date. Before sales start it is quarter 0. */
