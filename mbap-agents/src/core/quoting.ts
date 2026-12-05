@@ -11,6 +11,8 @@ import { isOwnerNumber } from "./lines.js";
 import { currentSheet, priceFor } from "./dailyPrice.js";
 import { discountOf, maxBuy, floorInForce, standardMarkup, floorMarkup, feeLift, liftLost } from "./pricingModel.js";
 import { addTask } from "./procurement.js";
+import { ceilingFor } from "../data/ceilings.js";
+import { densityAt, litresFromMass, LB_PER_KG } from "../data/density.js";
 import { findTank } from "../data/aircraft.js";
 import { customers } from "../data/store.js";
 import { getAirport } from "../data/airports.js";
@@ -33,6 +35,7 @@ export interface Contact { name?: string; company?: string; email?: string; phon
 export interface Quote {
   id: string; created: string; updated: string; status: QStatus; channel: "email" | "whatsapp" | "panel" | "instinct"; contact: Contact;
   airport?: string; airportName?: string; product: string; litres?: number; upliftDate?: string; aircraft?: string; request: string; requestedPrice?: number;
+  /** regulated ceiling in force at the airport when quoted */ ceilingUsdPerL?: number; tooLowForCeiling?: boolean; /** the client asked in kg or lb: weight shown on the quote only then, and only with the supplier density */ asked?: { mass: number; unit: "kg" | "lb"; kgPerL: number };
   priceUsdPerL?: number; /** the CFO sheet price when the quote was drafted: a lower price is a discount charged to the launch budget */ standardUsdPerL?: number; /** what the client pays now, told by the owner */ clientPriceUsdPerL?: number; totalUsd?: number; /** the owner took this quote to the absolute floor on purpose */ strategic?: boolean; validUntil?: string; flags: string[]; missing: string[]; mailbox?: string; threadSubject?: string;
   revisionOf?: string; edited?: boolean; sent?: { at: string; by: "owner" | "auto"; via: string }; decided?: { at: string; note?: string }; infoRequests: number; ownerNotified?: boolean; emailCode?: string; counters?: number; requestText?: string; dueBy?: string; prepared?: { by: string; sheetDate: string; at: string }; checks?: Check[]; review?: { by: string; ok: boolean; issues: string[]; at: string }; chases?: number; declinedSent?: boolean; confirmed?: { at: string; jobId: string };
 }
@@ -74,7 +77,7 @@ export function attachRequest(id: string, text: string, now = new Date()) { cons
 export const getQuote = (id: string): Quote | undefined => st().quotes.find((q) => q.id === id);
 export const openQuotesFor = (c: { email?: string; phone?: string }): Quote[] => st().quotes.filter((q) => ["needs_info", "pending_owner", "sent"].includes(q.status) && ((c.email && q.contact.email?.toLowerCase() === c.email.toLowerCase()) || (c.phone && q.contact.phone && digits(q.contact.phone) === digits(c.phone))));
 
-export interface DraftInput { id?: string; airport?: string; litres?: number; product?: string; upliftDate?: string; aircraft?: string; company?: string; contactName?: string; requestSummary?: string; requestedPriceUsdPerL?: number; /** the client wants a full tank of this aircraft: litres come from the tank table when none were given */ fullTank?: boolean }
+export interface DraftInput { id?: string; airport?: string; litres?: number; product?: string; upliftDate?: string; aircraft?: string; company?: string; contactName?: string; requestSummary?: string; requestedPriceUsdPerL?: number; /** the client wants a full tank of this aircraft: litres come from the tank table when none were given */ fullTank?: boolean; /** the client asked for the quantity in kg or lb */ mass?: number; massUnit?: "kg" | "lb" }
 export interface Origin { channel: Quote["channel"]; email?: string; phone?: string; mailbox?: string; subject?: string }
 
 /** Build or update a quotation draft. The price is the code's, never the agent's. */
@@ -98,10 +101,14 @@ export function draftQuote(i: DraftInput, o: Origin, now = new Date()): { ok: tr
   if (i.litres !== undefined) q.litres = Number.isFinite(i.litres) && i.litres > 0 && i.litres <= 5_000_000 ? Math.round(i.litres) : undefined;
   let tankFlag = "";
   if (i.fullTank && !(i.litres && i.litres > 0)) { const t = findTank(clean(i.aircraft, 60) ?? q.aircraft ?? ""); if (t) { q.litres = t.litres; tankFlag = `full tank of ${t.name}: ${t.litres.toLocaleString("en-US")} L (${t.usg.toLocaleString("en-US")} US gal)${t.approx ? ", capacity approximate" : ""}`; } }
+  if (i.mass && i.mass > 0 && i.massUnit && !(i.litres && i.litres > 0)) { const d = q.airport ? densityAt(q.airport) : undefined;
+    if (d) { q.litres = litresFromMass(i.mass, i.massUnit, d.kgPerL); q.asked = { mass: i.mass, unit: i.massUnit, kgPerL: d.kgPerL }; tankFlag += `${tankFlag ? "; " : ""}quantity asked in ${i.massUnit}: ${i.mass.toLocaleString("en-US")} ${i.massUnit} at ${d.kgPerL} kg/L (${d.source}, ${d.at}) = ${q.litres.toLocaleString("en-US")} L`; }
+    else { q.litres = undefined; q.asked = undefined; tankFlag += `${tankFlag ? "; " : ""}the client asked in ${i.massUnit} and we have no supplier density for ${q.airport ?? "the airport"}: ask the supplier for its density, nothing is quoted by weight until then`; if (q.airport) void addTask({ kind: "decision", title: `Ask the supplier at ${q.airport} for its Jet A-1 density (${q.id})`, details: `The client asked for ${i.mass} ${i.massUnit}. Without the supplier's density we cannot convert to litres or quote by weight. Record it with record_density.`, urgency: "high" }).catch(() => undefined); } }
   q.product = clean(i.product, 40) ?? q.product; q.upliftDate = clean(i.upliftDate, 40) ?? q.upliftDate; q.aircraft = clean(i.aircraft, 60) ?? q.aircraft;
   q.request = clean(i.requestSummary, 400) ?? q.request; if (i.requestedPriceUsdPerL && i.requestedPriceUsdPerL > 0) q.requestedPrice = +i.requestedPriceUsdPerL.toFixed(4);
   q.flags = [...new Set(q.flags.filter((f) => f.startsWith("airport \"")))]; // everything else is recomputed below
   if (tankFlag) q.flags.push(tankFlag);
+  { const t = q.aircraft && q.litres ? findTank(q.aircraft) : null; if (t && q.litres! > t.litres * 1.02) q.flags.push(`${q.litres!.toLocaleString("en-US")} L is more than a full tank of ${t.name} (${t.litres.toLocaleString("en-US")} L): check the quantity or the aircraft`); }
   if (!isJetA1(q.product)) { // not a product we sell: declined politely, no price, no supplier asked
     q.status = "declined"; q.missing = []; q.priceUsdPerL = q.totalUsd = q.validUntil = undefined; q.checks = undefined; q.review = undefined; q.updated = now.toISOString(); q.decided = { at: now.toISOString(), note: `product "${clean(q.product, 40)}" is not sold` };
     q.flags.push(`product requested is "${clean(q.product, 40)}": m.b.a.p. sells Jet A-1 only, the customer is told`); if (isNew) s.quotes.push(q); save(s); audit({ type: "quote_product_declined", id: q.id, product: q.product }); return { ok: true, quote: q };
@@ -118,6 +125,11 @@ export function draftQuote(i: DraftInput, o: Origin, now = new Date()): { ok: tr
       if (!row) q.flags.push(`no price for ${ap} today (the CFO sheet has no row): set the price yourself or decline`);
       else {
         { const v = validFor(q, row, now); q.validUntil = v.until; q.flags.push(...v.flags); q.priceUsdPerL = q.standardUsdPerL = row.overridden ? row.sellUsdPerL : c3(row.costUsdPerL + standardMarkup(v.until, now)); q.totalUsd = +(q.priceUsdPerL * q.litres!).toFixed(2); if (!row.overridden && feeLift(v.until, now) > 0) { const lost = liftLost(v.until, now); q.flags.push(lost > 0 ? `fee capped at ${getSettings().pricing.feeCapUsdPerL}/L: ${lost.toFixed(4)}/L of the volume-shortfall lift is not charged, the year will miss its plan` : `fee lift: ${feeLift(v.until, now).toFixed(4)}/L is added to every quote this year because litres sold are behind plan`); } }
+        { const ce = ceilingFor(ap); if (ce && !row.overridden && q.priceUsdPerL !== undefined) {
+            const down = (x: number) => Math.floor(x * 1000 + 1e-9) / 1000, margin = +(ce.usdPerL - row.costUsdPerL).toFixed(4), budget = standardMarkup(q.validUntil!, now);
+            if (ce.binding) { q.ceilingUsdPerL = ce.usdPerL; if (q.priceUsdPerL > ce.usdPerL) { const was = q.priceUsdPerL; q.priceUsdPerL = down(ce.usdPerL); q.totalUsd = +(q.priceUsdPerL * q.litres!).toFixed(2); q.flags.push(`regulated ceiling at ${ap}: ${ce.usdPerL.toFixed(4)}/L (${ce.note}). The price is cut from ${was} to ${q.priceUsdPerL}/L`); } }
+            else if (q.priceUsdPerL > ce.usdPerL) q.flags.push(`advisory band at ${ap}: ${ce.usdPerL.toFixed(4)}/L (${ce.note}). Not binding, our price is ${q.priceUsdPerL}/L`);
+            if (ce.binding && margin < budget - 1e-9) { const m = `UNECONOMICAL under the regulated ceiling at ${ap}: ceiling ${ce.usdPerL.toFixed(4)}/L less supplier cost ${row.costUsdPerL}/L leaves a fee of ${margin}/L against the budgeted ${budget.toFixed(4)}/L (volume-shortfall lift included, within the cap).${margin <= 0.0006 ? " That is at or below the absolute floor: do not quote." : ""} Quote it only if you decide to.`; q.flags.push(m); q.tooLowForCeiling = true; } } }
         if (row.stale) q.flags.push(`the price for ${ap} was not confirmed by a supplier today${row.note ? ` (${row.note})` : ""}: check it`);
       }
       const min = airportCfg(ap)?.minLitres; if (min && q.litres! < min) q.flags.push(`below the ${min.toLocaleString("en-US")} L minimum for ${ap}`);
@@ -146,7 +158,8 @@ export function verifyQuote(q: Quote, now = new Date()): Check[] {
   const row = q.airport ? priceFor(q.airport, now) : null, fl = floorOf(q, now), served = !!q.airport && isServed(q.airport);
   add("airport is one MBAP serves", served, `${q.airport ?? "none"} is not on the list`, true);
   add("price present and above the floor", q.priceUsdPerL !== undefined && q.priceUsdPerL >= fl && q.priceUsdPerL > PRICING.buyCost - 0.5, `price ${q.priceUsdPerL ?? "missing"} against a floor of ${fl.toFixed(3)}`, true);
-  add("price follows the CFO sheet", !row || q.priceUsdPerL === undefined || q.priceUsdPerL === (q.standardUsdPerL ?? row.sellUsdPerL) || (!!(q.edited || q.counters) && q.priceUsdPerL <= row.sellUsdPerL * 1.5), `quoted ${q.priceUsdPerL} but the sheet says ${row?.sellUsdPerL}: not edited by the owner or negotiated`, true);
+  add("within the regulated ceiling", q.ceilingUsdPerL === undefined || q.priceUsdPerL === undefined || q.priceUsdPerL <= q.ceilingUsdPerL + 1e-9, `quoted ${q.priceUsdPerL} but the regulated ceiling is ${q.ceilingUsdPerL}/L`, true);
+  add("price follows the CFO sheet", !row || q.priceUsdPerL === undefined || q.priceUsdPerL === (q.standardUsdPerL ?? row.sellUsdPerL) || (q.ceilingUsdPerL !== undefined && q.priceUsdPerL === Math.floor(q.ceilingUsdPerL * 1000 + 1e-9) / 1000) || (!!(q.edited || q.counters) && q.priceUsdPerL <= row.sellUsdPerL * 1.5), `quoted ${q.priceUsdPerL} but the sheet says ${row?.sellUsdPerL}: not edited by the owner or negotiated`, true);
   add("total equals price x litres", q.priceUsdPerL !== undefined && !!q.litres && Math.abs((q.totalUsd ?? -1) - q.priceUsdPerL * q.litres) < 0.011, `total ${q.totalUsd} against ${q.priceUsdPerL} x ${q.litres}`, true);
   add("validity runs forward", !!q.validUntil && q.validUntil >= day(now), `valid until ${q.validUntil ?? "nothing"}`, true);
   add("template complete", templateMissing().length === 0, `missing: ${templateMissing().join(", ")}`, true);
@@ -233,9 +246,9 @@ export function renderQuote(q: Quote, now = new Date()): { subject: string; body
   const rows = [
     ["Quotation", q.id + (q.revisionOf ? ` (replaces ${q.revisionOf})` : "")], ["Date", day(now)], ["Valid until", q.validUntil ?? TBC],
     ["Customer", [q.contact.company, q.contact.name].filter(Boolean).join(", ") || "-"], ["Product", /jet\s*a-?1/i.test(q.product) ? `Jet A-1 (${t(tp.productSpec)})` : q.product],
-    ["Airport", q.airport ? `${q.airportName} (${q.airport}${getAirport(q.airport)?.iata ? " / " + getAirport(q.airport)!.iata : ""})` : TBC], ["Quantity", q.litres ? `${q.litres.toLocaleString("en-US")} litres (${Math.round(q.litres / GAL_L).toLocaleString("en-US")} US gallons)` : TBC],
+    ["Airport", q.airport ? `${q.airportName} (${q.airport}${getAirport(q.airport)?.iata ? " / " + getAirport(q.airport)!.iata : ""})` : TBC], ["Quantity", q.litres ? `${q.litres.toLocaleString("en-US")} litres (${Math.round(q.litres / GAL_L).toLocaleString("en-US")} US gallons)${q.asked ? `, ${q.asked.mass.toLocaleString("en-US")} ${q.asked.unit} at ${q.asked.kgPerL} kg/L` : ""}` : TBC], ["Invoicing", "On the metered volume on the fuel delivery ticket; the quantity above is an estimate"],
     ...(q.upliftDate ? [["Uplift", q.upliftDate]] : []), ...(q.aircraft ? [["Aircraft", q.aircraft]] : []),
-    ["Price", q.priceUsdPerL !== undefined ? `USD ${money(q.priceUsdPerL)} per litre (USD ${money(q.priceUsdPerL * GAL_L)} per US gallon)` : TBC], ["Total", q.totalUsd !== undefined ? `USD ${money(q.totalUsd, 2)}` : TBC],
+    ["Price", q.priceUsdPerL !== undefined ? `USD ${money(q.priceUsdPerL)} per litre (USD ${money(q.priceUsdPerL * GAL_L)} per US gallon)${q.asked ? `, USD ${money(q.asked.unit === "kg" ? q.priceUsdPerL / q.asked.kgPerL : q.priceUsdPerL / q.asked.kgPerL / LB_PER_KG)} per ${q.asked.unit}` : ""}` : TBC], ["Total", q.totalUsd !== undefined ? `USD ${money(q.totalUsd, 2)}` : TBC],
   ];
   const w = Math.max(...rows.map((r) => r[0].length)) + 2;
   const body = [

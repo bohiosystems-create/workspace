@@ -282,4 +282,21 @@ process.env.OPENROUTER_API_KEY = "k"; for (const id of ["cfo", "sdr-ae"] as cons
   const sy = JSON.parse(await tool((await import("../src/tools/salesYtd.js")).salesTools[0], {})); assert.ok(typeof sy.actualVsBudget.plannedToDate === "number" && sy.summary.includes("daily budget"), "the CFO daily report carries actual vs budget");
   S.pricing.actualLitres = keep;
 }
+{
+  // regulated ceilings, kg/lb with supplier density, metered-volume wording, tank plausibility
+  const CE = await import("../src/data/ceilings.js"), DN = await import("../src/data/density.js");
+  assert.match(CE.setCeiling("FZAA", 0.912), /saved/); const cq = draft({ airport: "FZAA", litres: 5000, upliftDate: "2026-12-17", company: "Ceil Air", aircraft: "Citation CJ3+" }, { channel: "email", email: "c@ceil.example", subject: "c" }).quote;
+  assert.equal(cq.ceilingUsdPerL, 0.912); assert.equal(cq.priceUsdPerL, 0.912, "0.9 + 0.0145 = 0.9145 is cut to the ceiling 0.912");
+  assert.match(cq.flags.join("|"), /regulated ceiling at FZAA/); assert.match(cq.flags.join("|"), /UNECONOMICAL.*fee of 0\.012\/L against the budgeted 0\.0145/); assert.match(cq.flags.join("|"), /more than a full tank of Citation CJ3\+ \(2,661 L\)/);
+  assert.equal(cq.checks!.find((c: any) => c.id === "within the regulated ceiling")!.ok, true);
+  assert.match(Q.renderQuote(cq, NOW).body, /Invoicing\s+On the metered volume/);
+  assert.match(CE.setCeiling("FZAA", 1.2), /saved/); assert.equal(CE.ceilingFor("FZAA")!.usdPerL, 1.2); assert.match(CE.removeCeiling("FZAA"), /no ceiling/); assert.equal(CE.ceilingFor("FZAA"), undefined); assert.equal(CE.ceilingFor("FTTJ")!.usdPerL, 1.0175, "N'Djamena preloaded");
+  assert.equal(CE.ceilingFor("DNMM")!.binding, false, "Nigeria is advisory");
+  // weight: refused without the supplier density, converted with it
+  const kq = draft({ airport: "FZAA", mass: 4000, massUnit: "kg", company: "Kilo Air" }, { channel: "email", email: "k@kilo.example", subject: "k" }).quote; assert.equal(kq.litres, undefined); assert.match(kq.flags.join("|"), /no supplier density for FZAA/);
+  assert.match(DN.recordDensity("FZAA", 8.0, "Supplier A"), /REFUSED/); assert.match(DN.recordDensity("FZAA", 0.8, "Supplier A", NOW), /saved/);
+  const k2 = draft({ airport: "FZAA", mass: 4000, massUnit: "kg", company: "Kilo Air 2" }, { channel: "email", email: "k2@kilo.example", subject: "k2" }).quote; assert.equal(k2.litres, 5000, "4000 kg / 0.8"); assert.match(Q.renderQuote(k2, NOW).body, /4,000 kg at 0\.8 kg\/L/);
+  const k3 = draft({ airport: "FZAA", mass: 8000, massUnit: "lb", company: "Pound Air" }, { channel: "email", email: "k3@kilo.example", subject: "k3" }).quote; assert.equal(k3.litres, Math.round(8000 * 0.45359237 / 0.8), "lb x 0.45359237 / density"); assert.match(Q.renderQuote(k3, NOW).body, /per lb/);
+  const lq = draft({ airport: "FZAA", litres: 5000, company: "Litre Air" }, { channel: "email", email: "l2@air.example", subject: "l2" }).quote; assert.doesNotMatch(Q.renderQuote(lq, NOW).body, /per kg|per lb/, "weight shown only when the client asked");
+}
 console.log("quotes ok"); process.exit(0);
