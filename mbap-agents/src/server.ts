@@ -6,7 +6,8 @@ import { dirname, join } from "node:path";
 import { agents } from "./agents/index.js";
 import { attachFullEnrich, fullenrichStatus } from "./core/fullenrich.js";
 import { getSession } from "./core/sessions.js";
-import { handleWhatsApp } from "./core/inbound.js";
+import { handleWhatsApp, handleSms } from "./core/inbound.js";
+import { verifyTwilio, parseTwilio } from "./core/twilio.js";
 import { listDrafts, resolveDraft } from "./core/outreach.js";
 import { insights, allMemory } from "./core/memory.js";
 import { runCareIfDue } from "./core/careJobs.js";
@@ -87,9 +88,15 @@ createServer(async (req, res) => {
         const raw = await readBody(req, 2_000_000);
         if (!verifySignature(raw, String(req.headers["x-hub-signature-256"] ?? ""))) return json(res, 401, { error: "bad signature" });
         res.writeHead(200); res.end("ok"); // answer Meta immediately, process after
-        for (const m of parseInbound(JSON.parse(raw.toString()))) void handleWhatsApp(m.from, m.text, m.id, { phoneId: m.phoneId, mediaId: m.mediaId }).catch((e) => console.error("whatsapp inbound:", e));
+        for (const m of parseInbound(JSON.parse(raw.toString()))) void handleWhatsApp(m.from, m.text, m.id, { phoneId: m.phoneId, mediaId: m.mediaId, file: m.file }).catch((e) => console.error("whatsapp inbound:", e));
         return;
       }
+    }
+    if (path === "/webhooks/twilio" && req.method === "POST") { // Twilio SMS: public URL, every POST must carry a valid X-Twilio-Signature
+      const raw = (await readBody(req, 200_000)).toString(), params = Object.fromEntries(new URLSearchParams(raw)) as Record<string, string>, base = (process.env.PUBLIC_URL ?? "").replace(/\/$/, "");
+      if (!verifyTwilio(`${base}/webhooks/twilio`, params, String(req.headers["x-twilio-signature"] ?? ""))) return json(res, 401, { error: "bad signature" });
+      res.writeHead(200, { "content-type": "text/xml" }); res.end("<Response/>"); const m = parseTwilio(params);
+      if (m) void handleSms(m.from, m.text, m.id).catch((e) => console.error("sms inbound:", e)); return;
     }
     if (path.startsWith("/api/v1/")) { // Instinct: its own key, never the panel token
       if (!apiEnabled()) return json(res, 404, { error: "not enabled" }); if (!authOk(String(req.headers.authorization ?? ""))) return json(res, 401, { error: "unauthorized" });
@@ -402,4 +409,4 @@ createServer(async (req, res) => {
     }
     json(res, 404, { error: "not found" });
   } catch (e) { console.error(e); json(res, 500, { error: String((e as Error).message ?? e).slice(0, 300) }); }
-}).listen(Number(process.env.PORT ?? 8787), () => { console.log("MBAP control panel on :" + (process.env.PORT ?? 8787)); startScheduler(); void attachFullEnrich(agents); });
+}).listen(Number(process.env.PORT ?? 8787), () => { console.log("MBAP control panel on :" + (process.env.PORT ?? 8787)); startScheduler(); void attachFullEnrich(agents, ["sdr-ae", "procurement"]); });

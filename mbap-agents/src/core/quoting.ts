@@ -11,6 +11,11 @@ import { isOwnerNumber } from "./lines.js";
 import { currentSheet, priceFor } from "./dailyPrice.js";
 import { discountOf, maxBuy, floorInForce, standardMarkup, floorMarkup, feeLift, liftLost } from "./pricingModel.js";
 import { addTask } from "./procurement.js";
+import { localDay } from "../data/tz.js";
+import { chasesPaused } from "./pause.js";
+import { callOwner } from "./twilio.js";
+import { awayVerdict, countAway } from "./away.js";
+import { sendSms } from "./twilio.js";
 import { ceilingFor } from "../data/ceilings.js";
 import { densityAt, litresFromMass, LB_PER_KG } from "../data/density.js";
 import { findTank } from "../data/aircraft.js";
@@ -33,11 +38,11 @@ export const isJetA1 = (product?: string) => !product || !product.trim() || /^(j
 export type QStatus = "needs_info" | "pending_owner" | "sent" | "declined" | "expired";
 export interface Contact { name?: string; company?: string; email?: string; phone?: string }
 export interface Quote {
-  id: string; created: string; updated: string; status: QStatus; channel: "email" | "whatsapp" | "panel" | "instinct"; contact: Contact;
+  id: string; created: string; updated: string; status: QStatus; channel: "email" | "whatsapp" | "sms" | "panel" | "instinct"; contact: Contact;
   airport?: string; airportName?: string; product: string; litres?: number; upliftDate?: string; aircraft?: string; request: string; requestedPrice?: number;
   /** regulated ceiling in force at the airport when quoted */ ceilingUsdPerL?: number; ceilingAdvisoryUsdPerL?: number; tooLowForCeiling?: boolean; /** the client asked in kg or lb: weight shown on the quote only then, and only with the supplier density */ asked?: { mass: number; unit: "kg" | "lb"; kgPerL: number };
   priceUsdPerL?: number; /** the CFO sheet price when the quote was drafted: a lower price is a discount charged to the launch budget */ standardUsdPerL?: number; /** what the client pays now, told by the owner */ clientPriceUsdPerL?: number; totalUsd?: number; /** the owner took this quote to the absolute floor on purpose */ strategic?: boolean; validUntil?: string; flags: string[]; missing: string[]; mailbox?: string; threadSubject?: string;
-  revisionOf?: string; edited?: boolean; sent?: { at: string; by: "owner" | "auto"; via: string }; decided?: { at: string; note?: string }; infoRequests: number; ownerNotified?: boolean; emailCode?: string; counters?: number; requestText?: string; dueBy?: string; prepared?: { by: string; sheetDate: string; at: string }; checks?: Check[]; review?: { by: string; ok: boolean; issues: string[]; at: string }; chases?: number; declinedSent?: boolean; confirmed?: { at: string; jobId: string };
+  revisionOf?: string; edited?: boolean; sent?: { at: string; by: "owner" | "auto"; via: string }; decided?: { at: string; note?: string }; infoRequests: number; ownerNotified?: boolean; emailCode?: string; counters?: number; requestText?: string; dueBy?: string; prepared?: { by: string; sheetDate: string; at: string }; checks?: Check[]; review?: { by: string; ok: boolean; issues: string[]; at: string }; chases?: number; called?: boolean; clientAt?: string; clientChases?: number; clientChaseAt?: string; closedNo?: boolean; declinedSent?: boolean; confirmed?: { at: string; jobId: string };
 }
 export interface Check { id: string; ok: boolean; detail: string; /** a failing hard check blocks sending, for everyone */ hard: boolean }
 interface Store { seq: number; quotes: Quote[]; processed: string[]; acks: Record<string, number>; promises: Record<string, { dueBy: string; text: string; at: string }> }
@@ -70,7 +75,7 @@ const floorFor = (icao?: string, now = new Date(), date?: string) => { const r =
 const floorOf = (q: { airport?: string; strategic?: boolean; validUntil?: string }, now = new Date()) => q.strategic ? ((q.airport ? priceFor(q.airport, now)?.absoluteFloorUsdPerL : undefined) ?? PRICING.buyCost + 0.0006) : floorFor(q.airport, now, q.validUntil);
 
 /** Quotes past their validity are expired when read. */
-function sweep(s: Store, now: Date): boolean { let ch = false; for (const q of s.quotes) if (q.status === "sent" && q.validUntil && q.validUntil < day(now)) { q.status = "expired"; ch = true; } return ch; }
+function sweep(s: Store, now: Date): boolean { let ch = false; for (const q of s.quotes) if (q.status === "sent" && q.validUntil && q.validUntil < localDay(q.airport, now)) { q.status = "expired"; ch = true; } return ch; }
 export function listQuotes(status?: QStatus, now = new Date()): Quote[] { const s = st(); if (sweep(s, now)) save(s); return s.quotes.filter((q) => !status || q.status === status).sort((a, b) => lastTime(b).localeCompare(lastTime(a))); }
 /** Keep the client's own words with the quote: the checks compare the quote against them. */
 export function attachRequest(id: string, text: string, now = new Date()) { const s = st(), q = s.quotes.find((x) => x.id === id); if (!q) return; q.requestText = text.slice(0, 1500); if (q.status === "pending_owner") q.checks = verifyQuote(q, now); save(s); }
@@ -190,8 +195,9 @@ export function reviewQuote(id: string, verdict: "ok" | "issues", issues: string
 type Reviewer = (q: Quote) => Promise<void>; let reviewer: Reviewer | null = null; export const registerReviewer = (fn: Reviewer | null) => { reviewer = fn; };
 /** The owner is warned before a promised time passes (once), and once more if it does. */
 export async function slaNudges(now = new Date()): Promise<string[]> {
-  const s = st(), out: string[] = [];
+  const s = st(), out: string[] = []; if (chasesPaused(now)) return out;
   for (const q of s.quotes.filter((x) => x.status === "pending_owner" && x.dueBy)) {
+    { const t0 = Date.parse(q.dueBy!) - cfg().slaMinutes * 60_000; if (!q.called && now.getTime() - t0 >= cfg().callAfterMinutes * 60_000) { q.called = true; save(s); try { await callOwner(`m.b.a.p. here. Quotation ${q.id.replace("-", " ")} is waiting for your decision. Please check WhatsApp.`); audit({ type: "owner_called", id: q.id }); } catch (e) { audit({ type: "owner_call_failed", id: q.id, error: String(e).slice(0, 100) }); } } }
     // the owner is chased every nudgeMinutes from nudgeMinutes after the request, until he decides
     const every = Math.max(1, cfg().nudgeMinutes) * 60_000, start = Date.parse(q.dueBy!) - cfg().slaMinutes * 60_000, due = Math.floor((now.getTime() - start) / every), left = (Date.parse(q.dueBy!) - now.getTime()) / 60_000;
     if (due < 1 || due <= (q.chases ?? 0)) continue; q.chases = due; out.push(`${q.id}: ${left > 0 ? `due to the customer in ${Math.max(1, Math.round(left))} minutes` : `${Math.max(1, Math.round(-left))} minutes past the time we promised`}. Approve or decline.`);
@@ -273,6 +279,7 @@ export function ackText(o: { echo?: string; dueBy?: Date; slaMinutes?: number } 
 // ---------------------------------------------------------------- sending, approving, editing
 async function deliver(q: Quote, subject: string, body: string): Promise<string> {
   if (q.channel === "instinct") return await relayToClient({ kind: /^Quotation\b/i.test(subject) ? "quote" : "info", quoteId: q.id, to: { name: q.contact.name, company: q.contact.company, email: q.contact.email, phone: q.contact.phone }, subject, body });
+  if (q.channel === "sms" && q.contact.phone) { await sendSms(q.contact.phone, `${subject}\n\n${body}`); return "sms"; }
   if (q.channel === "whatsapp" || (!q.contact.email && q.contact.phone)) { if (!waConfigured()) throw new Error("WhatsApp is not configured"); await sendWhatsAppText(q.contact.phone!, `${subject}\n\n${body}`); return "whatsapp"; }
   if (!q.contact.email) throw new Error("no email address");
   const from = q.mailbox ?? mailboxOf("sdr-ae"); await sendMail({ to: q.contact.email, subject, body, kind: "care", ref: q.id, ...(from ? { from } : {}) }); return "email";
@@ -363,6 +370,20 @@ export async function emailApproval(from: string, subject: string, body: string,
 }
 export const quotesOverview = (now = new Date()) => ({ stats: quoteStats(now), quotes: listQuotes(undefined, now).slice(0, 100).map((q) => ({ ...q, preview: q.status === "pending_owner" ? renderQuote(q, now) : undefined, blocker: q.status === "pending_owner" ? blocker(q) : null })), settings: cfg(), templateMissing: templateMissing(), served: servedAirports(), notes: { price: `Base price is the list price USD ${PRICING.listPrice}/L plus each airport's difference (set below).` } });
 /** What happens right after a draft exists: ask for missing details (templated), send on its own only if every rule allows, else tell the owner at once. */
+/** In away mode a quote goes out without the owner only if nothing in it needs a human: no flag beyond information, every check passed, reviewed, a price from an existing supplier. */
+export function awayBlocker(q: Quote): string | null {
+  const b = blocker(q); if (b) return b; if (q.priceUsdPerL === undefined || !isJetA1(q.product)) return "no price or not Jet A-1"; if (q.tooLowForCeiling) return "uneconomical under a ceiling";
+  if (!q.review?.ok) return "not cleared by the sales review"; if ((q.checks ?? []).some((x) => !x.ok)) return "a check failed"; if (q.edited || q.counters) return "edited or negotiated";
+  const bad = q.flags.find((f) => !/^(fee capped|fee lift|full tank|regulated ceiling at|advisory band|quantity asked in)/.test(f)); return bad ? `flag: ${bad.slice(0, 60)}` : null;
+}
+/** Tell the client we cannot help this time, and close the quote. */
+export async function closeQuote(id: string, note: string, now = new Date()): Promise<string> {
+  const s = st(), q = s.quotes.find((x) => x.id === id); if (!q || q.status === "sent" || q.status === "declined") return q?.status ?? "unknown";
+  q.status = "declined"; q.decided = { at: now.toISOString(), note }; q.updated = now.toISOString(); save(s);
+  if (!q.declinedSent && mayWrite(q.contact.email ?? q.contact.phone ?? "", now)) { try { await deliver(q, `Re: ${q.threadSubject?.replace(/^re:\s*/i, "") ?? "your fuel request"} (${q.id})`, `Unfortunately we cannot help you this time.\n\n${cfg().template.closing}`); q.declinedSent = true; save(s); } catch (e) { audit({ type: "quote_close_failed", id, error: String(e).slice(0, 100) }); } }
+  audit({ type: "quote_closed", id, note }); return `closed: ${note}`;
+}
+let sourcing: ((q: Quote, now: Date) => Promise<string>) | null = null; export const registerSourcing = (f: (q: Quote, now: Date) => Promise<string>) => { sourcing = f; };
 export async function notifyAfter(q0: Quote, now = new Date()): Promise<string> {
   const s = st(), q = s.quotes.find((x) => x.id === q0.id); if (!q) return "unknown";
   if (q.status === "needs_info") {
@@ -373,9 +394,13 @@ export async function notifyAfter(q0: Quote, now = new Date()): Promise<string> 
     if (!mayWrite(q.contact.email ?? q.contact.phone ?? "", now)) return "no message sent";
     try { await deliver(q, `Re: ${q.threadSubject?.replace(/^re:\s*/i, "") ?? "your fuel request"} (${q.id})`, `Thank you for contacting m.b.a.p.\n\nWe supply Jet A-1 only, so we are not able to quote ${clean(q.product, 40)} (reference ${q.id}). If you need Jet A-1 at an airport we serve, we will be glad to quote it.\n\n${cfg().template.closing}`); q.declinedSent = true; save(s); audit({ type: "quote_product_decline_sent", id: q.id }); return "declined: we sell Jet A-1 only"; } catch (e) { audit({ type: "quote_decline_failed", id: q.id, error: String(e).slice(0, 120) }); return "decline not sent"; }
   }
+  if (q.status === "pending_owner" && q.priceUsdPerL === undefined && q.airport && isJetA1(q.product) && sourcing && !priceFor(q.airport, now)) { void sourcing(q, now).catch((e) => audit({ type: "sourcing_failed", id: q.id, error: String(e).slice(0, 120) })); }
   if (q.status !== "pending_owner") return q.status;
   if (!q.review && reviewer) { try { await Promise.race([reviewer(q), new Promise<void>((_, rej) => setTimeout(() => rej(new Error("review timed out")), 90_000))]); } catch (e) { audit({ type: "quote_review_failed", id: q.id, error: String((e as Error).message ?? e).slice(0, 100) }); } }
   Object.assign(q, st().quotes.find((x) => x.id === q.id)); if (!q.review) { const s2 = st(), x = s2.quotes.find((y) => y.id === q.id)!; if (!x.flags.some((f) => f.startsWith("not reviewed"))) { x.flags.push("not reviewed by the sales agent (it did not answer in time)"); save(s2); q.flags = x.flags; } }
+  { const av = awayVerdict(q, now);
+    if (av === "outside") return await closeQuote(q.id, "away: outside the boundaries the owner set", now);
+    if (av === "yes") { const why = awayBlocker(q); if (!why) { countAway(q.id, q.litres ?? 0); return await sendQuote(q.id, "auto", now); } audit({ type: "away_needs_owner", id: q.id, why }); } }
   if (autoBlocker(q) === null) return await sendQuote(q.id, "auto", now);
   await notifyOwner(q, now); return "waiting for the owner";
 }

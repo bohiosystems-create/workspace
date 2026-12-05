@@ -1,3 +1,8 @@
+import { localDay } from "../data/tz.js";
+import { logBooking, setMetered } from "./bookings.js";
+import { awayActive, getAway } from "./away.js";
+const awayJob = (quoteId: string) => awayActive() && getAway().quotes.includes(quoteId);
+import { sendSms } from "./twilio.js";
 import { recordSale, discountOf } from "./pricingModel.js";
 import { audit } from "./audit.js";
 import { relayToClient } from "./instinctRelay.js";
@@ -82,10 +87,10 @@ export async function confirmSale(i: SaleInput, o: Origin | "panel", now = new D
   if (o !== "panel" && !same(q.contact, o)) return { ok: false, error: "that quote belongs to someone else" };
   const already = st().jobs.some((x) => x.quoteId === q.id && x.status !== "cancelled"); // the sale was confirmed in time: later details and changes are still taken
   if (!already && q.status !== "sent" && !(q.status === "expired" && q.sent)) return { ok: false, error: `quote ${q.id} has not been sent to the customer (it is ${q.status}): only a quotation the owner approved can be confirmed` };
-  if (!already && q.validUntil && q.validUntil < day(now)) return { ok: false, error: `quote ${q.id} expired on ${q.validUntil}: a new quotation is needed` };
+  if (!already && q.validUntil && q.validUntil < localDay(q.airport, now)) return { ok: false, error: `quote ${q.id} expired on ${q.validUntil}: a new quotation is needed` };
   if (!q.airport || !q.litres) return { ok: false, error: "the quote has no airport or quantity" };
   const s = st(); let j = s.jobs.find((x) => x.quoteId === q.id && x.status !== "cancelled"), created = false;
-  if (!j) { { const std = q.standardUsdPerL ?? q.priceUsdPerL; if (std !== undefined && q.priceUsdPerL !== undefined) recordSale(q.id, q.litres, discountOf(std, q.priceUsdPerL, q.litres), q.upliftDate, now); } j = { id: `U-${String(++s.seq).padStart(4, "0")}`, quoteId: q.id, created: now.toISOString(), updated: now.toISOString(), status: "awaiting_details", channel: q.channel, contact: { ...q.contact }, mailbox: q.mailbox, threadSubject: q.threadSubject, airport: q.airport, airportName: q.airportName ?? q.airport, quotedLitres: q.litres, details: {}, infoRequests: 0, events: [] }; s.jobs.push(j); created = true; }
+  if (!j) { { const std = q.standardUsdPerL ?? q.priceUsdPerL; if (std !== undefined && q.priceUsdPerL !== undefined) recordSale(q.id, q.litres, discountOf(std, q.priceUsdPerL, q.litres), q.upliftDate, now); if (q.priceUsdPerL !== undefined) logBooking({ quoteId: q.id, client: [q.contact.company, q.contact.name].filter(Boolean).join(", ") || (q.contact.email ?? q.contact.phone ?? "?"), airport: q.airport!, upliftDate: q.upliftDate, priceUsdPerL: q.priceUsdPerL, litres: q.litres }, now); } j = { id: `U-${String(++s.seq).padStart(4, "0")}`, quoteId: q.id, created: now.toISOString(), updated: now.toISOString(), status: "awaiting_details", channel: q.channel, contact: { ...q.contact }, mailbox: q.mailbox, threadSubject: q.threadSubject, airport: q.airport, airportName: q.airportName ?? q.airport, quotedLitres: q.litres, details: {}, infoRequests: 0, events: [] }; s.jobs.push(j); created = true; }
   if (j.status === "fuelled") return { ok: false, error: `${j.id} is already fuelled` };
   const before = JSON.stringify(j.details), d = j.details;
   const set = (k: keyof Details, v: string | undefined, n = 80) => { const t = clean(v, n); if (t) (d as any)[k] = t; };
@@ -115,6 +120,7 @@ async function askCustomer(j: Job, missing: string[], now: Date) {
 }
 async function deliverCustomer(j: Job, subject: string, body: string) {
   if (j.channel === "instinct") { await relayToClient({ kind: "info", jobId: j.id, quoteId: j.quoteId, to: { name: j.contact.name, company: j.contact.company, email: j.contact.email, phone: j.contact.phone }, subject, body }); return; }
+  if (j.channel === "sms" && j.contact.phone) { await sendSms(j.contact.phone, `${subject}\n\n${body}`); return; }
   if (j.channel === "whatsapp" || (!j.contact.email && j.contact.phone)) { if (!waConfigured()) throw new Error("WhatsApp is not configured"); await sendWhatsAppText(j.contact.phone!, `${subject}\n\n${body}`); return; }
   if (!j.contact.email) throw new Error("no email address"); const from = j.mailbox ?? mailboxOf("sdr-ae"); await sendMail({ to: j.contact.email, subject, body, kind: "care", ref: j.id, ...(from ? { from } : {}) });
 }
@@ -151,7 +157,7 @@ async function addMessage(s: Store, j: Job, p: Party, kind: MKind, b: { subject:
   if (s.messages.filter((m) => m.jobId === j.id).length >= 40) return false;
   if (s.messages.some((m) => m.jobId === j.id && m.partyId === p.id && m.kind === kind && m.status === "pending" && kind !== "update")) return false;
   const m: JMsg = { id: `UM-${String(++s.mseq).padStart(4, "0")}`, jobId: j.id, partyId: p.id, role: p.role, to: p.email, subject: b.subject, body: b.body, kind, status: "pending", created: now.toISOString() }; s.messages.push(m);
-  if (cfg().autoSend) { save(s); await deliverMsg(s, m, now); }
+  if (cfg().autoSend || awayJob(j.quoteId)) { save(s); await deliverMsg(s, m, now); }
   return true;
 }
 function alert(s: Store, jobId: string | undefined, text: string, urgent: boolean, now: Date) { s.alerts.push({ ts: now.toISOString(), jobId, text, urgent }); if (s.alerts.length > 100) s.alerts.shift(); audit({ type: "logistics_alert", jobId, urgent }); const to = ownerMailbox(); if (urgent && to) void sendMail({ to, subject: `Logistics: ${jobId ?? ""} needs you`.trim(), body: text, kind: "logistics", ref: jobId ?? "alert" }).catch(() => undefined); }
@@ -198,7 +204,7 @@ export async function updateJob(id: string, u: JobUpdate, actor: Session["actor"
       const m: JMsg = { id: `UM-${String(++s.mseq).padStart(4, "0")}`, jobId: j.id, role: "customer", to: j.contact.email ?? j.contact.phone ?? "", subject: `Fuel confirmed ${j.id}: ${j.details.registration} at ${j.airport}`, body, kind: "customer_update", status: "pending", created: ts }; s.messages.push(m); save(s); if (cfg().autoSend) await deliverMsg(s, m, now);
     }
   }
-  if (u.status === "fuelled") { if (!(u.actualLitres && u.actualLitres > 0)) return "REFUSED: record the litres actually delivered (actualLitres)."; j.actualLitres = Math.round(u.actualLitres); j.status = "fuelled"; log(`fuelled: ${j.actualLitres} litres`); alert(s, j.id, `${j.id} fuelled: ${j.actualLitres.toLocaleString("en-US")} litres delivered to ${j.details.registration} at ${j.airport}. Ready to invoice (quote ${j.quoteId}).`, false, now); }
+  if (u.status === "fuelled") { if (!(u.actualLitres && u.actualLitres > 0)) return "REFUSED: record the litres actually delivered (actualLitres)."; j.actualLitres = Math.round(u.actualLitres); j.status = "fuelled"; log(setMetered(j.quoteId, j.actualLitres)); log(`fuelled: ${j.actualLitres} litres`); alert(s, j.id, `${j.id} fuelled: ${j.actualLitres.toLocaleString("en-US")} litres delivered to ${j.details.registration} at ${j.airport}. Ready to invoice (quote ${j.quoteId}).`, false, now); }
   if (u.status === "cancelled") { j.status = "cancelled"; j.cancelled = ts; log("cancelled"); for (const m of s.messages) if (m.jobId === j.id && m.status === "pending" && m.kind !== "cancel") { m.status = "rejected"; m.resolved = ts; } for (const p of partiesFor(j.airport)) if (s.messages.some((m) => m.jobId === j.id && m.partyId === p.id && m.status === "sent")) await addMessage(s, j, p, "cancel", buildMessage(j, p, "cancel", clean(u.note, 300)), now); }
   j.updated = ts; save(s); audit({ type: "logistics_job_updated", id, status: j.status }); return `${id} is ${j.status}.`;
 }

@@ -10,6 +10,7 @@ const actor = () => ctx()?.session.actor.kind ?? "external";
 export function originOf(): Q.Origin | null {
   const id = ctx()?.session.id ?? "", m = /^quote:email:(.+?)(?:\|(.*))?$/.exec(id) ?? /^em:(.+)$/.exec(id);
   if (m) return { channel: "email", email: m[1].toLowerCase(), mailbox: undefined, subject: m[2] };
+  const sm = /^quote:sms:(\d{6,})$/.exec(id); if (sm) return { channel: "sms", phone: sm[1] };
   const w = /^wa:[^:]*:(\d{6,})$/.exec(id); if (w) return { channel: "whatsapp", phone: w[1] };
   return null;
 }
@@ -35,6 +36,11 @@ export const negotiateQuoteTool = betaZodTool({
   description: "The customer asked for a lower price on a quote. Pass the quote id and the price per litre (USD) they asked for. Code decides what can be offered, within limits you cannot see, and prepares a revised quotation for the owner's approval. It returns whether we counter, accept their number or have reached the limit (then the owner decides). Never say a price to the customer until a quotation is sent.",
   inputSchema: z.object({ id: z.string(), askUsdPerL: z.number().positive() }),
   run: async (i: any) => { const o = originOf() ?? (actor() === "internal" ? { channel: "panel" as const } : null); if (!o) return "REFUSED: no reply address for this request."; const r = Q.negotiate(i.id, i.askUsdPerL, o); if (!r.ok) return `REFUSED: ${r.error}.`; void Q.notifyAfter(Q.getQuote(r.quoteId)!); return JSON.stringify(isExternal() ? { decision: r.decision, message: r.message } : r); },
+});
+export const clientSaidNoTool = betaZodTool({
+  name: "client_said_no", description: "The customer turned a quotation down (too expensive, no thanks) and named no price. The sales agent goes to the CFO: code offers the lowest price allowed (the floor, never below), prepares a revised quotation for the owner's approval and restarts the cycle. If we are already at the floor it says so and the owner decides.",
+  inputSchema: z.object({ id: z.string() }),
+  run: async (i: any) => { const o = originOf() ?? (actor() === "internal" ? { channel: "panel" as const } : null); if (!o) return "REFUSED: no reply address for this request."; const r = Q.negotiate(i.id, 0.0001, o); if (!r.ok) return `REFUSED: ${r.error}.`; void Q.notifyAfter(Q.getQuote(r.quoteId)!).catch(() => undefined); return r.decision === "hold" ? "Already at the lowest price we can offer: the owner decides. Tell the customer nothing about prices." : `The CFO prepared a lower price (${r.offerUsdPerL}/L): the revised quotation ${r.quoteId} is with the owner for approval. State no price to the customer until it is sent.`; },
 });
 export const myQuotesTool = betaZodTool({
   name: "list_my_quotes",
@@ -64,4 +70,4 @@ export const quoteContextTool = betaZodTool({
   inputSchema: z.object({ id: z.string() }),
   run: async (i: any) => { if (actor() === "external") return NOT_FOR_CUSTOMERS; const q = Q.getQuote(i.id); return q ? JSON.stringify({ id: q.id, status: q.status, customerMessage: q.requestText ?? q.request, summaryByIntakeAgent: q.request, airport: q.airport, litres: q.litres, priceUsdPerL: q.priceUsdPerL, totalUsd: q.totalUsd, validUntil: q.validUntil, requestedPrice: q.requestedPrice, upliftDate: q.upliftDate, aircraft: q.aircraft, flags: q.flags, checks: q.checks }) : "unknown quote"; },
 });
-export const quoteTools = [reviewQuoteTool, quoteContextTool, draftQuoteTool, negotiateQuoteTool, myQuotesTool, todaysPriceTool, decideQuoteTool, editQuoteTool, setClientPriceTool];
+export const quoteTools = [clientSaidNoTool, reviewQuoteTool, quoteContextTool, draftQuoteTool, negotiateQuoteTool, myQuotesTool, todaysPriceTool, decideQuoteTool, editQuoteTool, setClientPriceTool];

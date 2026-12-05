@@ -45,12 +45,13 @@ export function verifySignature(raw: Buffer, header: string | undefined, secret 
   const want = Buffer.from(createHmac("sha256", secret).update(raw).digest("hex")), got = Buffer.from(header.slice(7));
   return want.length === got.length && timingSafeEqual(want, got);
 }
-export interface InboundWA { from: string; id: string; text: string; /** the business number that received it (identifies the agent line) */ phoneId?: string; mediaId?: string }
+export interface InboundWA { from: string; id: string; text: string; /** the business number that received it (identifies the agent line) */ phoneId?: string; mediaId?: string; /** a picture or document (proof of payment) rather than a voice note */ file?: { name: string; mime: string } }
 export function parseInbound(payload: any): InboundWA[] {
   const out: InboundWA[] = [];
   for (const e of payload?.entry ?? []) for (const c of e?.changes ?? []) for (const m of c?.value?.messages ?? []) {
     const phoneId = c?.value?.metadata?.phone_number_id ? String(c.value.metadata.phone_number_id) : undefined;
     if (m?.type === "text" && m.text?.body && m.from && m.id) out.push({ from: String(m.from), id: String(m.id), text: String(m.text.body), phoneId });
+    else if ((m?.type === "document" || m?.type === "image") && m[m.type]?.id && m.from && m.id) out.push({ from: String(m.from), id: String(m.id), text: String(m[m.type].caption ?? ""), mediaId: String(m[m.type].id), phoneId, file: { name: String(m.document?.filename ?? `${m.type}`), mime: String(m[m.type].mime_type ?? "") } });
     else if (m?.type === "audio" && m.audio?.id && m.from && m.id) out.push({ from: String(m.from), id: String(m.id), text: "", mediaId: String(m.audio.id), phoneId });
   }
   return out;

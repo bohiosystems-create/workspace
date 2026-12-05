@@ -14,10 +14,14 @@ import { suppress } from "./outreach.js";
 import { customers, type Customer } from "../data/store.js";
 import { findProspectByContact, markDoNotContact, markReplied } from "./prospectStore.js";
 import { handleQuoteMail, QUOTE_INTENT, quoteMailbox } from "./quoteJobs.js";
-import { ownerCommand, emailApproval } from "./quoting.js";
+import { ownerCommand, emailApproval, openQuotesFor } from "./quoting.js";
 import { priceListCommand, priceListEmailApproval, isRecipient, unsubscribe } from "./priceList.js";
 import { ownerLogisticsCommand } from "./logistics.js";
 import { ceilingCommand } from "./ceilingWatch.js";
+import { lifecycleCommand, touchClient } from "./lifecycle.js";
+import { sourcingCommand } from "./sourcing.js";
+import { attachmentText, handlePaymentProof, openBookingFor, PROOF_WORDS } from "./proof.js";
+import { handleQuoteText, isQuoteText } from "./quoteText.js";
 import type { AgentDef } from "./types.js";
 
 const OPT_OUT = /^\s*(stop|unsubscribe|cancel|opt[\s-]?out|remove me)\b/i;
@@ -37,9 +41,11 @@ function pickAgent(customerThread: boolean, message: string): Promise<AgentDef> 
   return route(pool, message);
 }
 
-export async function handleWhatsApp(from: string, text: string, msgId: string, opts: { phoneId?: string; mediaId?: string; run?: typeof runAgent } = {}) {
+/** An SMS to our Twilio number: a quotation request goes through the quote pipeline and every reply goes back by SMS. Anything else is ignored. */
+export async function handleSms(from: string, text: string, msgId: string, run: typeof runAgent = runAgent) { if (dedupe("sms:" + msgId)) return; if (OPT_OUT.test(text) || isQuoteText(text) || openQuotesFor({ phone: from.replace(/\D/g, "") }).length) await handleQuoteText({ channel: "sms", from, id: msgId, text }, run); }
+export async function handleWhatsApp(from: string, text: string, msgId: string, opts: { phoneId?: string; mediaId?: string; file?: { name: string; mime: string }; run?: typeof runAgent } = {}) {
   if (dedupe(msgId)) return;
-  const cmd = (await ownerCommand(from, text)) ?? (await priceListCommand(from, text)) ?? (await ownerLogisticsCommand(from, text)) ?? (await ceilingCommand(from, text)); if (cmd !== null) { for (const part of chunk(cmd)) await sendWhatsAppText(from, part, opts.phoneId); return; } // "approve Q-0003": code, instantly
+  const cmd = (await ownerCommand(from, text)) ?? (await priceListCommand(from, text)) ?? (await ownerLogisticsCommand(from, text)) ?? (await ceilingCommand(from, text)) ?? (await sourcingCommand(from, text)) ?? (await lifecycleCommand(from, text)); if (cmd !== null) { for (const part of chunk(cmd)) await sendWhatsAppText(from, part, opts.phoneId); return; } // "approve Q-0003": code, instantly
   const run = opts.run ?? runAgent, phoneId = opts.phoneId;
   const reply = async (t: string) => { for (const part of chunk(t)) await sendWhatsAppText(from, part, phoneId); };
   const lineId = agentForLine(phoneId), lineDef = lineId ? agents.find((a) => a.id === lineId) : undefined;
@@ -49,6 +55,12 @@ export async function handleWhatsApp(from: string, text: string, msgId: string, 
     if (PRIVATE_AGENTS.has(lineDef.id) && !owner) { audit({ type: "wa_private_line_blocked", line: lineDef.id }); return; } // silent: strangers learn nothing
     if (!getSettings().agents[lineDef.id].enabled) { if (owner) await reply(`${lineDef.name} is switched off. Turn it on in the control panel.`); return; }
   }
+  if (opts.file && opts.mediaId && !owner) { // a picture or document from a client: proof of payment if they owe us money
+    const b = openBookingFor({ phone: digits(from) }); if (!b) return;
+    let t = text; try { const f = await fetchMedia(opts.mediaId); t += "\n" + ((await attachmentText(opts.file.name, f.mime || opts.file.mime, f.data)) ?? `[${opts.file.name}: could not be read automatically]`); } catch { t += `\n[${opts.file.name}: could not be downloaded]`; }
+    return void (await handlePaymentProof({ text: t, sender: from, source: "WhatsApp", filename: opts.file.name }, run));
+  }
+  if (!owner && !lineDef && !opts.mediaId && PROOF_WORDS.test(text) && openBookingFor({ phone: digits(from) })) return void (await handlePaymentProof({ text, sender: from, source: "WhatsApp" }, run));
   let message = text;
   if (opts.mediaId) { // voice note: only the owner on an agent line
     if (!owner || !lineDef) return;
@@ -66,6 +78,7 @@ export async function handleWhatsApp(from: string, text: string, msgId: string, 
   }
 
   // everyone else: a customer or prospect (restricted tools)
+  if (!lineDef && !opts.mediaId && !OPT_OUT.test(message) && (isQuoteText(message) || openQuotesFor({ phone: digits(from) }).length)) { if ((await handleQuoteText({ channel: "whatsapp", from, id: msgId, text: message }, run)) === "handled") return; }
   const cust = byPhone(from);
   const prospect = !cust ? findProspectByContact({ phone: from }) : undefined;
   if (prospect) { OPT_OUT.test(message) ? markDoNotContact({ phone: from }, "asked to stop on WhatsApp") : markReplied({ phone: from }, `replied on WhatsApp: "${message.slice(0, 80)}"`); }
@@ -94,13 +107,18 @@ export async function pollInbox(): Promise<number> {
 async function pollMailbox(mailbox: string): Promise<number> {
   const careBox = (mailboxOf("customer-care") ?? process.env.MAIL_SENDER ?? "").toLowerCase(), isCareBox = mailbox.toLowerCase() === careBox;
   const box = encodeURIComponent(mailbox), auth = { authorization: `Bearer ${await graphToken()}` };
-  const res = await fetch(`https://graph.microsoft.com/v1.0/users/${box}/mailFolders/inbox/messages?$filter=${encodeURIComponent("isRead eq false")}&$top=20&$select=id,subject,from,body`, { headers: { ...auth, prefer: 'outlook.body-content-type="text"' } });
+  const res = await fetch(`https://graph.microsoft.com/v1.0/users/${box}/mailFolders/inbox/messages?$filter=${encodeURIComponent("isRead eq false")}&$top=20&$select=id,subject,from,body,hasAttachments`, { headers: { ...auth, prefer: 'outlook.body-content-type="text"' } });
   if (!res.ok) throw new Error(`inbox read failed (${res.status})`);
-  const { value } = (await res.json()) as { value: { id: string; subject: string; from?: { emailAddress: { address: string } }; body: { content: string } }[] };
+  const { value } = (await res.json()) as { value: { id: string; subject: string; hasAttachments?: boolean; from?: { emailAddress: { address: string } }; body: { content: string } }[] };
   let handled = 0;
   for (const m of value) {
     const addr = m.from?.emailAddress.address?.toLowerCase() ?? "";
     const cust = byEmail(addr), thread = cust && activeThread("email", cust.email ?? addr);
+    if (addr && !ROBOT.test(addr) && !AUTO.test(m.subject ?? "") && openBookingFor({ email: addr }) && (m.hasAttachments || PROOF_WORDS.test(`${m.subject ?? ""} ${stripQuoted(m.body.content)}`))) { // payment proof from a client who owes us: any format
+      let t = `${m.subject ?? ""}\n${stripQuoted(m.body.content)}`, names: string[] = [];
+      if (m.hasAttachments) { const ar = await fetch(`https://graph.microsoft.com/v1.0/users/${box}/messages/${m.id}/attachments?$select=name,contentType,contentBytes&$top=5`, { headers: auth }); if (ar.ok) for (const a of ((await ar.json()) as { value: { name: string; contentType: string; contentBytes?: string }[] }).value) { names.push(a.name); t += `\n[${a.name}] ` + ((a.contentBytes ? await attachmentText(a.name, a.contentType, Buffer.from(a.contentBytes, "base64")) : null) ?? "(could not be read automatically)"); } }
+      await handlePaymentProof({ text: t, sender: addr, source: "email", filename: names.join(", ") || undefined }); await fetch(`https://graph.microsoft.com/v1.0/users/${box}/messages/${m.id}`, { method: "PATCH", headers: { ...auth, "content-type": "application/json" }, body: JSON.stringify({ isRead: true }) }); handled++; continue;
+    }
     if (addr && !ROBOT.test(addr) && /\bP-\d{8}\b/i.test(m.subject ?? "")) { // the owner answers a price-list notification by email
       const r = await priceListEmailApproval(addr, m.subject ?? "", stripQuoted(m.body.content));
       if (r !== null) { await sendMail({ to: addr, subject: /^re:/i.test(m.subject ?? "") ? m.subject ?? "" : `Re: ${m.subject}`, body: r, kind: "report", ref: "price-list-approval", from: mailbox }); await fetch(`https://graph.microsoft.com/v1.0/users/${box}/messages/${m.id}`, { method: "PATCH", headers: { ...auth, "content-type": "application/json" }, body: JSON.stringify({ isRead: true }) }); handled++; continue; }

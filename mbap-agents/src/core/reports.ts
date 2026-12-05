@@ -15,6 +15,8 @@ import { runProcurementIfDue, runPriceCollectIfDue } from "./procurementJobs.js"
 import { runLogisticsIfDue } from "./logisticsJobs.js";
 import { slaNudges } from "./quoting.js";
 import { takeReportNote } from "./reportNote.js";
+import { sweepSourcing } from "./sourcing.js";
+import { clientChases } from "./lifecycle.js";
 import { runCeilingWatchIfDue } from "./ceilingWatch.js";
 import { volumeAlert, volumeText } from "./volumeWatch.js";
 import { cumulativeChart, dailyChart } from "./chartPng.js";
@@ -25,7 +27,7 @@ import type { AgentId, Session } from "./types.js";
 
 /** Tools that change anything. Reports are READ-ONLY: a morning report must never email a customer, create an order or queue an approval. */
 const WRITE_TOOLS = new Set([
-  "save_price_list_recipient", "remove_price_list_recipient", "record_competitor_price", "draft_quote", "negotiate_quote", "review_quote", "decide_quote", "edit_quote", "set_client_price", "log_payment_proof", "set_litres_sold", "set_aircraft_tank", "set_price_ceiling", "propose_price_ceiling", "decide_price_ceiling", "record_density", "override_daily_price", "compute_daily_prices", "confirm_sale", "queue_message", "update_job", "alert_owner", "release_job_messages", "save_party", "remove_party",
+  "save_price_list_recipient", "remove_price_list_recipient", "record_competitor_price", "draft_quote", "negotiate_quote", "review_quote", "decide_quote", "edit_quote", "set_client_price", "log_payment_proof", "set_litres_sold", "set_aircraft_tank", "set_price_ceiling", "set_away_mode", "end_away_mode", "set_client_email_style", "set_quote_template", "recap", "record_metered_volume", "send_supply_enquiry", "log_enquiry_reply", "decide_supplier_offer", "client_said_no", "propose_price_ceiling", "decide_price_ceiling", "record_density", "override_daily_price", "compute_daily_prices", "confirm_sale", "queue_message", "update_job", "alert_owner", "release_job_messages", "save_party", "remove_party",
   "crm_upsert_lead", "book_meeting", "create_fuel_request", "open_partner_ticket", "create_invoice", "issue_invoice",
   "send_collection_email", "log_payment_promise", "flag_dispute", "request_approval", "escalate_to_human", "set_report_format", "set_report_note", "undo_report_format",
   "prepare_flight_booking", "prepare_hotel_booking", "prepare_cancel_hotel", "confirm_booking", "save_traveler_profile", "update_travel_preferences",
@@ -87,5 +89,5 @@ export async function runDueReports(now = new Date()) {
 }
 
 export function startScheduler() {
-  setInterval(() => { void runItIfDue().then(() => runMarketIfDue()).then(() => runProcurementIfDue()).then(() => runPriceCollectIfDue()).then(() => runLogisticsIfDue()).then(() => slaNudges()).then(() => volumeAlert()).then(() => runCeilingWatchIfDue()).then(() => runPriceListIfDue()).then(() => runMarketingIfDue()).then(() => runRegWatchIfDue()).then(() => runSdrIfDue()).then(() => runDueReports()).then(() => runCareIfDue()).catch((e) => console.error("scheduler:", e)); void pollInbox().catch((e) => console.error("inbox poll:", e)); }, 30_000);
+  setInterval(() => { void runItIfDue().then(() => runMarketIfDue()).then(() => runProcurementIfDue()).then(() => runPriceCollectIfDue()).then(() => runLogisticsIfDue()).then(() => slaNudges()).then(() => volumeAlert()).then(() => runCeilingWatchIfDue()).then(() => sweepSourcing()).then(() => clientChases()).then(() => runPriceListIfDue()).then(() => runMarketingIfDue()).then(() => runRegWatchIfDue()).then(() => runSdrIfDue()).then(() => runDueReports()).then(() => runCareIfDue()).catch((e) => console.error("scheduler:", e)); void pollInbox().catch((e) => console.error("inbox poll:", e)); }, 30_000);
 }
