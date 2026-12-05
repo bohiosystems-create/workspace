@@ -15,6 +15,7 @@ import { runProcurementIfDue, runPriceCollectIfDue } from "./procurementJobs.js"
 import { runLogisticsIfDue } from "./logisticsJobs.js";
 import { slaNudges } from "./quoting.js";
 import { takeReportNote } from "./reportNote.js";
+import { securityDigestIfDue } from "./securityDigest.js";
 import { runVendorReviewIfDue } from "./vendorReview.js";
 import { sweepSourcing } from "./sourcing.js";
 import { clientChases } from "./lifecycle.js";
@@ -90,5 +91,5 @@ export async function runDueReports(now = new Date()) {
 }
 
 export function startScheduler() {
-  setInterval(() => { void runItIfDue().then(() => runMarketIfDue()).then(() => runProcurementIfDue()).then(() => runPriceCollectIfDue()).then(() => runLogisticsIfDue()).then(() => slaNudges()).then(() => volumeAlert()).then(() => runCeilingWatchIfDue()).then(() => sweepSourcing()).then(() => runVendorReviewIfDue()).then(() => clientChases()).then(() => runPriceListIfDue()).then(() => runMarketingIfDue()).then(() => runRegWatchIfDue()).then(() => runSdrIfDue()).then(() => runDueReports()).then(() => runCareIfDue()).catch((e) => console.error("scheduler:", e)); void pollInbox().catch((e) => console.error("inbox poll:", e)); }, 30_000);
+  setInterval(() => { void runItIfDue().then(() => runMarketIfDue()).then(() => runProcurementIfDue()).then(() => runPriceCollectIfDue()).then(() => runLogisticsIfDue()).then(() => slaNudges()).then(() => volumeAlert()).then(() => runCeilingWatchIfDue()).then(() => sweepSourcing()).then(() => runVendorReviewIfDue()).then(() => securityDigestIfDue()).then(() => clientChases()).then(() => runPriceListIfDue()).then(() => runMarketingIfDue()).then(() => runRegWatchIfDue()).then(() => runSdrIfDue()).then(() => runDueReports()).then(() => runCareIfDue()).catch((e) => console.error("scheduler:", e)); void pollInbox().catch((e) => console.error("inbox poll:", e)); }, 30_000);
 }

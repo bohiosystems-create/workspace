@@ -10,8 +10,8 @@ export function loadJson<T>(name: string, fallback: T): T {
   try { return JSON.parse(readFileSync(f, "utf8")) as T; } catch { return structuredClone(fallback); }
 }
 export function saveJson(name: string, data: unknown, mode?: number) {
-  mkdirSync(DATA_DIR(), { recursive: true });
+  mkdirSync(DATA_DIR(), { recursive: true, mode: 0o700 });
   const f = `${DATA_DIR()}/${name}.json`, tmp = f + ".tmp";
-  writeFileSync(tmp, JSON.stringify(data, null, 2), mode ? { mode } : undefined);
+  writeFileSync(tmp, JSON.stringify(data, null, 2), { mode: mode ?? 0o600 });
   renameSync(tmp, f);
 }

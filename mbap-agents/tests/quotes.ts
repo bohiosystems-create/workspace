@@ -402,4 +402,12 @@ process.env.OPENROUTER_API_KEY = "k"; for (const id of ["cfo", "sdr-ae"] as cons
   const pq = draft({ airport: "FZAA", litres: 2000, company: "Pdf Air" }, { channel: "email", email: "pdf@air.example", subject: "p" }).quote; await Q.sendQuote(pq.id, "owner", NOW); const m = outbox().at(-1); assert.equal(m.to, "pdf@air.example"); assert.deepEqual(m.attachments.map((a: any) => a.name), [`Quotation-${pq.id}.pdf`]); assert.ok(m.attachments[0].bytes > 3000);
   const VR = await import("../src/core/vendorReview.js"); let asked = ""; const txt = await VR.runVendorReview(NOW, (async (a: any, _s: any, p: string) => { asked = a.tools.map((t: any) => t.name).sort().join(",") + "|" + p; return { text: "# Verdict\nok" }; }) as any); assert.equal(txt, "# Verdict\nok"); assert.match(asked, /it_inventory.*save_tool_finding/); assert.doesNotMatch(asked.split("|")[0], /send_|reply_/, "research only"); assert.match(outbox().at(-1).subject, /weekly vendor challenge/); assert.equal(await VR.runVendorReviewIfDue(NOW, (async () => ({ text: "x" })) as any) !== undefined, true);
 }
+{
+  const TZ = await import("../src/data/tz.js"); const at = (icao: string, iso: string) => TZ.localDay(icao, new Date(iso));
+  assert.equal(TZ.zoneOf("FZAA"), "Africa/Kinshasa"); assert.equal(at("FZAA", "2026-12-17T23:30:00Z"), "2026-12-18", "Kinshasa is UTC+1");
+  assert.equal(at("HKJK", "2026-12-17T21:30:00Z"), "2026-12-18", "Nairobi UTC+3"); assert.equal(at("OMDB", "2026-12-17T20:30:00Z"), "2026-12-18", "Dubai UTC+4");
+  assert.equal(at("EGLL", "2026-07-01T23:30:00Z"), "2026-07-02", "London in summer is UTC+1 (daylight saving from the tz database)"); assert.equal(at("EGLL", "2026-12-01T23:30:00Z"), "2026-12-01");
+  assert.equal(at("ZZZZ", "2026-12-17T23:30:00Z"), "2026-12-17", "unknown airport: UTC");
+  const a2 = outbox().length; void a2;
+}
 console.log("quotes ok"); process.exit(0);

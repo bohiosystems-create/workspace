@@ -1,3 +1,4 @@
+import { audit } from "./core/audit.js";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { readFileSync } from "node:fs";
 import { timingSafeEqual } from "node:crypto";
@@ -69,13 +70,20 @@ async function readBody(req: IncomingMessage, limit = 10_000_000): Promise<Buffe
   for await (const c of req) { n += (c as Buffer).length; if (n > limit) throw new Error("body too large"); chunks.push(c as Buffer); }
   return Buffer.concat(chunks);
 }
+/** Failed panel logins per address: 10 in 15 minutes locks that address out for 15 minutes. */
+const fails = new Map<string, number[]>();
+const ipOf = (req: IncomingMessage) => String((process.env.TRUST_PROXY === "1" ? req.headers["x-forwarded-for"] : "") || req.socket.remoteAddress || "").split(",")[0].trim();
+export const lockedOut = (ip: string, now = Date.now()) => (fails.get(ip) ?? []).filter((t) => now - t < 900_000).length >= 10;
+export const noteFail = (ip: string, now = Date.now()) => { const l = (fails.get(ip) ?? []).filter((t) => now - t < 900_000); l.push(now); fails.set(ip, l); };
+const SEC_HEADERS: Record<string, string> = { "x-content-type-options": "nosniff", "x-frame-options": "DENY", "referrer-policy": "no-referrer", "permissions-policy": "camera=(), geolocation=(), payment=()", "strict-transport-security": "max-age=31536000; includeSubDomains", "content-security-policy": "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'", "cache-control": "no-store" };
 function authed(req: IncomingMessage): boolean {
-  const token = process.env.MBAP_API_TOKEN; if (!token) return false;
+  const token = process.env.MBAP_API_TOKEN; if (!token || token.length < 32) return false;
   const got = Buffer.from(String(req.headers.authorization ?? "")), want = Buffer.from(`Bearer ${token}`);
   return got.length === want.length && timingSafeEqual(got, want);
 }
 
 createServer(async (req, res) => {
+  for (const [k, v] of Object.entries(SEC_HEADERS)) res.setHeader(k, v);
   try {
     const url = new URL(req.url ?? "/", "http://x");
     const path = url.pathname;
@@ -87,7 +95,7 @@ createServer(async (req, res) => {
       if (req.method === "GET") { const c = verifyHandshake(url.searchParams); res.writeHead(c ? 200 : 403, { "content-type": "text/plain" }); return res.end(c ?? "forbidden"); }
       if (req.method === "POST") {
         const raw = await readBody(req, 2_000_000);
-        if (!verifySignature(raw, String(req.headers["x-hub-signature-256"] ?? ""))) return json(res, 401, { error: "bad signature" });
+        if (!verifySignature(raw, String(req.headers["x-hub-signature-256"] ?? ""))) { audit({ type: "webhook_bad_signature", hook: "whatsapp", ip: ipOf(req) }); return json(res, 401, { error: "bad signature" }); }
         res.writeHead(200); res.end("ok"); // answer Meta immediately, process after
         for (const m of parseInbound(JSON.parse(raw.toString()))) void handleWhatsApp(m.from, m.text, m.id, { phoneId: m.phoneId, mediaId: m.mediaId, file: m.file }).catch((e) => console.error("whatsapp inbound:", e));
         return;
@@ -100,7 +108,7 @@ createServer(async (req, res) => {
     }
     if (path === "/webhooks/twilio" && req.method === "POST") { // Twilio SMS: public URL, every POST must carry a valid X-Twilio-Signature
       const raw = (await readBody(req, 200_000)).toString(), params = Object.fromEntries(new URLSearchParams(raw)) as Record<string, string>, base = (process.env.PUBLIC_URL ?? "").replace(/\/$/, "");
-      if (!verifyTwilio(`${base}/webhooks/twilio`, params, String(req.headers["x-twilio-signature"] ?? ""))) return json(res, 401, { error: "bad signature" });
+      if (!verifyTwilio(`${base}/webhooks/twilio`, params, String(req.headers["x-twilio-signature"] ?? ""))) { audit({ type: "webhook_bad_signature", hook: "twilio", ip: ipOf(req) }); return json(res, 401, { error: "bad signature" }); }
       res.writeHead(200, { "content-type": "text/xml" }); res.end("<Response/>"); const m = parseTwilio(params);
       if (m) void handleSms(m.from, m.text, m.id).catch((e) => console.error("sms inbound:", e)); return;
     }
@@ -111,6 +119,7 @@ createServer(async (req, res) => {
       if (req.method === "POST" && path === "/api/v1/events") { let b: unknown; try { b = JSON.parse((await readBody(req, 100_000)).toString() || "{}"); } catch { return json(res, 400, { error: "invalid JSON" }); } const r = await handleEvent(b); return json(res, r.status, r.body); }
       return json(res, 404, { error: "unknown endpoint" });
     }
+    { const ip = ipOf(req); if (lockedOut(ip)) { audit({ type: "panel_locked_out", ip }); return json(res, 429, { error: "too many failed attempts: try again in 15 minutes" }); } if (!authed(req)) { noteFail(ip); audit({ type: "panel_login_failed", ip, path }); } }
     if (!authed(req)) return json(res, 401, { error: process.env.MBAP_API_TOKEN ? "unauthorized" : "set MBAP_API_TOKEN to enable the API" });
 
     const s = getSettings();
@@ -416,4 +425,4 @@ createServer(async (req, res) => {
     }
     json(res, 404, { error: "not found" });
   } catch (e) { console.error(e); json(res, 500, { error: String((e as Error).message ?? e).slice(0, 300) }); }
-}).listen(Number(process.env.PORT ?? 8787), () => { console.log("MBAP control panel on :" + (process.env.PORT ?? 8787)); startScheduler(); void attachFullEnrich(agents, ["sdr-ae", "procurement"]); });
+}).listen(Number(process.env.PORT ?? 8787), process.env.HOST ?? "127.0.0.1", () => { console.log("MBAP control panel on :" + (process.env.PORT ?? 8787)); startScheduler(); void attachFullEnrich(agents, ["sdr-ae", "procurement"]); });

@@ -5,13 +5,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 process.env.MBAP_DATA_DIR = mkdtempSync(join(tmpdir(), "mbap-"));
-process.env.MBAP_API_TOKEN = "t0k";
+process.env.MBAP_API_TOKEN = "t0k-0123456789abcdef0123456789abcdef";
 process.env.PORT = String(20000 + Math.floor(Math.random() * 10000));
 await import("../src/server.js");
 await new Promise((r) => setTimeout(r, 300));
 const base = `http://localhost:${process.env.PORT}`;
 const call = (path: string, body?: unknown, auth = true) =>
-  fetch(base + path, { method: body === undefined ? "GET" : "POST", headers: { ...(auth ? { authorization: "Bearer t0k" } : {}), "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
+  fetch(base + path, { method: body === undefined ? "GET" : "POST", headers: { ...(auth ? { authorization: "Bearer t0k-0123456789abcdef0123456789abcdef" } : {}), "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
 
 assert.equal((await call("/api/state", undefined, false)).status, 401);
 const ui = await fetch(base + "/"); assert.equal(ui.status, 200); assert.match(await ui.text(), /MBAP Agents/);
@@ -43,7 +43,7 @@ assert.equal(cmo.report.format, original);
 // owner email validation; voice endpoints disabled without a key
 assert.equal((await call("/api/settings", { ownerEmail: "not-an-email" })).status, 400);
 assert.equal((await call("/api/settings", { ownerEmail: "owner@example.com" })).status, 200);
-assert.equal((await fetch(base + "/api/stt", { method: "POST", headers: { authorization: "Bearer t0k" }, body: "x" })).status, 501);
+assert.equal((await fetch(base + "/api/stt", { method: "POST", headers: { authorization: "Bearer t0k-0123456789abcdef0123456789abcdef" }, body: "x" })).status, 501);
 // email mode, care settings, drafts, memory, integrations
 assert.equal((await call("/api/agents/cmo", { emailMode: "send" })).status, 200);
 assert.equal((await (await call("/api/state")).json() as any).agents.find((a: any) => a.id === "cmo").emailMode, "send");
@@ -171,7 +171,7 @@ assert.equal((await call("/api/marketing", undefined, false)).status, 401);
   const QQ = await import("../src/core/quoting.js");
   const KEY = "k".repeat(32), v1 = (path: string, body?: unknown, auth: string | null = "Bearer " + KEY) => fetch(base + path, { method: body === undefined ? "GET" : "POST", headers: { ...(auth ? { authorization: auth } : {}), "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
   assert.equal((await v1("/api/v1/quotes", undefined, null)).status, 404, "off until a key of 24+ characters is set"); process.env.INSTINCT_API_KEY = KEY;
-  assert.equal((await v1("/api/v1/quotes", undefined, null)).status, 401); assert.equal((await v1("/api/v1/quotes", undefined, "Bearer wrong")).status, 401); assert.equal((await v1("/api/v1/quotes", undefined, "Bearer t0k")).status, 401, "the panel token does not open the Instinct API"); assert.equal((await fetch(base + "/api/quotes", { headers: { authorization: "Bearer " + KEY } })).status, 401, "the Instinct key does not open the panel");
+  assert.equal((await v1("/api/v1/quotes", undefined, null)).status, 401); assert.equal((await v1("/api/v1/quotes", undefined, "Bearer wrong")).status, 401); assert.equal((await v1("/api/v1/quotes", undefined, "Bearer t0k-0123456789abcdef0123456789abcdef")).status, 401, "the panel token does not open the Instinct API"); assert.equal((await fetch(base + "/api/quotes", { headers: { authorization: "Bearer " + KEY } })).status, 401, "the Instinct key does not open the panel");
   const l0 = await (await v1("/api/v1/quotes")).json() as any; assert.ok(Array.isArray(l0.quotes) && "cursor" in l0); assert.equal((await v1("/api/v1/quotes?since=yesterday")).status, 400); assert.equal((await v1("/api/v1/other")).status, 404);
   const day1 = new Date(Date.now() + 864e5).toISOString().slice(0, 10), ev = { type: "request_quote", externalRef: "ig-1", contact: { email: "ops@jetco.example", company: "Jet Co" }, airport: "HKJK", usGallons: 1000, upliftDate: day1, requestText: "Please quote 1000 US gallons Jet A-1 at HKJK Nairobi" };
   assert.equal((await v1("/api/v1/events", { ...ev, contact: {} })).status, 400); assert.equal((await v1("/api/v1/events", { ...ev, usGallons: -1 })).status, 400); assert.equal((await v1("/api/v1/events", { type: "dance" })).status, 400); assert.equal((await v1("/api/v1/events", { type: "accept", quoteId: "Q-9999" })).status, 400);
@@ -196,5 +196,14 @@ assert.equal((await call("/api/marketing", undefined, false)).status, 401);
 for (const id of ["tLogi", "lgSave", "lpAdd"]) assert.match(await (await fetch(base + "/")).text(), new RegExp(`id="${id}"`), id);
 for (const id of ["tQuotes", "qSave", "pCompute", "qTpl"]) assert.match(await (await fetch(base + "/")).text(), new RegExp(`id="${id}"`), id);
 assert.match(await (await fetch(base + "/")).text(), /id="tMkt"/);
+{
+  const AU = await import("../src/core/audit.js"), { readFileSync: rf, writeFileSync: wf } = await import("node:fs"); const dir = process.env.MBAP_DATA_DIR!;
+  AU.audit({ type: "t1" }); AU.audit({ type: "t2" }); assert.equal(AU.verifyAudit(dir).ok, true, "chain intact");
+  const f = `${dir}/audit.jsonl`, orig = rf(f, "utf8"); wf(f, orig.replace('"type":"t1"', '"type":"tX"')); assert.equal(AU.verifyAudit(dir).ok, false, "an edited line breaks the chain"); wf(f, orig);
+  const ls = orig.trimEnd().split("\n"); wf(f, ls.filter((_, k) => k !== ls.length - 2).join("\n") + "\n"); assert.equal(AU.verifyAudit(dir).ok, false, "a deleted line breaks the chain"); wf(f, orig); assert.equal(AU.verifyAudit(dir).ok, true);
+  const r = await fetch(`${base}/api/state`, { headers: { authorization: "Bearer nope" } }); assert.equal(r.status, 401); assert.equal(r.headers.get("x-frame-options"), "DENY"); assert.match(r.headers.get("content-security-policy")!, /default-src 'self'/);
+  for (let k = 0; k < 10; k++) await fetch(`${base}/api/state`, { headers: { authorization: "Bearer nope" } }); assert.equal((await fetch(`${base}/api/state`, { headers: { authorization: "Bearer nope" } })).status, 429, "locked out after repeated failures");
+  assert.equal((await fetch(`${base}/api/state`, { headers: { authorization: `Bearer ${process.env.MBAP_API_TOKEN}` } })).status, 429, "even the right token waits while locked out (same address)");
+}
 console.log("server ok");
 process.exit(0);
