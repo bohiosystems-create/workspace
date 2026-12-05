@@ -244,6 +244,7 @@ export async function setClientPrice(id: string, usdPerL: number, now = new Date
 
 // ---------------------------------------------------------------- the document
 /** litres in one US gallon */
+const shortName = (n?: string) => (n ?? "").replace(/\s*\(.*$/, "").trim();
 export const GAL_L = 3.785411784;
 const money = (n: number, d = 3) => n.toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d });
 const t = (v: string) => v.trim() || TBC;
@@ -253,7 +254,7 @@ export function renderQuote(q: Quote, now = new Date()): { subject: string; body
   const rows = [
     ["Quotation", q.id + (q.revisionOf ? ` (replaces ${q.revisionOf})` : "")], ["Date", day(now)], ["Valid until", q.validUntil ?? TBC],
     ["Customer", [q.contact.company, q.contact.name].filter(Boolean).join(", ") || "-"], ["Product", /jet\s*a-?1/i.test(q.product) ? `Jet A-1 (${t(tp.productSpec)})` : q.product],
-    ["Airport", q.airport ? `${q.airportName} (${q.airport}${getAirport(q.airport)?.iata ? " / " + getAirport(q.airport)!.iata : ""})` : TBC], ["Quantity", q.litres ? `${q.litres.toLocaleString("en-US")} litres (${Math.round(q.litres / GAL_L).toLocaleString("en-US")} US gallons)${q.asked ? `, ${q.asked.mass.toLocaleString("en-US")} ${q.asked.unit} at ${q.asked.kgPerL} kg/L` : ""}` : TBC], ...(q.ceilingUsdPerL !== undefined ? [["Regulated price", `A government-regulated maximum of USD ${money(q.ceilingUsdPerL)} per litre applies at this airport`]] : q.ceilingAdvisoryUsdPerL !== undefined ? [["Regulated price", `A government indicative price of USD ${money(q.ceilingAdvisoryUsdPerL)} per litre is published for this airport`]] : []), ["Invoicing", "On the metered volume on the fuel delivery ticket; the quantity above is an estimate"],
+    ["Airport", q.airport ? `${shortName(q.airportName)} (${q.airport}${getAirport(q.airport)?.iata ? " / " + getAirport(q.airport)!.iata : ""})` : TBC], ["Quantity", q.litres ? `${q.litres.toLocaleString("en-US")} litres (${Math.round(q.litres / GAL_L).toLocaleString("en-US")} US gallons)${q.asked ? `, ${q.asked.mass.toLocaleString("en-US")} ${q.asked.unit} at ${q.asked.kgPerL} kg/L` : ""}` : TBC], ...(q.ceilingUsdPerL !== undefined ? [["Regulated price", `A government-regulated maximum of USD ${money(q.ceilingUsdPerL)} per litre applies at this airport`]] : q.ceilingAdvisoryUsdPerL !== undefined ? [["Regulated price", `A government indicative price of USD ${money(q.ceilingAdvisoryUsdPerL)} per litre is published for this airport`]] : []), ["Invoicing", "On the metered volume on the fuel delivery ticket; the quantity above is an estimate"],
     ...(q.upliftDate ? [["Uplift", q.upliftDate]] : []), ...(q.aircraft ? [["Aircraft", q.aircraft]] : []),
     ["Price", q.priceUsdPerL !== undefined ? `USD ${money(q.priceUsdPerL)} per litre (USD ${money(q.priceUsdPerL * GAL_L)} per US gallon)${q.asked ? `, USD ${money(q.asked.unit === "kg" ? q.priceUsdPerL / q.asked.kgPerL : q.priceUsdPerL / q.asked.kgPerL / LB_PER_KG)} per ${q.asked.unit}` : ""}` : TBC], ["Total", q.totalUsd !== undefined ? `USD ${money(q.totalUsd, 2)}` : TBC],
   ];
