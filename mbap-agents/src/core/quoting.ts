@@ -9,6 +9,8 @@ import { isSuppressed, ownerMailbox } from "./outreach.js";
 import { sendWhatsAppText, waConfigured, digits } from "./whatsapp.js";
 import { isOwnerNumber } from "./lines.js";
 import { currentSheet, priceFor } from "./dailyPrice.js";
+import { budget, discountOf, lowestByBudget, maxBuy, floorInForce, quarterOf } from "./pricingModel.js";
+import { addTask } from "./procurement.js";
 import { customers } from "../data/store.js";
 import { getAirport } from "../data/airports.js";
 import { PRICING } from "../knowledge/pricing.js";
@@ -28,7 +30,7 @@ export interface Contact { name?: string; company?: string; email?: string; phon
 export interface Quote {
   id: string; created: string; updated: string; status: QStatus; channel: "email" | "whatsapp" | "panel" | "instinct"; contact: Contact;
   airport?: string; airportName?: string; product: string; litres?: number; upliftDate?: string; aircraft?: string; request: string; requestedPrice?: number;
-  priceUsdPerL?: number; totalUsd?: number; /** the owner took this quote to the absolute floor on purpose */ strategic?: boolean; validUntil?: string; flags: string[]; missing: string[]; mailbox?: string; threadSubject?: string;
+  priceUsdPerL?: number; /** the CFO sheet price when the quote was drafted: a lower price is a discount charged to the launch budget */ standardUsdPerL?: number; /** what the client pays now, told by the owner */ clientPriceUsdPerL?: number; totalUsd?: number; /** the owner took this quote to the absolute floor on purpose */ strategic?: boolean; validUntil?: string; flags: string[]; missing: string[]; mailbox?: string; threadSubject?: string;
   revisionOf?: string; edited?: boolean; sent?: { at: string; by: "owner" | "auto"; via: string }; decided?: { at: string; note?: string }; infoRequests: number; ownerNotified?: boolean; emailCode?: string; counters?: number; requestText?: string; dueBy?: string; prepared?: { by: string; sheetDate: string; at: string }; checks?: Check[]; review?: { by: string; ok: boolean; issues: string[]; at: string }; nudged?: "soon" | "late"; confirmed?: { at: string; jobId: string };
 }
 export interface Check { id: string; ok: boolean; detail: string; /** a failing hard check blocks sending, for everyone */ hard: boolean }
@@ -104,7 +106,7 @@ export function draftQuote(i: DraftInput, o: Origin, now = new Date()): { ok: tr
       const row = priceFor(ap, now);
       if (!row) q.flags.push(`no price for ${ap} today (the CFO sheet has no row): set the price yourself or decline`);
       else {
-        q.priceUsdPerL = row.sellUsdPerL; q.totalUsd = +(q.priceUsdPerL * q.litres!).toFixed(2); { const v = validFor(q, row, now); q.validUntil = v.until; q.flags.push(...v.flags); }
+        q.priceUsdPerL = q.standardUsdPerL = row.sellUsdPerL; q.totalUsd = +(q.priceUsdPerL * q.litres!).toFixed(2); { const v = validFor(q, row, now); q.validUntil = v.until; q.flags.push(...v.flags); }
         if (row.stale) q.flags.push(`the price for ${ap} was not confirmed by a supplier today${row.note ? ` (${row.note})` : ""}: check it`);
       }
       const min = airportCfg(ap)?.minLitres; if (min && q.litres! < min) q.flags.push(`below the ${min.toLocaleString("en-US")} L minimum for ${ap}`);
@@ -140,6 +142,11 @@ export function verifyQuote(q: Quote, now = new Date()): Check[] {
   add("reply address present", !!(q.contact.email || q.contact.phone), "no email or phone", true);
   add("product is Jet A-1", /jet\s*a-?1/i.test(q.product), `asked for "${q.product}"`, false);
   add("quantity is plausible", !!q.litres && q.litres >= 500 && q.litres <= 300_000, `${q.litres} litres is unusual: gallons or litres?`, false);
+  { const std = q.standardUsdPerL ?? row?.sellUsdPerL;
+    if (std !== undefined && q.priceUsdPerL !== undefined && q.litres && q.priceUsdPerL < std - 1e-9) { const d = discountOf(std, q.priceUsdPerL, q.litres), b = budget(now), fits = d <= Math.max(0, b.leftUsd) + 0.01, early = b.capUsd === 0;
+      add("discount fits the launch budget", fits || !!q.edited, `a discount of USD ${d.toFixed(2)} against ${Math.max(0, b.leftUsd).toFixed(2)} left of the quarter's launch budget: quote the standard price, or set the price yourself`, true);
+      if (!fits && q.edited) add("discount is beyond the launch budget", false, `you set a price USD ${d.toFixed(2)} below standard, beyond the quarter's launch budget (${b.leftUsd.toFixed(2)} left)${early ? ": the first quarter has no budget, it is charged to the next quarter" : ""}`, false);
+      else if (fits && b.capUsd > 0 && b.leftUsd - d < 0.2 * b.capUsd) add("launch budget is nearly used", false, `after this quote less than 20% of the quarter's launch budget is left (${(b.leftUsd - d).toFixed(2)} of ${b.capUsd})`, false); } }
   add("price confirmed by a supplier today", !!row && !row.stale, "the sheet row is not confirmed today", false);
   const text = q.requestText ?? "";
   if (text) {
@@ -179,7 +186,7 @@ export function negotiate(id: string, ask: number, o: Origin, now = new Date()):
   if (!(ask > 0)) return { ok: false, error: "the customer's price is not a number" };
   if (q.status === "sent" || q.status === "expired") { const r = draftQuote({ id }, o, now); if (!r.ok) return r; q = r.quote; } // a new version for the owner to approve
   if (q.status !== "pending_owner" || q.priceUsdPerL === undefined || !q.airport) return { ok: false, error: "this quote has no price to negotiate yet" };
-  const floor = floorFor(q.airport, now), cur = q.priceUsdPerL, max = getSettings().pricing.maxCounters, round = (q.counters ?? 0) + 1;
+  const std = q.standardUsdPerL ?? q.priceUsdPerL, floor = Math.max(floorFor(q.airport, now), c3(lowestByBudget(std, q.litres ?? 0, now))), cur = q.priceUsdPerL, max = getSettings().pricing.maxCounters, round = (q.counters ?? 0) + 1;
   const s = st(), x = s.quotes.find((y) => y.id === q!.id)!;
   let decision: "counter" | "accept" | "hold", offer = cur;
   if (ask >= cur) decision = "accept";
@@ -192,7 +199,23 @@ export function negotiate(id: string, ask: number, o: Origin, now = new Date()):
   return { ok: true, quoteId: x.id, decision, offerUsdPerL: x.priceUsdPerL!, round: x.counters ?? 0, message: decision === "hold" ? "We have reached the limit of what can be offered without the owner. Do not offer anything lower; the owner will decide." : `The revised quotation (${x.id}) is with the owner for approval. State no price to the customer until it is sent.` };
 }
 
+/** The owner tells us what the client pays now. If we cannot beat it, the quote is flagged and a task asks for negotiation with suppliers. */
+export async function setClientPrice(id: string, usdPerL: number, now = new Date()): Promise<string> {
+  const s = st(), q = s.quotes.find((x) => x.id === id); if (!q) return "unknown quote"; if (!(usdPerL > 0.05 && usdPerL < 20)) return "REFUSED: that is not a plausible price per litre";
+  q.clientPriceUsdPerL = +usdPerL.toFixed(4); q.flags = q.flags.filter((f) => !f.startsWith("cannot beat")); let out = `Client's current price ${q.clientPriceUsdPerL}/L recorded.`;
+  const row = q.airport ? priceFor(q.airport, now) : null, std = q.standardUsdPerL ?? q.priceUsdPerL;
+  if (row && std !== undefined && std >= q.clientPriceUsdPerL) {
+    const mb = maxBuy(q.clientPriceUsdPerL, now), gap = +(row.costUsdPerL - mb.fullFee).toFixed(3), f = floorInForce(now).floorUsdPerL;
+    const msg = `cannot beat the client's price of ${q.clientPriceUsdPerL}/L at ${q.airport}: our standard ${std}/L (landed cost ${row.costUsdPerL}). To beat it at the full fee we must buy at ${mb.fullFee}/L or lower (${gap > 0 ? gap + "/L below today's cost" : "within today's cost"}); at the floor (${f.toFixed(4)}) down to ${mb.atFloor}/L. We still send our quote.`;
+    q.flags.push(msg); out += " " + msg;
+    await addTask({ kind: "decision", title: `Negotiate the price for ${q.id} (${q.airport}): we cannot beat the client's ${q.clientPriceUsdPerL}/L`, details: `${msg}\nAsk the suppliers at ${q.airport} for a better price, or the partners for a lower per-litre cost.`, urgency: "normal" }, now);
+  } else if (std !== undefined) out += ` Our price ${std}/L is below it.`;
+  q.updated = now.toISOString(); if (q.status === "pending_owner") q.checks = verifyQuote(q, now); save(s); audit({ type: "quote_client_price", id, price: q.clientPriceUsdPerL }); return out;
+}
+
 // ---------------------------------------------------------------- the document
+/** litres in one US gallon */
+export const GAL_L = 3.785411784;
 const money = (n: number, d = 3) => n.toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d });
 const t = (v: string) => v.trim() || TBC;
 export function renderQuote(q: Quote, now = new Date()): { subject: string; body: string; missing: string[] } {
@@ -201,9 +224,9 @@ export function renderQuote(q: Quote, now = new Date()): { subject: string; body
   const rows = [
     ["Quotation", q.id + (q.revisionOf ? ` (replaces ${q.revisionOf})` : "")], ["Date", day(now)], ["Valid until", q.validUntil ?? TBC],
     ["Customer", [q.contact.company, q.contact.name].filter(Boolean).join(", ") || "-"], ["Product", /jet\s*a-?1/i.test(q.product) ? `Jet A-1 (${t(tp.productSpec)})` : q.product],
-    ["Airport", q.airport ? `${q.airportName} (${q.airport}${getAirport(q.airport)?.iata ? " / " + getAirport(q.airport)!.iata : ""})` : TBC], ["Quantity", q.litres ? `${q.litres.toLocaleString("en-US")} litres` : TBC],
+    ["Airport", q.airport ? `${q.airportName} (${q.airport}${getAirport(q.airport)?.iata ? " / " + getAirport(q.airport)!.iata : ""})` : TBC], ["Quantity", q.litres ? `${q.litres.toLocaleString("en-US")} litres (${Math.round(q.litres / GAL_L).toLocaleString("en-US")} US gallons)` : TBC],
     ...(q.upliftDate ? [["Uplift", q.upliftDate]] : []), ...(q.aircraft ? [["Aircraft", q.aircraft]] : []),
-    ["Price", q.priceUsdPerL !== undefined ? `USD ${money(q.priceUsdPerL)} per litre` : TBC], ["Total", q.totalUsd !== undefined ? `USD ${money(q.totalUsd, 2)}` : TBC],
+    ["Price", q.priceUsdPerL !== undefined ? `USD ${money(q.priceUsdPerL)} per litre (USD ${money(q.priceUsdPerL * GAL_L)} per US gallon)` : TBC], ["Total", q.totalUsd !== undefined ? `USD ${money(q.totalUsd, 2)}` : TBC],
   ];
   const w = Math.max(...rows.map((r) => r[0].length)) + 2;
   const body = [

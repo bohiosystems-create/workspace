@@ -94,6 +94,14 @@ Plain HTTPS REST with JSON, one API key (`INSTINCT_API_KEY`, 24+ characters, `Au
 
 m.b.a.p. still prices, checks and waits for your approval; Instinct only talks to the client. Tested against mocks only.
 
+## Pricing rules (model 14)
+
+- Standard price = landed cost + min(4% of landed cost, the quarter's cap). The cap falls in a straight line from 0.045 (quarter 1 of trading, from `salesStart`) to 0.038 (quarter 12). No overhead line.
+- Floor in force = fixed overhead net of tender fees / projected litres of the year + AI cost + credit insurance per litre. At plan 0.0131 / 0.0030 / 0.0021 USD/L. If the year runs behind plan (litres invoiced entered in `pricing.actualLitres`, 12 quarters) it rises. Never below plan.
+- Launch discount budget (model 14's give-back): earned per litre of confirmed sales in the quarter, capped per quarter (Y1 Q1 has none), unused budget carries within the year. A quote below standard must fit it, or the owner sets the price on purpose (then it is flagged and charged against later quarters). Charged when the sale is confirmed.
+- The client's current price (`set_client_price`, owner only): if we cannot beat it the quote is flagged, a task asks you to negotiate with suppliers, and the quote is still sent.
+- Quotations show litres and US gallons (1 US gallon = 3.785411784 litres) and the price per litre and per US gallon.
+
 ## Logistics
 
 Once the sales agent has confirmed a sale (`confirm_sale`, only when the customer has given aircraft type, registration, ETA, ETD, itinerary, quantity in litres or US gallons within 10% of the quote, operator name and crew contact), the Logistics agent emails the people at the airfield: refueller, depot and handler, with the full flight details and the crew contact, never a price, cost or margin. Recipients are only parties you enter in the Logistics tab or cleared `depot_into_plane` suppliers in Procurement; messages use fixed templates and wait for your release (`dispatch U-0001` on WhatsApp or the panel) unless you switch auto-send on. It chases unanswered parties and alerts you when an ETA is under 24 hours away and not confirmed. Not tested with real mail or real airfield parties.

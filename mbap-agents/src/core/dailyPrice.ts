@@ -3,14 +3,15 @@ import { loadJson, saveJson } from "./persist.js";
 import { getSettings } from "./settings.js";
 import { addTask, currentPrice, listQuotes, listSuppliers, quoteIsLive, type Item, type Quote as SupQuote } from "./procurement.js";
 import { getAirport } from "../data/airports.js";
+import { capFor, floorInForce } from "./pricingModel.js";
 import type { Session } from "./types.js";
 
 /**
  * The CFO's daily price sheet, computed by code from the supplier prices Procurement collected:
  *   cost  = landed cost: what MBAP pays at that airport today. A supplier that delivers fuel onto the aircraft (item all_in) gives it in one price; otherwise fuel + each partner's quote (depot and into-plane, logistics), each from the best live price of a CLEARED supplier,
  *           else the current contract, else the company model (then the row is marked stale)
- *   sell  = cost + fee, fee = min(4% of cost, 0.045 USD/L)   (what the sales agent quotes)
- *   floor = cost + (fixed costs of the year / budgeted litres of the year)   (the very bottom: the fee at the floor, on the budgeted volume, covers the fixed costs; code refuses any price below it)
+ *   sell  = cost + fee, fee = min(4% of cost, the quarter's cap: 0.045 USD/L falling in a line to 0.038 over 12 quarters)   (what the sales agent quotes)
+ *   floor = cost + the floor in force (fixed overhead / projected litres of the year + AI cost + insurance; rises if the year runs behind plan; code refuses any price below it)
  *   absolute floor = cost + 0.0006: only the owner can let a quote go there
  * A row whose fuel price was not confirmed today is stale: quotes still work but are flagged for the owner.
  * The owner can override a row's sell price or floor (never to or below cost).
@@ -42,7 +43,7 @@ export function computeDailyPrices(now = new Date(), opts: { publish?: boolean }
     if (!fuel || (!allIn && !depot)) { flags.push(`${a.icao}: no cost data for ${!fuel ? "fuel" : "depot"}`); return []; }
     const cost = +(fuel.usd + (depot?.usd ?? 0) + (log?.usd ?? 0)).toFixed(4), parts = [fuel, ...(depot ? [depot] : []), ...(log ? [log] : [])];
     const evidence = fuel.date, fresh = !!evidence && days(evidence, today) <= p.quoteMaxAgeDays;
-    const yi = Math.min(Math.max(Math.floor((now.getTime() - Date.parse(p.salesStart)) / (365.25 * 864e5)), 0), 2), fee = Math.min(p.feeRate * cost, p.feeCapUsdPerL), floorFee = p.fixedCostsUsd[yi] / p.budgetLitres[yi];
+    const fee = Math.min(p.feeRate * cost, capFor(now)), floorFee = floorInForce(now).floorUsdPerL;
     let sell = r3(cost + fee), floor = r3(cost + floorFee); const absFloor = +(cost + p.absoluteFloorUsdPerL).toFixed(4);
     const validThrough = parts.flatMap((x) => (x.quoteId ? [listQuotes({}).find((y) => y.id === x.quoteId)?.validUntil] : [])).filter((v): v is string => !!v).sort()[0];
     const ov = s.overrides[a.icao]; let overridden = false;

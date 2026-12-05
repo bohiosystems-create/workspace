@@ -1,3 +1,4 @@
+import { recordSale, discountOf } from "./pricingModel.js";
 import { audit } from "./audit.js";
 import { relayToClient } from "./instinctRelay.js";
 import { loadJson, saveJson } from "./persist.js";
@@ -84,7 +85,7 @@ export async function confirmSale(i: SaleInput, o: Origin | "panel", now = new D
   if (!already && q.validUntil && q.validUntil < day(now)) return { ok: false, error: `quote ${q.id} expired on ${q.validUntil}: a new quotation is needed` };
   if (!q.airport || !q.litres) return { ok: false, error: "the quote has no airport or quantity" };
   const s = st(); let j = s.jobs.find((x) => x.quoteId === q.id && x.status !== "cancelled"), created = false;
-  if (!j) { j = { id: `U-${String(++s.seq).padStart(4, "0")}`, quoteId: q.id, created: now.toISOString(), updated: now.toISOString(), status: "awaiting_details", channel: q.channel, contact: { ...q.contact }, mailbox: q.mailbox, threadSubject: q.threadSubject, airport: q.airport, airportName: q.airportName ?? q.airport, quotedLitres: q.litres, details: {}, infoRequests: 0, events: [] }; s.jobs.push(j); created = true; }
+  if (!j) { { const std = q.standardUsdPerL ?? q.priceUsdPerL; if (std !== undefined && q.priceUsdPerL !== undefined) recordSale(q.id, q.litres, discountOf(std, q.priceUsdPerL, q.litres), q.upliftDate, now); } j = { id: `U-${String(++s.seq).padStart(4, "0")}`, quoteId: q.id, created: now.toISOString(), updated: now.toISOString(), status: "awaiting_details", channel: q.channel, contact: { ...q.contact }, mailbox: q.mailbox, threadSubject: q.threadSubject, airport: q.airport, airportName: q.airportName ?? q.airport, quotedLitres: q.litres, details: {}, infoRequests: 0, events: [] }; s.jobs.push(j); created = true; }
   if (j.status === "fuelled") return { ok: false, error: `${j.id} is already fuelled` };
   const before = JSON.stringify(j.details), d = j.details;
   const set = (k: keyof Details, v: string | undefined, n = 80) => { const t = clean(v, n); if (t) (d as any)[k] = t; };

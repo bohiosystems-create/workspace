@@ -23,6 +23,7 @@ const { customers } = await import("../src/data/store.js");
 const { runReport } = await import("../src/core/reports.js");
 
 const NOW = new Date("2026-12-15T10:00:00Z"), D = process.env.MBAP_DATA_DIR!, S = getSettings();
+S.pricing.salesStart = "2026-07-01"; S.pricing.actualLitres[1] = 3_000_000; // NOW is in year 1 quarter 2: fee cap 0.044364, launch budget earned in full (35,271 USD)
 const plus = (d: number, h = 0) => new Date(NOW.getTime() + d * 864e5 + h * 36e5);
 const outbox = () => { try { return readFileSync(join(D, "outbox.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l)); } catch { return []; } };
 const as = (kind: "internal" | "external" | "system", id: string, fn: () => Promise<any>) => runCtx.run({ session: { id, actor: { kind }, history: [] }, agentId: "sdr-ae", userMessage: "x" }, fn);
@@ -177,7 +178,13 @@ process.env.OPENROUTER_API_KEY = "k"; for (const id of ["cfo", "sdr-ae"] as cons
   assert.ok((await P.recordQuote({ supplierId: A.id, item: "all_in", airport: "FZAA", value: 0.9, unit: "USD/L", receivedDate: "2026-12-15", validUntil: "2026-12-18", source: "email" }, "system", NOW) as any).ok);
   const z = DP.computeDailyPrices(NOW).rows.find((r) => r.icao === "FZAA")!;
   assert.deepEqual([z.costUsdPerL, z.sellUsdPerL, z.floorUsdPerL, z.absoluteFloorUsdPerL, z.validThrough], [0.9, 0.936, 0.914, 0.9006, "2026-12-18"], "0.9 + min(4% = 0.036, 0.045); floor fee 195,500 / 15,000,000 = 0.01303; absolute floor + 0.0006");
-  for (const [start, fl, y] of [["2025-12-01", 0.907, 2], ["2024-12-01", 0.905, 3]] as const) { S.pricing.salesStart = start; assert.equal(DP.computeDailyPrices(NOW).rows.find((r) => r.icao === "FZAA")!.floorUsdPerL, fl, `year ${y}: fixed cost / budgeted litres`); } S.pricing.salesStart = "2027-01-01"; DP.computeDailyPrices(NOW);
+  { const PM = await import("../src/core/pricingModel.js"); const fl = (start: string) => { S.pricing.salesStart = start; return DP.computeDailyPrices(NOW).rows.find((r) => r.icao === "FZAA")!.floorUsdPerL; };
+    assert.equal(fl("2025-12-01"), 0.903, "year 2: 0.9 + 100,000 / 45M + 0.000768"); assert.equal(fl("2024-12-01"), 0.903, "year 3: 0.9 + 127,250 / 100M + 0.000841"); S.pricing.salesStart = "2026-07-01";
+    near(PM.floorInForce(NOW).floorUsdPerL, 0.013146, 1e-6);
+    const keep = S.pricing.actualLitres.slice(); S.pricing.actualLitres = [1_000_000, ...Array(11).fill(null)]; const b = PM.floorInForce(NOW); near(b.projectedLitres, 10_000_000, 1); near(b.floorUsdPerL, 0.019363, 1e-6); assert.ok(DP.computeDailyPrices(NOW).rows.find((r) => r.icao === "FZAA")!.floorUsdPerL > 0.919, "the floor rises when the year runs behind plan");
+    S.pricing.actualLitres = [2_000_000, ...Array(11).fill(null)]; near(PM.floorInForce(NOW).floorUsdPerL, 0.013146, 1e-6); S.pricing.actualLitres = keep; // ahead of plan never lowers it
+    S.pricing.salesStart = "2027-01-01"; near(PM.capFor("2027-01-05"), 0.045, 1e-9); near(PM.capFor("2027-04-05"), 0.044364, 1e-6); near(PM.capFor("2029-12-20"), 0.038, 1e-9); near(PM.capFor("2026-01-01"), 0.045, 1e-9); S.pricing.salesStart = "2026-07-01"; DP.computeDailyPrices(NOW);
+    const m = PM.maxBuy(1.3, NOW); near(m.fullFee, 1.3 - PM.capFor(NOW), 1e-4); near(PM.maxBuy(1.0, NOW).fullFee, 1.0 / 1.04, 1e-4); }
   // the quotation is for the uplift day; a supplier price that ends earlier is flagged and caps the validity
   const zq = draft({ airport: "FZAA", litres: 10000, upliftDate: "2026-12-17", company: "Day Air" }, { channel: "email", email: "day@air.example", subject: "z" }).quote; assert.deepEqual([zq.priceUsdPerL, zq.validUntil, zq.flags.filter((f: string) => /supplier's price is valid only/.test(f)).length], [0.936, "2026-12-17", 0]);
   const zl = draft({ airport: "FZAA", litres: 10000, upliftDate: "2026-12-20", company: "Late Air" }, { channel: "email", email: "late@air.example", subject: "z2" }).quote; assert.equal(zl.validUntil, "2026-12-18"); assert.match(zl.flags.join("|"), /supplier's price is valid only to 2026-12-18, before the uplift date/);
@@ -223,5 +230,15 @@ process.env.OPENROUTER_API_KEY = "k"; for (const id of ["cfo", "sdr-ae"] as cons
   assert.equal(PL.unsubscribe("ops@safari.example"), true); assert.equal(PL.listRecipients().some((r) => r.email === "ops@safari.example"), false);
   // scheduler: off until enabled; waits for today's sheet; once a day
   S.priceList.enabled = false; assert.equal(await PL.runPriceListIfDue(NOW), null); S.priceList.enabled = true; S.priceList.time = "23:00"; assert.equal(await PL.runPriceListIfDue(NOW), null, "not before the set time");
+}
+{ // launch discount budget, client's current price, units on the quotation
+  const PM = await import("../src/core/pricingModel.js"), B = { channel: "email" as const, email: "big@buyer.example", subject: "Big uplift" };
+  near(PM.budget(NOW).leftUsd, 35271 - PM.budget(NOW).spentUsd, 0.01); assert.equal(PM.budget(NOW).capUsd, 35271);
+  const big = draft({ airport: "HKJK", litres: 2_000_000, company: "Big Air" }, B).quote, std = big.priceUsdPerL!; assert.equal(big.standardUsdPerL, std);
+  const r = Q.negotiate(big.id, 1.0, B, NOW) as any; assert.equal(r.ok, true); assert.ok(r.offerUsdPerL > std - 35271 / 2_000_000 - 0.001 && r.offerUsdPerL >= Q.getQuote(big.id)!.priceUsdPerL! - 1e-9, `offer ${r.offerUsdPerL} must keep the discount inside the launch budget`);
+  assert.equal(Q.getQuote(big.id)!.checks!.find((c) => c.id === "discount fits the launch budget")!.ok, true);
+  Q.getQuote(big.id)!; const forced = Q.editQuote(big.id, { priceUsdPerL: std - 0.02 }, "internal", NOW); assert.ok(typeof forced === "object" || typeof forced === "string"); const ck = Q.getQuote(big.id)!.checks!; assert.ok(ck.some((c) => c.id === "discount is beyond the launch budget" && !c.ok && !c.hard), "the owner can go beyond the budget on purpose, and is told");
+  const note = Q.renderQuote(Q.getQuote(big.id)!, NOW).body; assert.match(note, /2,000,000 litres \(528,344 US gallons\)/); assert.match(note, /per litre \(USD \d\.\d{3} per US gallon\)/);
+  const cp = await Q.setClientPrice(big.id, 1.0, NOW); assert.match(cp, /cannot beat the client's price of 1\/L/); assert.match(Q.getQuote(big.id)!.flags.join("|"), /cannot beat/); assert.match(await Q.setClientPrice(big.id, 9, NOW), /below it/); assert.doesNotMatch(Q.getQuote(big.id)!.flags.join("|"), /cannot beat/); assert.match(await Q.setClientPrice(big.id, -1, NOW), /REFUSED/);
 }
 console.log("quotes ok"); process.exit(0);
