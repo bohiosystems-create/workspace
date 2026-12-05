@@ -27,7 +27,7 @@ export interface Contact { name?: string; company?: string; email?: string; phon
 export interface Quote {
   id: string; created: string; updated: string; status: QStatus; channel: "email" | "whatsapp" | "panel"; contact: Contact;
   airport?: string; airportName?: string; product: string; litres?: number; upliftDate?: string; aircraft?: string; request: string; requestedPrice?: number;
-  priceUsdPerL?: number; totalUsd?: number; validUntil?: string; flags: string[]; missing: string[]; mailbox?: string; threadSubject?: string;
+  priceUsdPerL?: number; totalUsd?: number; /** the owner took this quote to the absolute floor on purpose */ strategic?: boolean; validUntil?: string; flags: string[]; missing: string[]; mailbox?: string; threadSubject?: string;
   revisionOf?: string; edited?: boolean; sent?: { at: string; by: "owner" | "auto"; via: string }; decided?: { at: string; note?: string }; infoRequests: number; ownerNotified?: boolean; emailCode?: string; counters?: number; requestText?: string; dueBy?: string; prepared?: { by: string; sheetDate: string; at: string }; checks?: Check[]; review?: { by: string; ok: boolean; issues: string[]; at: string }; nudged?: "soon" | "late"; confirmed?: { at: string; jobId: string };
 }
 export interface Check { id: string; ok: boolean; detail: string; /** a failing hard check blocks sending, for everyone */ hard: boolean }
@@ -48,7 +48,16 @@ export const isServed = (icao: string) => servedAirports().includes(icao.toUpper
 const airportCfg = (icao: string) => cfg().airports.find((a) => a.icao === icao);
 const lastTime = (q: Quote) => q.updated;
 /** The very bottom for an airport: the CFO's floor, else just above the company-model cost. */
+/** The day a quotation is for: the uplift date. A different day is a new quotation. Never later than the day a supplier price behind it stops being valid. */
+export function validFor(q: { upliftDate?: string }, row: { validThrough?: string } | null, now = new Date()): { until: string; flags: string[] } {
+  const flags: string[] = [], today = day(now), t = q.upliftDate?.trim(); let up: string | undefined;
+  if (t) { const hasYear = /\b\d{4}\b/.test(t); let ms = Date.parse(hasYear ? t : `${t} ${now.getUTCFullYear()}`); if (!Number.isNaN(ms) && !hasYear && ms < Date.parse(today) - 864e5) ms = Date.parse(`${t} ${now.getUTCFullYear() + 1}`); if (!Number.isNaN(ms)) up = new Date(ms).toISOString().slice(0, 10); }
+  let until = up && up >= today ? up : today; if (up && up < today) flags.push(`uplift date ${up} is in the past`);
+  if (row?.validThrough && row.validThrough < until) { flags.push(`the supplier's price is valid only to ${row.validThrough}, before the uplift date: ask the supplier before this goes out`); until = row.validThrough >= today ? row.validThrough : today; }
+  return { until, flags };
+}
 const floorFor = (icao?: string, now = new Date()) => (icao ? priceFor(icao, now)?.floorUsdPerL : undefined) ?? PRICING.buyCost + 0.001;
+const floorOf = (q: { airport?: string; strategic?: boolean }, now = new Date()) => q.strategic ? ((q.airport ? priceFor(q.airport, now)?.absoluteFloorUsdPerL : undefined) ?? PRICING.buyCost + 0.0006) : floorFor(q.airport, now);
 
 /** Quotes past their validity are expired when read. */
 function sweep(s: Store, now: Date): boolean { let ch = false; for (const q of s.quotes) if (q.status === "sent" && q.validUntil && q.validUntil < day(now)) { q.status = "expired"; ch = true; } return ch; }
@@ -92,7 +101,7 @@ export function draftQuote(i: DraftInput, o: Origin, now = new Date()): { ok: tr
       const row = priceFor(ap, now);
       if (!row) q.flags.push(`no price for ${ap} today (the CFO sheet has no row): set the price yourself or decline`);
       else {
-        q.priceUsdPerL = row.sellUsdPerL; q.totalUsd = +(q.priceUsdPerL * q.litres!).toFixed(2); q.validUntil = day(new Date(now.getTime() + cfg().validityDays * 864e5));
+        q.priceUsdPerL = row.sellUsdPerL; q.totalUsd = +(q.priceUsdPerL * q.litres!).toFixed(2); { const v = validFor(q, row, now); q.validUntil = v.until; q.flags.push(...v.flags); }
         if (row.stale) q.flags.push(`the price for ${ap} was not confirmed by a supplier today${row.note ? ` (${row.note})` : ""}: check it`);
       }
       const min = airportCfg(ap)?.minLitres; if (min && q.litres! < min) q.flags.push(`below the ${min.toLocaleString("en-US")} L minimum for ${ap}`);
@@ -118,7 +127,7 @@ const nums = (t: string): number[] => [...t.replace(/(\d),(\d{3})/g, "$1$2").mat
 /** Independent re-computation and cross-checks. Hard ones block sending for everyone; soft ones are shown to the owner. Nothing here trusts the agent's reading of the request. */
 export function verifyQuote(q: Quote, now = new Date()): Check[] {
   const c: Check[] = [], add = (id: string, ok: boolean, detail: string, hard: boolean) => c.push({ id, ok, detail: ok ? "" : detail, hard });
-  const row = q.airport ? priceFor(q.airport, now) : null, fl = floorFor(q.airport, now), served = !!q.airport && isServed(q.airport);
+  const row = q.airport ? priceFor(q.airport, now) : null, fl = floorOf(q, now), served = !!q.airport && isServed(q.airport);
   add("airport is one MBAP serves", served, `${q.airport ?? "none"} is not on the list`, true);
   add("price present and above the floor", q.priceUsdPerL !== undefined && q.priceUsdPerL >= fl && q.priceUsdPerL > PRICING.buyCost - 0.5, `price ${q.priceUsdPerL ?? "missing"} against a floor of ${fl.toFixed(3)}`, true);
   add("price follows the CFO sheet", !row || q.priceUsdPerL === undefined || q.priceUsdPerL === row.sellUsdPerL || (!!(q.edited || q.counters) && q.priceUsdPerL <= row.sellUsdPerL * 1.5), `quoted ${q.priceUsdPerL} but the sheet says ${row?.sellUsdPerL}: not edited by the owner or negotiated`, true);
@@ -171,9 +180,9 @@ export function negotiate(id: string, ask: number, o: Origin, now = new Date()):
   const s = st(), x = s.quotes.find((y) => y.id === q!.id)!;
   let decision: "counter" | "accept" | "hold", offer = cur;
   if (ask >= cur) decision = "accept";
-  else if ((x.counters ?? 0) >= max) decision = "hold";
-  else if (ask >= floor && round >= max) { decision = "accept"; offer = c3(ask); }
-  else { decision = "counter"; const target = ask >= floor ? ask : floor; offer = Math.max(c3((cur + target) / 2), ask >= floor ? c3(ask) : floor + 0.001); offer = Math.min(offer, cur); }
+  else if (ask >= floor) { decision = "accept"; offer = Math.min(c3(ask), cur); } // at or above the floor we meet the customer's price
+  else if (cur <= floor || (x.counters ?? 0) >= max) decision = "hold"; // already at the floor: nothing lower
+  else { decision = "counter"; offer = Math.min(floor, cur); } // below the floor: the floor is the lowest we go
   if (decision === "counter" || (decision === "accept" && offer !== cur)) { x.priceUsdPerL = offer; x.totalUsd = +(offer * x.litres!).toFixed(2); x.counters = round; }
   x.flags = x.flags.filter((f) => !f.startsWith("negotiated")); x.flags.push(`negotiated: customer asked ${ask}/L, now offering ${x.priceUsdPerL}/L (round ${x.counters ?? 0}${decision === "hold" ? ", limit reached: yours to decide" : ""})`);
   x.checks = verifyQuote(x, now); x.review = undefined; x.dueBy = new Date(now.getTime() + cfg().slaMinutes * 60_000).toISOString(); x.nudged = undefined; x.updated = now.toISOString(); save(s); audit({ type: "quote_negotiated", id: x.id, ask, offer: x.priceUsdPerL, decision });
@@ -200,7 +209,7 @@ export function renderQuote(q: Quote, now = new Date()): { subject: string; body
     ...rows.map(([k, v]) => `${k.padEnd(w)}${v}`), "",
     `Delivery:  ${t(tp.deliveryTerms)}${ap?.leadHours ? ` Please request uplift at least ${ap.leadHours} hours ahead.` : ""}`, `Payment:   ${t(tp.paymentTerms)}`, `Taxes and fees: ${t(tp.taxesText)}`,
     ...(tp.qualityDocs.trim() ? [`Quality:   ${tp.qualityDocs.trim()}`] : []), ...(tp.cancellationTerms.trim() ? [`Cancellation: ${tp.cancellationTerms.trim()}`] : []), ...(ap?.note ? [`Note for ${q.airport}: ${ap.note}`] : []), "",
-    `This price holds until ${q.validUntil ?? TBC} for the quantity and airport above. To accept, reply to this message confirming the aircraft, uplift date and window, and the billing entity.`, tp.closing.trim() || "", "Kind regards,", t(tp.signatoryName), t(tp.signatoryTitle), t(tp.legalName),
+    `This price is for uplift on ${q.upliftDate ?? q.validUntil ?? TBC} (valid until ${q.validUntil ?? TBC}) for the quantity and airport above; a different date needs a new quotation. To accept, reply to this message confirming the aircraft, uplift date and window, and the billing entity.`, tp.closing.trim() || "", "Kind regards,", t(tp.signatoryName), t(tp.signatoryTitle), t(tp.legalName),
   ].filter((x, i, a) => !(x === "" && a[i - 1] === "")).join("\n");
   return { subject: `${q.threadSubject && /^re:/i.test(q.threadSubject) ? "" : "Quotation "}${q.id}: Jet A-1 at ${q.airport ?? "your airport"}`, body, missing: [...new Set(missing)] };
 }
@@ -223,7 +232,7 @@ async function deliver(q: Quote, subject: string, body: string): Promise<string>
 export function blocker(q: Quote): string | null {
   if (q.status !== "pending_owner") return `${q.id} is ${q.status}`;
   if (q.priceUsdPerL === undefined || !q.litres || !q.airport) return "it has no price yet: the airport is not on the served list or details are missing; set the price first";
-  const fl = floorFor(q.airport); if (q.priceUsdPerL < fl) return "the price is below the floor for this airport";
+  const fl = floorOf(q); if (q.priceUsdPerL < fl) return "the price is below the floor for this airport";
   const hf = verifyQuote(q).filter((x) => x.hard && !x.ok).map((x) => `${x.id}: ${x.detail}`); if (hf.length) return `checks failed (${hf.join("; ")})`;
   const m = templateMissing(); if (m.length) return `the quotation template is incomplete (${m.join(", ")}): fill it in under Quotes`;
   if (q.contact.email ? isSuppressed(q.contact.email) : false) return "this sender unsubscribed";
@@ -242,14 +251,14 @@ export function declineQuote(id: string, note: string | undefined, actor: Sessio
   const d = ownerOnly(actor); if (d) return d; const s = st(), q = s.quotes.find((x) => x.id === id); if (!q) return "REFUSED: unknown quote.";
   if (q.status === "sent") return "REFUSED: already sent."; q.status = "declined"; q.decided = { at: now.toISOString(), note: clean(note, 200) }; q.updated = now.toISOString(); save(s); audit({ type: "quote_declined", id }); return `${id} declined. Nothing was sent.`;
 }
-export function editQuote(id: string, e: { priceUsdPerL?: number; litres?: number; validityDays?: number }, actor: Session["actor"]["kind"], now = new Date()): string {
+export function editQuote(id: string, e: { priceUsdPerL?: number; litres?: number; validityDays?: number; strategic?: boolean }, actor: Session["actor"]["kind"], now = new Date()): string {
   const d = ownerOnly(actor); if (d) return d; const s = st(), q = s.quotes.find((x) => x.id === id); if (!q) return "REFUSED: unknown quote.";
   if (q.status !== "pending_owner") return `REFUSED: ${id} is ${q.status}; only quotes waiting for approval can be edited.`;
   if (e.litres !== undefined) { if (!(e.litres > 0 && e.litres <= 5_000_000)) return "REFUSED: litres must be between 1 and 5,000,000."; q.litres = Math.round(e.litres); }
-  if (e.priceUsdPerL !== undefined) { const fl = floorFor(q.airport, now); if (e.priceUsdPerL < fl) return `REFUSED: ${e.priceUsdPerL} is below today's floor of ${fl.toFixed(3)} for ${q.airport ?? "this airport"}. Lower the floor in the Prices tab first if you really mean it.`; q.priceUsdPerL = +e.priceUsdPerL.toFixed(4); q.edited = true; q.flags = q.flags.filter((f) => !f.includes("not on the list of airports")); }
+  if (e.priceUsdPerL !== undefined) { if (e.strategic) q.strategic = true; const fl = floorOf(q, now); if (e.priceUsdPerL < fl) return `REFUSED: ${e.priceUsdPerL} is below ${q.strategic ? "the absolute floor" : "today's floor"} of ${fl.toFixed(4)} for ${q.airport ?? "this airport"}. Only you can take a quote to the absolute floor (strategic client).`; q.priceUsdPerL = +e.priceUsdPerL.toFixed(4); q.edited = true; q.flags = q.flags.filter((f) => !f.includes("not on the list of airports")); }
   if (q.priceUsdPerL !== undefined && q.litres) q.totalUsd = +(q.priceUsdPerL * q.litres).toFixed(2);
   if (e.validityDays !== undefined) { if (!(e.validityDays >= 1 && e.validityDays <= 30)) return "REFUSED: validity is 1 to 30 days."; q.validUntil = day(new Date(now.getTime() + e.validityDays * 864e5)); q.edited = true; }
-  else if (!q.validUntil) q.validUntil = day(new Date(now.getTime() + cfg().validityDays * 864e5));
+  else if (!q.validUntil) q.validUntil = validFor(q, q.airport ? priceFor(q.airport, now) : null, now).until;
   q.checks = verifyQuote(q, now); q.review = undefined; q.updated = now.toISOString(); save(s); audit({ type: "quote_edited", id, price: q.priceUsdPerL, litres: q.litres }); return `${id} updated: USD ${q.priceUsdPerL} per litre, ${q.litres} litres.`;
 }
 

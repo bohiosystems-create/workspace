@@ -231,8 +231,9 @@ createServer(async (req, res) => {
     if (req.method === "POST" && path === "/api/prices/settings") {
       const b = JSON.parse((await readBody(req, 20_000)).toString() || "{}") as Record<string, any>, c = s.pricing;
       for (const k of ["requestDaily", "requestAutoSend"] as const) if (typeof b[k] === "boolean") c[k] = b[k];
-      for (const [k, lo, hi] of [["targetMarginUsdPerL", 0.001, 1], ["floorMarginUsdPerL", 0.001, 1], ["quoteMaxAgeDays", 0, 14], ["spikePct", 0.1, 50], ["collectEveryHours", 1, 12], ["maxCounters", 0, 6]] as const) { if (b[k] === undefined) continue; const v = Number(b[k]); if (!Number.isFinite(v) || v < lo || v > hi) return json(res, 400, { error: `${k} must be between ${lo} and ${hi}` }); c[k] = v; }
-      if (c.floorMarginUsdPerL > c.targetMarginUsdPerL) return json(res, 400, { error: "the floor margin cannot be above the target margin" });
+      for (const [k, lo, hi] of [["feeRate", 0.001, 0.5], ["feeCapUsdPerL", 0.001, 1], ["absoluteFloorUsdPerL", 0, 0.01], ["quoteMaxAgeDays", 0, 14], ["spikePct", 0.1, 50], ["collectEveryHours", 1, 12], ["maxCounters", 0, 6]] as const) { if (b[k] === undefined) continue; const v = Number(b[k]); if (!Number.isFinite(v) || v < lo || v > hi) return json(res, 400, { error: `${k} must be between ${lo} and ${hi}` }); c[k] = v; }
+      if (b.salesStart !== undefined) { if (!/^\d{4}-\d{2}-\d{2}$/.test(String(b.salesStart)) || Number.isNaN(Date.parse(String(b.salesStart)))) return json(res, 400, { error: "salesStart must be YYYY-MM-DD" }); c.salesStart = String(b.salesStart); }
+      for (const k of ["fixedCostsUsd", "budgetLitres"] as const) if (b[k] !== undefined) { const v = b[k]; if (!Array.isArray(v) || v.length !== 3 || v.some((x: unknown) => !(Number(x) > 0))) return json(res, 400, { error: `${k} needs three positive numbers (years 1 to 3)` }); c[k] = v.map(Number); }
       saveSettings(); const sh = computeDailyPrices(); return json(res, 200, { pricing: c, sheet: sh });
     }
     if (req.method === "POST" && path === "/api/prices/compute") { const sh = computeDailyPrices(); await raiseFlags(sh); return json(res, 200, sh); }

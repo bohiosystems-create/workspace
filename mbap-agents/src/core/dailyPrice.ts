@@ -7,14 +7,15 @@ import type { Session } from "./types.js";
 
 /**
  * The CFO's daily price sheet, computed by code from the supplier prices Procurement collected:
- *   cost  = what MBAP pays at that airport today (fuel + depot and into-plane [+ logistics when priced]), from the best live price of a CLEARED supplier,
+ *   cost  = landed cost: what MBAP pays at that airport today. A supplier that delivers fuel onto the aircraft (item all_in) gives it in one price; otherwise fuel + each partner's quote (depot and into-plane, logistics), each from the best live price of a CLEARED supplier,
  *           else the current contract, else the company model (then the row is marked stale)
- *   sell  = cost + target margin   (what the sales agent quotes)
- *   floor = cost + minimum margin  (the very bottom: the sales agent never sees it and code refuses any price below it)
+ *   sell  = cost + fee, fee = min(4% of cost, 0.045 USD/L)   (what the sales agent quotes)
+ *   floor = cost + (fixed costs of the year / budgeted litres of the year)   (the very bottom: the fee at the floor, on the budgeted volume, covers the fixed costs; code refuses any price below it)
+ *   absolute floor = cost + 0.0006: only the owner can let a quote go there
  * A row whose fuel price was not confirmed today is stale: quotes still work but are flagged for the owner.
  * The owner can override a row's sell price or floor (never to or below cost).
  */
-export interface Row { icao: string; city?: string; costUsdPerL: number; sellUsdPerL: number; floorUsdPerL: number; basis: string; evidenceDate: string | null; stale: boolean; overridden?: boolean; supplierQuotes: string[]; changePct: number | null; note?: string }
+export interface Row { icao: string; city?: string; costUsdPerL: number; sellUsdPerL: number; floorUsdPerL: number; absoluteFloorUsdPerL: number; /** the earliest day a supplier price behind this row stops being valid */ validThrough?: string; basis: string; evidenceDate: string | null; stale: boolean; overridden?: boolean; supplierQuotes: string[]; changePct: number | null; note?: string }
 export interface Sheet { date: string; computedAt: string; rows: Row[]; flags: string[] }
 interface Store { current: Sheet | null; previous: Sheet | null; overrides: Record<string, { sell?: number; floor?: number; note?: string; date: string }> }
 const st = (): Store => loadJson<Store>("daily-prices", { current: null, previous: null, overrides: {} });
@@ -37,18 +38,20 @@ export function computeDailyPrices(now = new Date(), opts: { publish?: boolean }
   const s = st(), p = getSettings().pricing, today = day(now), flags: string[] = [];
   const rows: Row[] = getSettings().marketing.airports.flatMap((x): Row[] => {
     const a = getAirport(x.icao); if (!a) return [];
-    const fuel = itemCost("fuel", a.icao, now), depot = itemCost("depot", a.icao, now), log = itemCost("logistics", a.icao, now);
-    if (!fuel || !depot) { flags.push(`${a.icao}: no cost data for ${!fuel ? "fuel" : "depot"}`); return []; }
-    const cost = +(fuel.usd + depot.usd + (log?.usd ?? 0)).toFixed(4), parts = [fuel, depot, ...(log ? [log] : [])];
+    const allIn = itemCost("all_in", a.icao, now), fuel = allIn ?? itemCost("fuel", a.icao, now), depot = allIn ? null : itemCost("depot", a.icao, now), log = allIn ? null : itemCost("logistics", a.icao, now);
+    if (!fuel || (!allIn && !depot)) { flags.push(`${a.icao}: no cost data for ${!fuel ? "fuel" : "depot"}`); return []; }
+    const cost = +(fuel.usd + (depot?.usd ?? 0) + (log?.usd ?? 0)).toFixed(4), parts = [fuel, ...(depot ? [depot] : []), ...(log ? [log] : [])];
     const evidence = fuel.date, fresh = !!evidence && days(evidence, today) <= p.quoteMaxAgeDays;
-    let sell = r3(cost + p.targetMarginUsdPerL), floor = r3(cost + Math.max(p.floorMarginUsdPerL, 0.001));
+    const yi = Math.min(Math.max(Math.floor((now.getTime() - Date.parse(p.salesStart)) / (365.25 * 864e5)), 0), 2), fee = Math.min(p.feeRate * cost, p.feeCapUsdPerL), floorFee = p.fixedCostsUsd[yi] / p.budgetLitres[yi];
+    let sell = r3(cost + fee), floor = r3(cost + floorFee); const absFloor = +(cost + p.absoluteFloorUsdPerL).toFixed(4);
+    const validThrough = parts.flatMap((x) => (x.quoteId ? [listQuotes({}).find((y) => y.id === x.quoteId)?.validUntil] : [])).filter((v): v is string => !!v).sort()[0];
     const ov = s.overrides[a.icao]; let overridden = false;
     if (ov && ov.date >= today) { if (ov.sell && ov.sell > cost) { sell = ov.sell; overridden = true; } if (ov.floor && ov.floor > cost) { floor = ov.floor; overridden = true; } }
     if (floor > sell) sell = floor;
     const prev = s.current?.rows.find((r) => r.icao === a.icao), change = prev ? +(((cost - prev.costUsdPerL) / prev.costUsdPerL) * 100).toFixed(2) : null;
     if (change !== null && Math.abs(change) >= p.spikePct) flags.push(`${a.icao}: cost moved ${change > 0 ? "+" : ""}${change}% since the last sheet`);
     if (!fresh) flags.push(`${a.icao}: fuel price not confirmed today (${fuel.basis})`);
-    return [{ icao: a.icao, city: x.city, costUsdPerL: cost, sellUsdPerL: sell, floorUsdPerL: floor, basis: parts.map((x) => x.basis).join("; "), evidenceDate: evidence, stale: !fresh, overridden: overridden || undefined, supplierQuotes: parts.flatMap((x) => (x.quoteId ? [x.quoteId] : [])), changePct: change }];
+    return [{ icao: a.icao, city: x.city, costUsdPerL: cost, sellUsdPerL: sell, floorUsdPerL: floor, absoluteFloorUsdPerL: absFloor, validThrough, basis: parts.map((x) => x.basis).join("; "), evidenceDate: evidence, stale: !fresh, overridden: overridden || undefined, supplierQuotes: parts.flatMap((x) => (x.quoteId ? [x.quoteId] : [])), changePct: change }];
   });
   const sheet: Sheet = { date: today, computedAt: now.toISOString(), rows, flags };
   if (opts.publish !== false) { if (s.current && s.current.date !== today) s.previous = s.current; s.current = sheet; saveJson("daily-prices", s); audit({ type: "daily_prices", date: today, airports: rows.length, stale: rows.filter((r) => r.stale).length, flags: flags.length }); }

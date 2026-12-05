@@ -19,7 +19,7 @@ import type { Session } from "./types.js";
  *  - MBAP's costs, margins, target prices and other suppliers' names never leave in a message.
  * All prices are USD per litre.
  */
-export const ITEMS = ["fuel", "depot", "logistics", "other"] as const; export type Item = (typeof ITEMS)[number];
+export const ITEMS = ["fuel", "depot", "logistics", "all_in", "other"] as const; export type Item = (typeof ITEMS)[number];
 export const CATEGORIES = ["fuel_supply", "depot_into_plane", "logistics", "other"] as const;
 export type SupplierStatus = "incumbent" | "approved" | "prospect" | "blocked";
 export interface Supplier { id: string; name: string; category: (typeof CATEGORIES)[number]; country: string; airports: string[]; contactName?: string; email?: string; phone?: string; status: SupplierStatus; sourceUrl?: string; notes: string; created: string; lastContacted?: string }
@@ -39,7 +39,7 @@ const nid = (s: Store, p: string) => `${p}-${String((s.n[p] = (s.n[p] ?? 0) + 1)
 const day = (d: Date) => d.toISOString().slice(0, 10);
 const daysBetween = (a: string, b: string) => Math.floor((Date.parse(b) - Date.parse(a)) / 864e5);
 const norm = (x: string) => x.trim().toLowerCase().replace(/\s+/g, " ");
-const RANGE: Record<Item, [number, number]> = { fuel: [0.3, 3], depot: [0.003, 0.5], logistics: [0.003, 0.5], other: [0.0005, 3] };
+const RANGE: Record<Item, [number, number]> = { fuel: [0.3, 3], depot: [0.003, 0.5], logistics: [0.003, 0.5], all_in: [0.3, 3], other: [0.0005, 3] };
 const sameScope = (a: { item: Item; airport?: string }, b: { item: Item; airport?: string }) => a.item === b.item && (a.airport ?? "") === (b.airport ?? "");
 
 // ---------------------------------------------------------------- suppliers

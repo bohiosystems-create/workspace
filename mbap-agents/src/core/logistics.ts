@@ -78,8 +78,9 @@ const same = (c: Contact, o: Origin) => !!((o.email && c.email?.toLowerCase() ==
 export async function confirmSale(i: SaleInput, o: Origin | "panel", now = new Date()): Promise<SaleResult> {
   const q = getQuote(i.quoteId); if (!q) return { ok: false, error: "unknown quote" };
   if (o !== "panel" && !same(q.contact, o)) return { ok: false, error: "that quote belongs to someone else" };
-  if (q.status !== "sent") return { ok: false, error: `quote ${q.id} has not been sent to the customer (it is ${q.status}): only a quotation the owner approved can be confirmed` };
-  if (q.validUntil && q.validUntil < day(now)) return { ok: false, error: `quote ${q.id} expired on ${q.validUntil}: a new quotation is needed` };
+  const already = st().jobs.some((x) => x.quoteId === q.id && x.status !== "cancelled"); // the sale was confirmed in time: later details and changes are still taken
+  if (!already && q.status !== "sent" && !(q.status === "expired" && q.sent)) return { ok: false, error: `quote ${q.id} has not been sent to the customer (it is ${q.status}): only a quotation the owner approved can be confirmed` };
+  if (!already && q.validUntil && q.validUntil < day(now)) return { ok: false, error: `quote ${q.id} expired on ${q.validUntil}: a new quotation is needed` };
   if (!q.airport || !q.litres) return { ok: false, error: "the quote has no airport or quantity" };
   const s = st(); let j = s.jobs.find((x) => x.quoteId === q.id && x.status !== "cancelled"), created = false;
   if (!j) { j = { id: `U-${String(++s.seq).padStart(4, "0")}`, quoteId: q.id, created: now.toISOString(), updated: now.toISOString(), status: "awaiting_details", channel: q.channel, contact: { ...q.contact }, mailbox: q.mailbox, threadSubject: q.threadSubject, airport: q.airport, airportName: q.airportName ?? q.airport, quotedLitres: q.litres, details: {}, infoRequests: 0, events: [] }; s.jobs.push(j); created = true; }
