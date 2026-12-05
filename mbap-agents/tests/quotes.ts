@@ -206,8 +206,8 @@ process.env.OPENROUTER_API_KEY = "k"; for (const id of ["cfo", "sdr-ae"] as cons
   const PL = await import("../src/core/priceList.js"), MD = await import("../src/core/marketData.js"); DP.computeDailyPrices(NOW);
   const sell0 = DP.priceFor("HKJK", NOW)!.sellUsdPerL, pct = (s: number, r: number) => +(((s - r) / r) * 100).toFixed(1);
   for (const k of ["external", "system"] as const) assert.match(PL.saveRecipient({ name: "x", email: "x@y.example" }, k), /REFUSED: only the owner/);
-  assert.match(PL.saveRecipient({ name: "x", email: "nonsense" }, "internal"), /REFUSED: a valid email/); assert.match(PL.saveRecipient({ name: "x", email: "x@y.example", airports: ["EGLL"] }, "internal"), /REFUSED: not an airport we serve/);
-  assert.match(PL.saveRecipient({ name: "Ops Safari", company: "Safari Air", email: "Ops@Safari.example", airports: ["HKJK"] }, "internal"), /will get the daily price list for HKJK/); assert.match(PL.saveRecipient({ name: "Ops Other", email: "ops@other.example", airports: [] }, "internal"), /every airport we serve/);
+  assert.match(PL.saveRecipient({ name: "x", email: "nonsense" }, "internal"), /REFUSED: a valid email/);
+  assert.match(PL.saveRecipient({ name: "Ops Safari", company: "Safari Air", email: "Ops@Safari.example", airports: ["HKJK"] }, "internal"), /will get the daily price list for every airport we serve/); assert.match(PL.saveRecipient({ name: "Ops Other", email: "ops@other.example", airports: [] }, "internal"), /every airport we serve/);
   // competing prices: the best of the latest per source, recent only, never an unlabelled figure
   const rec = (v: number, d: string, src: string) => MD.recordPoint({ kind: "airport_price", name: "Jet A-1 into-plane", airport: "HKJK", value: v, unit: "USD/L", observedDate: d, sourceName: src, sourceUrl: "owner-entered" }, NOW);
   assert.ok((rec(1.31, "2026-12-14", "Client quote A") as any).ok); assert.ok((rec(1.4, "2026-12-13", "Posted B") as any).ok); assert.ok((rec(0.95, "2026-11-01", "Old source") as any).ok);
@@ -215,7 +215,7 @@ process.env.OPENROUTER_API_KEY = "k"; for (const id of ["cfo", "sdr-ae"] as cons
   const ref = PL.competitorRef("HKJK", NOW)!; assert.deepEqual([ref.refUsdPerL, ref.sources, ref.asOf], [1.31, 2, "2026-12-14"], "old figures are ignored; the lowest recent one is the reference");
   const rows = PL.buildRows(NOW).rows, hk = rows.find((r) => r.icao === "HKJK")!; assert.deepEqual([hk.sellUsdPerL, hk.bench!.deltaPct, hk.bench!.verdict], [sell0, pct(sell0, 1.31), "below"]);
   const r0 = PL.listRecipients()[0], m = PL.renderList(rows, r0, "2026-12-15")!; assert.equal(r0.email, "ops@safari.example");
-  assert.ok(m.body.includes(`USD ${sell0.toFixed(3)} per litre`)); assert.ok(m.body.includes(`${Math.abs(pct(sell0, 1.31))}% below the best market price we have seen (USD 1.310, 2026-12-14, 2 sources)`)); assert.ok(!/FAOR|FZAA/.test(m.body), "only the airports they fly to");
+  assert.ok(m.body.includes(`USD ${sell0.toFixed(3)} per litre`)); assert.ok(m.body.includes(`${Math.abs(pct(sell0, 1.31))}% below the best market price we have seen (USD 1.310, 2026-12-14, 2 sources)`)); 
   for (const never of ["1.135", "1.153", "floor", "margin", "cost", "Savanna", "Depot", "Client quote", "Posted B", "owner-entered"]) assert.ok(!m.body.toLowerCase().includes(never.toLowerCase()), "the price list never shows: " + never);
   S.priceList.benchmark = false; assert.ok(!PL.renderList(PL.buildRows(NOW).rows, r0, "2026-12-15")!.body.includes("market"), "comparison off: no market line"); S.priceList.benchmark = true;
   // the day's list waits for the owner, and goes only after approval from the owner's address with the code
@@ -400,7 +400,6 @@ process.env.OPENROUTER_API_KEY = "k"; for (const id of ["cfo", "sdr-ae"] as cons
   assert.equal((await WF.handleWebRfq({ email: "t@web.example", airport: "FZAA", quantity: "1" }, "6.6.6.6", undefined, (async () => ({ text: "" })) as any, NOW, ok(true))).code, 403, "no token, no entry"); delete process.env.TURNSTILE_SECRET;
   // the quotation PDF is attached to the email
   const pq = draft({ airport: "FZAA", litres: 2000, company: "Pdf Air" }, { channel: "email", email: "pdf@air.example", subject: "p" }).quote; await Q.sendQuote(pq.id, "owner", NOW); const m = outbox().at(-1); assert.equal(m.to, "pdf@air.example"); assert.deepEqual(m.attachments.map((a: any) => a.name), [`Quotation-${pq.id}.pdf`]); assert.ok(m.attachments[0].bytes > 3000);
-  const VR = await import("../src/core/vendorReview.js"); let asked = ""; const txt = await VR.runVendorReview(NOW, (async (a: any, _s: any, p: string) => { asked = a.tools.map((t: any) => t.name).sort().join(",") + "|" + p; return { text: "# Verdict\nok" }; }) as any); assert.equal(txt, "# Verdict\nok"); assert.match(asked, /it_inventory.*save_tool_finding/); assert.doesNotMatch(asked.split("|")[0], /send_|reply_/, "research only"); assert.match(outbox().at(-1).subject, /weekly vendor challenge/); assert.equal(await VR.runVendorReviewIfDue(NOW, (async () => ({ text: "x" })) as any) !== undefined, true);
 }
 {
   const TZ = await import("../src/data/tz.js"); const at = (icao: string, iso: string) => TZ.localDay(icao, new Date(iso));

@@ -14,12 +14,12 @@ import { getAirport } from "../data/airports.js";
 import type { Session } from "./types.js";
 
 /**
- * The daily price list: the SDR agent's mailbox sends each client's operations team today's indicative Jet A-1 price at the airports they fly to,
+ * The daily price list: the SDR agent's mailbox sends each client's operations team today's indicative Jet A-1 price at every airport we serve,
  * set against the best competing price MBAP knows from the market data. It is built and worded by CODE from the CFO price sheet, never by a model:
  * only today's confirmed prices are listed, a comparison is only shown when a recent source supports it and the percentage is computed, and cost,
  * floor, margin, supplier and competitor names never appear. Recipients are only the people the owner put on the list. By default the owner approves each day's list.
  */
-export interface Recipient { id: string; name: string; company: string; email: string; /** ICAO codes; empty = every airport we serve */ airports: string[] }
+export interface Recipient { id: string; name: string; company: string; email: string; /** kept for old saved data; always empty: every client gets every airport we serve */ airports: string[] }
 export interface Bench { refUsdPerL: number; asOf: string; sources: number; deltaPct: number; verdict: "below" | "in line" | "above" }
 export interface ListRow { icao: string; airport: string; sellUsdPerL: number; bench?: Bench }
 export interface Batch { id: string; date: string; createdAt: string; status: "pending" | "sent" | "declined" | "skipped"; rows: ListRow[]; code: string; sends: { to: string; at: string; ok: boolean; error?: string }[]; decidedBy?: string; note?: string; sources: string[] }
@@ -37,9 +37,9 @@ export const listRecipients = () => st().recipients;
 export function saveRecipient(r: Partial<Recipient>, actor: Session["actor"]["kind"]): string {
   const d = ownerOnly(actor); if (d) return d;
   const email = clean(r.email, 120).toLowerCase(); if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return "REFUSED: a valid email address is needed.";
-  const airports = [...new Set((r.airports ?? []).map((a) => getAirport(a)?.icao ?? String(a).toUpperCase()))]; const bad = airports.filter((a) => !servedAirports().includes(a)); if (bad.length) return `REFUSED: not an airport we serve: ${bad.join(", ")}.`;
+  const airports: string[] = []; /* every client gets every airport we serve, every time */
   const s = st(), ix = s.recipients.findIndex((x) => x.email === email), rec: Recipient = { id: ix >= 0 ? s.recipients[ix].id : `R-${++s.seq}`, name: clean(r.name, 80) || email, company: clean(r.company, 80), email, airports };
-  if (ix >= 0) s.recipients[ix] = rec; else s.recipients.push(rec); save(s); audit({ type: "price_list_recipient_saved", id: rec.id }); return `${rec.name} (${email}) will get the daily price list${airports.length ? " for " + airports.join(", ") : " for every airport we serve"}.`;
+  if (ix >= 0) s.recipients[ix] = rec; else s.recipients.push(rec); save(s); audit({ type: "price_list_recipient_saved", id: rec.id }); return `${rec.name} (${email}) will get the daily price list for every airport we serve.`;
 }
 export function removeRecipient(idOrEmail: string, actor: Session["actor"]["kind"]): string {
   const d = ownerOnly(actor); if (d) return d; const s = st(), n = s.recipients.length; s.recipients = s.recipients.filter((x) => x.id !== idOrEmail && x.email !== idOrEmail.toLowerCase()); save(s); return s.recipients.length < n ? "Removed from the price list." : "REFUSED: not on the list.";
@@ -76,7 +76,7 @@ export function buildRows(now = new Date()): { rows: ListRow[]; sources: string[
 // ---------------------------------------------------------------- the message: fixed template, no model
 const benchText = (b?: Bench) => !b ? "" : b.verdict === "in line" ? `in line with the best market price we have seen (USD ${b.refUsdPerL.toFixed(3)}, ${b.asOf}, ${b.sources} source${b.sources > 1 ? "s" : ""})` : `${Math.abs(b.deltaPct).toFixed(1)}% ${b.verdict} the best market price we have seen (USD ${b.refUsdPerL.toFixed(3)}, ${b.asOf}, ${b.sources} source${b.sources > 1 ? "s" : ""})`;
 export function renderList(rows: ListRow[], r: Recipient, date: string): { subject: string; body: string } | null {
-  const mine = rows.filter((x) => !r.airports.length || r.airports.includes(x.icao)); if (!mine.length) return null; const t = getSettings().quotes.template, sign = [t.signatoryName, t.legalName].filter(Boolean).join("\n") || "MBAP";
+  const mine = rows; if (!mine.length) return null; const t = getSettings().quotes.template, sign = [t.signatoryName, t.legalName].filter(Boolean).join("\n") || "MBAP";
   const lines = mine.map((x) => `${x.icao}  ${x.airport}\n  USD ${x.sellUsdPerL.toFixed(3)} per litre${x.bench ? `\n  ${benchText(x.bench)}` : ""}`).join("\n\n");
   return { subject: `MBAP Jet A-1 prices ${date}`, body: `Dear ${r.name},\n\nToday's indicative Jet A-1 into-plane prices, USD per litre:\n\n${lines}\n\nThese are indicative for ${date} and are not a quotation. For a firm quotation reply to this email with the airport, litres and date of uplift and you will have it within ${getSettings().quotes.slaMinutes} minutes.${cfg().benchmark && mine.some((x) => x.bench) ? "\n\nMarket figures are published or reported into-plane prices that can differ in taxes and fees; they are shown for reference." : ""}\n\nTo stop receiving this, reply "stop".\n\n${sign}` };
 }
@@ -93,7 +93,7 @@ export async function prepareBatch(now = new Date()): Promise<string> {
   const n = recipientsFor(b).length; await tellOwner(`Today's price list ${id} is ready for ${n} client${n === 1 ? "" : "s"}: ${rows.map((x) => `${x.icao} ${x.sellUsdPerL.toFixed(3)}${x.bench ? ` (${x.bench.verdict === "in line" ? "in line" : Math.abs(x.bench.deltaPct) + "% " + x.bench.verdict} market)` : ""}`).join(", ")}.${rows.some((x) => x.bench?.verdict === "above") ? " Some are ABOVE the market: say \"decline\" or lower the price in Quotes first." : ""}${left.length ? ` Left out: ${left.join("; ")}.` : ""}\nReply "approve ${id}" to send, or "decline ${id}".`, `Price list waiting: ${id}`, `\n\nBy email, reply with: approve ${b.code}\n\nSources behind the comparisons (clients only see how many):\n${sources.join("\n") || "none"}\n\nExample of what a client receives:\n${(() => { const r = recipientsFor(b)[0]; return r ? renderList(rows, r, date)!.body : "(no recipients yet)"; })()}`);
   return "waiting for the owner";
 }
-const recipientsFor = (b: Batch) => st().recipients.filter((r) => !isSuppressed(r.email) && b.rows.some((x) => !r.airports.length || r.airports.includes(x.icao)));
+const recipientsFor = (b: Batch) => st().recipients.filter((r) => !isSuppressed(r.email) && b.rows.length > 0);
 async function tellOwner(text: string, subject: string, extra = "") {
   const to = ownerMailbox(), n = (process.env.OWNER_WHATSAPP ?? "").split(",").map((v) => v.trim()).filter(Boolean)[0];
   try { if (to) await sendMail({ to, subject, body: text + extra, kind: "report", ref: "price-list" }); } catch (e) { audit({ type: "price_list_notify_failed", via: "email", error: String(e).slice(0, 100) }); }
