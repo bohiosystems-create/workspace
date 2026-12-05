@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { audit } from "./audit.js";
+import { relayToClient } from "./instinctRelay.js";
 import { loadJson, saveJson } from "./persist.js";
 import { sendMail } from "./mail.js";
 import { mailboxOf } from "./mailboxes.js";
@@ -25,7 +26,7 @@ import type { Session } from "./types.js";
 export type QStatus = "needs_info" | "pending_owner" | "sent" | "declined" | "expired";
 export interface Contact { name?: string; company?: string; email?: string; phone?: string }
 export interface Quote {
-  id: string; created: string; updated: string; status: QStatus; channel: "email" | "whatsapp" | "panel"; contact: Contact;
+  id: string; created: string; updated: string; status: QStatus; channel: "email" | "whatsapp" | "panel" | "instinct"; contact: Contact;
   airport?: string; airportName?: string; product: string; litres?: number; upliftDate?: string; aircraft?: string; request: string; requestedPrice?: number;
   priceUsdPerL?: number; totalUsd?: number; /** the owner took this quote to the absolute floor on purpose */ strategic?: boolean; validUntil?: string; flags: string[]; missing: string[]; mailbox?: string; threadSubject?: string;
   revisionOf?: string; edited?: boolean; sent?: { at: string; by: "owner" | "auto"; via: string }; decided?: { at: string; note?: string }; infoRequests: number; ownerNotified?: boolean; emailCode?: string; counters?: number; requestText?: string; dueBy?: string; prepared?: { by: string; sheetDate: string; at: string }; checks?: Check[]; review?: { by: string; ok: boolean; issues: string[]; at: string }; nudged?: "soon" | "late"; confirmed?: { at: string; jobId: string };
@@ -62,6 +63,8 @@ const floorOf = (q: { airport?: string; strategic?: boolean }, now = new Date())
 /** Quotes past their validity are expired when read. */
 function sweep(s: Store, now: Date): boolean { let ch = false; for (const q of s.quotes) if (q.status === "sent" && q.validUntil && q.validUntil < day(now)) { q.status = "expired"; ch = true; } return ch; }
 export function listQuotes(status?: QStatus, now = new Date()): Quote[] { const s = st(); if (sweep(s, now)) save(s); return s.quotes.filter((q) => !status || q.status === status).sort((a, b) => lastTime(b).localeCompare(lastTime(a))); }
+/** Keep the client's own words with the quote: the checks compare the quote against them. */
+export function attachRequest(id: string, text: string, now = new Date()) { const s = st(), q = s.quotes.find((x) => x.id === id); if (!q) return; q.requestText = text.slice(0, 1500); if (q.status === "pending_owner") q.checks = verifyQuote(q, now); save(s); }
 export const getQuote = (id: string): Quote | undefined => st().quotes.find((q) => q.id === id);
 export const openQuotesFor = (c: { email?: string; phone?: string }): Quote[] => st().quotes.filter((q) => ["needs_info", "pending_owner", "sent"].includes(q.status) && ((c.email && q.contact.email?.toLowerCase() === c.email.toLowerCase()) || (c.phone && q.contact.phone && digits(q.contact.phone) === digits(c.phone))));
 
@@ -224,6 +227,7 @@ export function ackText(o: { echo?: string; dueBy?: Date; slaMinutes?: number } 
 
 // ---------------------------------------------------------------- sending, approving, editing
 async function deliver(q: Quote, subject: string, body: string): Promise<string> {
+  if (q.channel === "instinct") return await relayToClient({ kind: /^Quotation\b/i.test(subject) ? "quote" : "info", quoteId: q.id, to: { name: q.contact.name, company: q.contact.company, email: q.contact.email, phone: q.contact.phone }, subject, body });
   if (q.channel === "whatsapp" || (!q.contact.email && q.contact.phone)) { if (!waConfigured()) throw new Error("WhatsApp is not configured"); await sendWhatsAppText(q.contact.phone!, `${subject}\n\n${body}`); return "whatsapp"; }
   if (!q.contact.email) throw new Error("no email address");
   const from = q.mailbox ?? mailboxOf("sdr-ae"); await sendMail({ to: q.contact.email, subject, body, kind: "care", ref: q.id, ...(from ? { from } : {}) }); return "email";

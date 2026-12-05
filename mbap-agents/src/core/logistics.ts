@@ -1,4 +1,5 @@
 import { audit } from "./audit.js";
+import { relayToClient } from "./instinctRelay.js";
 import { loadJson, saveJson } from "./persist.js";
 import { sendMail } from "./mail.js";
 import { mailboxOf } from "./mailboxes.js";
@@ -112,6 +113,7 @@ async function askCustomer(j: Job, missing: string[], now: Date) {
   try { await deliverCustomer(j, `Re: ${j.threadSubject?.replace(/^re:\s*/i, "") ?? "your fuel order"} (${j.id}: flight details)`, detailsRequestText(j, missing)); const s = st(), x = s.jobs.find((y) => y.id === j.id); if (x) { x.infoRequests++; save(s); } } catch (e) { audit({ type: "logistics_ask_failed", job: j.id, error: String(e).slice(0, 120) }); }
 }
 async function deliverCustomer(j: Job, subject: string, body: string) {
+  if (j.channel === "instinct") { await relayToClient({ kind: "info", jobId: j.id, quoteId: j.quoteId, to: { name: j.contact.name, company: j.contact.company, email: j.contact.email, phone: j.contact.phone }, subject, body }); return; }
   if (j.channel === "whatsapp" || (!j.contact.email && j.contact.phone)) { if (!waConfigured()) throw new Error("WhatsApp is not configured"); await sendWhatsAppText(j.contact.phone!, `${subject}\n\n${body}`); return; }
   if (!j.contact.email) throw new Error("no email address"); const from = j.mailbox ?? mailboxOf("sdr-ae"); await sendMail({ to: j.contact.email, subject, body, kind: "care", ref: j.id, ...(from ? { from } : {}) });
 }

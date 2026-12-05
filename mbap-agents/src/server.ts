@@ -33,6 +33,8 @@ import { computeDailyPrices, currentSheet, overrideRow, raiseFlags } from "./cor
 import { awaitingPrices } from "./core/procurement.js";
 import * as LG from "./core/logistics.js";
 import * as PL from "./core/priceList.js";
+import { apiEnabled, authOk } from "./core/instinctRelay.js";
+import { quotesSince, messagesApi, handleEvent } from "./core/instinctApi.js";
 import { logisticsRunning, runLogisticsIfDue } from "./core/logisticsJobs.js";
 import { runPriceCollect } from "./core/procurementJobs.js";
 import { getAirport } from "./data/airports.js";
@@ -88,6 +90,13 @@ createServer(async (req, res) => {
         for (const m of parseInbound(JSON.parse(raw.toString()))) void handleWhatsApp(m.from, m.text, m.id, { phoneId: m.phoneId, mediaId: m.mediaId }).catch((e) => console.error("whatsapp inbound:", e));
         return;
       }
+    }
+    if (path.startsWith("/api/v1/")) { // Instinct: its own key, never the panel token
+      if (!apiEnabled()) return json(res, 404, { error: "not enabled" }); if (!authOk(String(req.headers.authorization ?? ""))) return json(res, 401, { error: "unauthorized" });
+      const since = url.searchParams.get("since") || undefined; if (since && Number.isNaN(Date.parse(since))) return json(res, 400, { error: "since must be an ISO timestamp" });
+      if (req.method === "GET" && path === "/api/v1/quotes") return json(res, 200, quotesSince(since)); if (req.method === "GET" && path === "/api/v1/messages") return json(res, 200, messagesApi(since));
+      if (req.method === "POST" && path === "/api/v1/events") { let b: unknown; try { b = JSON.parse((await readBody(req, 100_000)).toString() || "{}"); } catch { return json(res, 400, { error: "invalid JSON" }); } const r = await handleEvent(b); return json(res, r.status, r.body); }
+      return json(res, 404, { error: "unknown endpoint" });
     }
     if (!authed(req)) return json(res, 401, { error: process.env.MBAP_API_TOKEN ? "unauthorized" : "set MBAP_API_TOKEN to enable the API" });
 
