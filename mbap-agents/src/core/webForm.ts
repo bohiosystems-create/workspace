@@ -1,0 +1,24 @@
+import { randomUUID } from "node:crypto";
+import { audit } from "./audit.js";
+import { handleQuoteMail, quoteMailbox } from "./quoteJobs.js";
+import { runAgent } from "./agent.js";
+
+/**
+ * RFQ from the website form: POST /api/rfq (JSON or form). Public, so: optional shared key (RFQ_FORM_KEY), a hidden honeypot field, a size limit,
+ * at most 5 submissions per IP per hour, and a valid email address. It then runs through exactly the same pipeline as an emailed request, and every reply goes to the email given.
+ */
+const hits = new Map<string, number[]>();
+const clean = (v: unknown, n: number) => String(v ?? "").replace(/[\u0000-\u001f]+/g, " ").trim().slice(0, n);
+export const corsHeaders = (origin: string | undefined) => { const allow = (process.env.RFQ_ALLOWED_ORIGIN ?? "").split(",").map((x) => x.trim()).filter(Boolean); return allow.length && origin && (allow.includes(origin) || allow.includes("*")) ? { "access-control-allow-origin": origin, "access-control-allow-headers": "content-type,x-rfq-key", "access-control-allow-methods": "POST,OPTIONS", vary: "origin" } : {}; };
+export async function handleWebRfq(b: Record<string, unknown>, ip: string, key: string | undefined, run: typeof runAgent = runAgent, now = new Date()): Promise<{ code: number; body: unknown }> {
+  if (process.env.RFQ_FORM_KEY && key !== process.env.RFQ_FORM_KEY) return { code: 401, body: { error: "unauthorized" } };
+  if (clean(b.website ?? b.company_url ?? b.hp, 50)) return { code: 200, body: { ok: true } }; // honeypot: bots fill it, the answer looks the same
+  const t = (hits.get(ip) ?? []).filter((x) => now.getTime() - x < 3_600_000); if (t.length >= 5) return { code: 429, body: { error: "too many requests" } }; t.push(now.getTime()); hits.set(ip, t);
+  const email = clean(b.email, 120).toLowerCase(); if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) return { code: 400, body: { error: "a valid email address is required" } };
+  const F: [string, string][] = [["Name", "name"], ["Company", "company"], ["Phone", "phone"], ["Airport", "airport"], ["Uplift date", "uplift_date"], ["Quantity", "quantity"], ["Unit", "unit"], ["Aircraft", "aircraft"], ["Product", "product"], ["Message", "message"]];
+  const lines = F.map(([l, k]) => [l, clean(b[k] ?? b[k.replace(/_./g, (m) => m[1].toUpperCase())], k === "message" ? 1500 : 120)]).filter(([, v]) => v).map(([l, v]) => `${l}: ${v}`);
+  if (lines.length < 2) return { code: 400, body: { error: "please tell us the airport and the quantity" } };
+  const mailbox = quoteMailbox(), id = `web-${randomUUID()}`;
+  void handleQuoteMail({ id, subject: "Website fuel request", from: email, body: `Request received through the website form.\n${lines.join("\n")}` }, mailbox, run, now).catch((e) => audit({ type: "web_rfq_failed", error: String(e).slice(0, 120) }));
+  audit({ type: "web_rfq", id }); return { code: 200, body: { ok: true, message: "Thank you. We have received your request and will reply by email." } };
+}

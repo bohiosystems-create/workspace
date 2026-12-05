@@ -7,6 +7,7 @@ import { agents } from "./agents/index.js";
 import { attachFullEnrich, fullenrichStatus } from "./core/fullenrich.js";
 import { getSession } from "./core/sessions.js";
 import { handleWhatsApp, handleSms } from "./core/inbound.js";
+import { handleWebRfq, corsHeaders } from "./core/webForm.js";
 import { verifyTwilio, parseTwilio } from "./core/twilio.js";
 import { listDrafts, resolveDraft } from "./core/outreach.js";
 import { insights, allMemory } from "./core/memory.js";
@@ -91,6 +92,11 @@ createServer(async (req, res) => {
         for (const m of parseInbound(JSON.parse(raw.toString()))) void handleWhatsApp(m.from, m.text, m.id, { phoneId: m.phoneId, mediaId: m.mediaId, file: m.file }).catch((e) => console.error("whatsapp inbound:", e));
         return;
       }
+    }
+    if (path === "/api/rfq") { // website form: public, guarded in handleWebRfq
+      const cors = corsHeaders(String(req.headers.origin ?? "")); if (req.method === "OPTIONS") { res.writeHead(204, cors); return res.end(); }
+      if (req.method === "POST") { const raw = (await readBody(req, 20_000)).toString(), ct = String(req.headers["content-type"] ?? ""); let b: Record<string, unknown>; try { b = ct.includes("json") ? JSON.parse(raw || "{}") : Object.fromEntries(new URLSearchParams(raw)); } catch { res.writeHead(400, cors); return res.end("{}"); }
+        const r = await handleWebRfq(b, String(req.headers["x-forwarded-for"] ?? req.socket.remoteAddress ?? "").split(",")[0].trim(), String(req.headers["x-rfq-key"] ?? "") || undefined); res.writeHead(r.code, { "content-type": "application/json", ...cors }); return res.end(JSON.stringify(r.body)); }
     }
     if (path === "/webhooks/twilio" && req.method === "POST") { // Twilio SMS: public URL, every POST must carry a valid X-Twilio-Signature
       const raw = (await readBody(req, 200_000)).toString(), params = Object.fromEntries(new URLSearchParams(raw)) as Record<string, string>, base = (process.env.PUBLIC_URL ?? "").replace(/\/$/, "");

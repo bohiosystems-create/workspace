@@ -384,4 +384,12 @@ process.env.OPENROUTER_API_KEY = "k"; for (const id of ["cfo", "sdr-ae"] as cons
     const r2 = await PF.handlePaymentProof({ text: "paid", sender: "x@y.example", source: "email" }, (async () => ({ text: "not json" })) as any, NOW); assert.equal(r2, "held for the owner"); }
   { BK.logBooking({ quoteId: "Q-9002", client: "Wrong Air", airport: "FZAA", priceUsdPerL: 1, litres: 1000 }, NOW); const r = await PF.handlePaymentProof({ text: "paid 500 for Q-9002", sender: "w@y.example", source: "WhatsApp" }, (async () => ({ text: '{"amountUsd": 500, "reference": "Q-9002"}' })) as any, NOW); assert.match(r, /does not match the invoice 1000/); assert.equal(BK.bookingFor("Q-9002")!.paid, undefined, "a wrong amount is never logged"); }
 }
+{
+  const WF = await import("../src/core/webForm.js"); let seen = ""; const run = (async (a: any, s: any, p: string) => { if (!s.id.startsWith("ack:")) seen = p; return { text: "ok" }; }) as any;
+  assert.equal((await WF.handleWebRfq({ email: "bad", airport: "FZAA", quantity: "5000" }, "1.1.1.1", undefined, run, NOW)).code, 400);
+  assert.equal((await WF.handleWebRfq({ email: "w@web.example", website: "http://spam" }, "1.1.1.2", undefined, run, NOW)).code, 200); assert.equal(seen, "", "honeypot: silently dropped");
+  assert.equal((await WF.handleWebRfq({ email: "w@web.example", airport: "FZAA", quantity: "5000", unit: "litres", uplift_date: "2026-12-20", company: "Web Air" }, "1.1.1.3", undefined, run, NOW)).code, 200); await new Promise((r) => setTimeout(r, 300)); assert.match(seen, /Website form[\s\S]*Airport: FZAA[\s\S]*Quantity: 5000/i.source ? /Request received through the website form[\s\S]*Airport: FZAA[\s\S]*Quantity: 5000/ : /x/);
+  process.env.RFQ_FORM_KEY = "k"; assert.equal((await WF.handleWebRfq({ email: "w@web.example", airport: "FZAA" }, "1.1.1.4", "wrong", run, NOW)).code, 401); delete process.env.RFQ_FORM_KEY;
+  for (let i = 0; i < 5; i++) await WF.handleWebRfq({ email: "r@web.example", airport: "FZAA", quantity: "1" }, "9.9.9.9", undefined, run, NOW); assert.equal((await WF.handleWebRfq({ email: "r@web.example", airport: "FZAA", quantity: "1" }, "9.9.9.9", undefined, run, NOW)).code, 429);
+}
 console.log("quotes ok"); process.exit(0);
