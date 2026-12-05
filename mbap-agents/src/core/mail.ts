@@ -2,10 +2,11 @@ import { appendFileSync, mkdirSync } from "node:fs";
 import { audit } from "./audit.js";
 import { DATA_DIR } from "./persist.js";
 import { recordUsage } from "./usage.js";
+import { getSettings } from "./settings.js";
 
 export interface Mail { to: string; subject: string; body: string; html?: boolean; kind: "invoice" | "collection" | "report" | "outreach" | "onbehalf" | "care" | "procurement" | "logistics"; ref: string;
   /** Mailbox to send from (the owner's, for on-behalf mail). Defaults to MAIL_SENDER. Must be inside the app's Exchange access policy. */
-  from?: string; bcc?: string[]; attachments?: { name: string; contentType: string; bytes: Buffer }[] }
+  from?: string; /** visible copy: the owner is copied on every email except his own reports (set automatically) */ cc?: string[]; bcc?: string[]; attachments?: { name: string; contentType: string; bytes: Buffer }[] }
 
 /**
  * Mail adapter. Sends through Microsoft 365 (Microsoft Graph, app-only) when configured:
@@ -32,14 +33,21 @@ export async function graphToken(): Promise<string> {
 
 export function resetMailTokenForTests() { token = null; }
 
-export async function sendMail(m: Mail): Promise<string> {
+/** The owner is visibly copied on every email the agents send (never on his own reports, and never twice). */
+function withOwnerCc(m: Mail): Mail {
+  const o = getSettings().ownerEmail.trim().toLowerCase(); if (!o || m.kind === "report") return m;
+  const have = [m.to, ...(m.cc ?? []), ...(m.bcc ?? [])].map((x) => x.toLowerCase()); if (have.includes(o)) return m;
+  return { ...m, cc: [...(m.cc ?? []), o] };
+}
+export async function sendMail(m0: Mail): Promise<string> {
+  const m = withOwnerCc(m0);
   recordUsage({ type: "email_sent", qty: 1 });
   const id = `MAIL-${Date.now().toString(36)}`;
   if (configured()) {
     const res = await fetch(`https://graph.microsoft.com/v1.0/users/${encodeURIComponent(m.from ?? process.env.MAIL_SENDER!)}/sendMail`, {
       method: "POST",
       headers: { authorization: `Bearer ${await graphToken()}`, "content-type": "application/json" },
-      body: JSON.stringify({ message: { subject: m.subject, body: { contentType: m.html ? "HTML" : "Text", content: m.body }, toRecipients: [{ emailAddress: { address: m.to } }], ...(m.attachments?.length ? { attachments: m.attachments.map((a) => ({ "@odata.type": "#microsoft.graph.fileAttachment", name: a.name, contentType: a.contentType, contentBytes: a.bytes.toString("base64") })) } : {}), ...(m.bcc?.length ? { bccRecipients: m.bcc.map((a) => ({ emailAddress: { address: a } })) } : {}) }, saveToSentItems: true }),
+      body: JSON.stringify({ message: { subject: m.subject, body: { contentType: m.html ? "HTML" : "Text", content: m.body }, toRecipients: [{ emailAddress: { address: m.to } }], ...(m.attachments?.length ? { attachments: m.attachments.map((a) => ({ "@odata.type": "#microsoft.graph.fileAttachment", name: a.name, contentType: a.contentType, contentBytes: a.bytes.toString("base64") })) } : {}), ...(m.cc?.length ? { ccRecipients: m.cc.map((a) => ({ emailAddress: { address: a } })) } : {}), ...(m.bcc?.length ? { bccRecipients: m.bcc.map((a) => ({ emailAddress: { address: a } })) } : {}) }, saveToSentItems: true }),
     });
     if (res.status !== 202) throw new Error(`Microsoft Graph sendMail failed (${res.status}): ${(await res.text()).slice(0, 300)}`);
     audit({ type: "email_sent", via: "m365", id, to: m.to, kind: m.kind, ref: m.ref, subject: m.subject });

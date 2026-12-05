@@ -25,6 +25,7 @@ export const draftQuoteTool = betaZodTool({
     if (i.unit === "usgal" && i.litres) i = { ...i, litres: Math.round(i.litres * 3.785411784) };
     const r = Q.draftQuote(i, o); if (!r.ok) return `REFUSED: ${r.error}.`;
     const q = r.quote; void Q.notifyAfter(q);
+    if (q.status === "declined") return isExternal() ? `Recorded as ${q.id}. m.b.a.p. sells Jet A-1 only: the customer is told by code that we cannot quote that product. Do not offer another product and state no price.` : JSON.stringify({ id: q.id, status: q.status, flags: q.flags });
     if (isExternal()) return q.status === "needs_info" ? `Recorded as ${q.id}. We still need: ${q.missing.join("; ")}. Ask for just that. State no price.` : `Recorded as ${q.id}. Our team is preparing the quotation${q.dueBy ? `: tell the customer to expect it by ${q.dueBy.slice(11, 16)} UTC` : ""}. State no price.`;
     return JSON.stringify({ id: q.id, status: q.status, airport: q.airport, litres: q.litres, priceUsdPerL: q.priceUsdPerL, flags: q.flags, missing: q.missing, note: q.status === "pending_owner" ? "waiting for the owner" : "the customer was asked for the missing details" });
   },

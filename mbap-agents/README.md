@@ -94,6 +94,12 @@ Plain HTTPS REST with JSON, one API key (`INSTINCT_API_KEY`, 24+ characters, `Au
 
 m.b.a.p. still prices, checks and waits for your approval; Instinct only talks to the client. Tested against mocks only.
 
+## Email, product and timing rules
+
+- The owner is visibly copied (cc) on every email the agents send (set `ownerEmail`); not on his own reports.
+- Jet A-1 only: a request for another product (Avgas, Jet A, diesel...) is declined politely on the same channel, no price, no supplier asked. A request that names no product means Jet A-1.
+- The quote is promised within 5 minutes (`quotes.slaMinutes`); the owner is chased every 4 minutes from minute 4 (`quotes.nudgeMinutes`) until he decides.
+
 ## Pricing rules (model 14, fixed fee per litre)
 
 - Price = the supplier's all-in cost (fuel in the aircraft, with into-plane, airport fees and taxes; or fuel plus each partner's quoted per-litre cost where services are bought separately) + a fixed fee per litre for the quarter of the uplift date: year 1 Q1 0.0223, Q2 0.0145, Q3-Q4 0.01225; year 2 0.0161; year 3 0.0153 (`pricing.feeUsdPerL`, 12 quarters from `salesStart`). No percentage, no cap, no overhead line, no discount budget.
