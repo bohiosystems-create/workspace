@@ -155,6 +155,15 @@ Chasing schedule (`src/core/dunning.ts`, **assumed defaults, CFO to confirm**): 
 - disputes (`flag_dispute`) and payment promises (`log_payment_promise`) pause chasing.
 Emails go through Microsoft 365 once configured (CHECKLIST.md), else to `data-out/outbox.jsonl`.
 
+## Pack 7: daily budget, fee cap, ceilings, weight, metered billing
+
+- **Daily budget.** Litres sold are compared with the plan day by day (the quarter's litres spread evenly over its days), through yesterday. The CFO daily report carries "Sales year to date" and "Actual vs budget" (sales_ytd). Code (`volumeWatch.ts`, every 30 s scheduler tick) messages the owner by WhatsApp and email as soon as litres are `volumeAlertPct` (default 1%) behind budget, then again each day it stays behind.
+- **Fee lift and hard cap.** A shortfall raises the floor in force and adds a lift to quotes, but the fee never exceeds `feeCapUsdPerL` (0.015) from year 1 quarter 2. A capped quote says so. A lift is only priced after 7 days of the year.
+- **Regulated ceilings** (`src/data/ceilings.ts`, preloaded from the 5 Dec 2026 reference; the owner changes them with `set_price_ceiling`). A binding ceiling cuts the quote price in code (rounded down) and a hard check refuses to send above it. When ceiling minus supplier cost leaves less than the budgeted fee (lift included, within the cap), the quote is flagged UNECONOMICAL for the owner. Nigeria is advisory: warning only.
+- **kg and lb.** Only when the client wrote the quantity in kg or lb and the supplier's density for that airport is on file (`record_density`, 0.775 to 0.840 kg/L). Without it nothing is converted or quoted by weight; a task asks the supplier. Weight and price per kg or lb are shown on the quote only in that case.
+- **Metered billing.** The quote says the quantity is an estimate and invoicing is on the metered volume on the fuel ticket (`recordMetered` feeds litres sold).
+- **Aircraft table.** Gives the litres for "full tank" and flags a requested quantity above a full tank.
+
 ## Pricing guardrails (from the diagram)
 Buy cost $1.120/L flat; list $1.205. Never at or below cost; below the contract-year average sell price (Y1 1.139 / Y2 1.166 / Y3 1.165) needs approval. Enforced by `price_check` and by invoice creation.
 
