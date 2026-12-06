@@ -1,3 +1,4 @@
+import { unguarded } from "./taint.js";
 import { agents } from "../agents/index.js";
 import { runAgent } from "./agent.js";
 import { audit } from "./audit.js";
@@ -22,7 +23,7 @@ export const QUOTE_INTENT = /\b(quot(e|ation|ing)|rfq|price|pricing|jet\s*a-?1|a
 const OPT_OUT = /^\s*(stop|unsubscribe|cancel|opt[\s-]?out|remove me)\b/i;
 export const quoteMailbox = () => (process.env.QUOTE_MAILBOX ?? mailboxOf("sdr-ae") ?? process.env.MAIL_SENDER ?? "").toLowerCase();
 
-export function reviewAgent(): AgentDef { const b = agents.find((a) => a.id === "owner-desk")!; return { ...b, model: process.env.MODEL_QUOTE_REVIEW ?? process.env.MODEL_QUOTES ?? FAST_MODEL(), effort: "low", customerFacing: false, webSearch: false, tools: b.tools.filter((t) => ["quote_context", "review_quote"].includes(t.name)) }; }
+export function reviewAgent(): AgentDef { const b = agents.find((a) => a.id === "owner-desk")!; return { ...b, model: process.env.MODEL_QUOTE_REVIEW ?? process.env.MODEL_QUOTES ?? FAST_MODEL(), effort: "low", customerFacing: false, webSearch: false, tools: b.tools.filter((t) => ["quote_context", "review_quote"].includes(t.name)).map(unguarded) }; }
 let reviewRun: typeof runAgent = runAgent; export const setReviewRunner = (r: typeof runAgent) => { reviewRun = r; };
 registerReviewer(async (q: Quote) => {
   const session: Session = { id: `quote-review:${q.id}`, actor: { kind: "system" }, history: [] };

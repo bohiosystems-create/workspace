@@ -1,9 +1,11 @@
+import { litresFromUsg } from "./money.js";
 import { audit } from "./audit.js";
 import { sendMail } from "./mail.js";
 import { ownerMailbox } from "./outreach.js";
 import * as Q from "./quoting.js";
 import * as L from "./logistics.js";
-import { messagesSince, inboundSince, refFor, setRef } from "./instinctRelay.js";
+import { messagesSince, inboundSince, refFor, setRef, relayToClient } from "./instinctRelay.js";
+import { extractRequest, compareWithRequest } from "./extract.js";
 
 /**
  * The API Instinct uses when it is the sales agent: plain HTTPS and JSON, one bearer key, polling.
@@ -25,8 +27,22 @@ export const messagesApi = (since?: string) => { const m = messagesSince(since);
 
 type R = { status: number; body: unknown };
 const bad = (error: string): R => ({ status: 400, body: { error } }), str = (v: unknown, n = 200) => (typeof v === "string" && v.trim() ? v.trim().slice(0, n) : undefined);
-const qty = (b: any): number | undefined | "bad" => { const l = b.litres, g = b.usGallons; if (l === undefined && g === undefined) return undefined; const v = l !== undefined ? Number(l) : Number(g) * G; return Number.isFinite(v) && v > 0 ? Math.round(v) : "bad"; };
+const qty = (b: any): number | undefined | "bad" => { const l = b.litres, g = b.usGallons; if (l === undefined && g === undefined) return undefined; const v = l !== undefined ? Number(l) : litresFromUsg(Number(g)); return Number.isFinite(v) && v > 0 ? Math.round(v) : "bad"; };
 const origin = (q: Q.Quote): Q.Origin => ({ channel: "instinct", email: q.contact.email, phone: q.contact.phone });
+
+/**
+ * Read the client's own words (AI readers with no tools, numbers worked out by code) and compare them with the fields Instinct sent.
+ * A disagreement or anything ambiguous becomes a question to the client through Instinct, and the quote cannot go out on its own.
+ */
+export async function checkClientWords(id: string, text: string, now = new Date()): Promise<void> {
+  const q = Q.getQuote(id); if (!q) return; const same = (p: Q.Quote) => (q.contact.email && p.contact.email === q.contact.email) || (q.contact.phone && p.contact.phone === q.contact.phone);
+  const pastOrders = Q.listQuotes(undefined, now).filter((p) => p.id !== id && p.sent && same(p)).map((p) => ({ id: p.id, created: p.created, airport: p.airport, litres: p.litres }));
+  try {
+    const x = await extractRequest(text, { now, pastOrders }), c = compareWithRequest({ litres: q.litres, airport: q.airport, upliftDate: q.upliftDate, asked: q.asked }, x, now);
+    Q.attachExtraction(id, x, c.questions, c.warnings); const ask = [...c.questions, ...x.questions], q1 = Q.getQuote(id)!;
+    if (ask.length && q1.status === "pending_owner") await relayToClient({ kind: "info", quoteId: id, to: { name: q.contact.name, company: q.contact.company, email: q.contact.email, phone: q.contact.phone }, subject: `Your fuel request (${id}): please confirm`, body: `Thank you for your request. Before we quote, please confirm:\n${ask.map((a) => `- ${a}`).join("\n")}` }, now);
+  } catch (e) { audit({ type: "extraction_failed", id, error: String((e as Error).message ?? e).slice(0, 120) }); }
+}
 
 export async function handleEvent(b: any, now = new Date()): Promise<R> {
   const type = str(b?.type, 30);
@@ -35,7 +51,7 @@ export async function handleEvent(b: any, now = new Date()): Promise<R> {
     const email = str(b.contact?.email, 120)?.toLowerCase(), phone = str(b.contact?.phone, 30)?.replace(/[^\d]/g, ""), n = qty(b); if (n === "bad") return bad("litres or usGallons must be a positive number");
     if (!email && !phone) return bad("contact.email or contact.phone is required: it is where the answer goes"); if (email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return bad("contact.email is not an email address");
     const text = str(b.requestText, 1500), r = Q.draftQuote({ airport: str(b.airport, 40), litres: n, product: str(b.product, 40), upliftDate: str(b.upliftDate, 40), aircraft: str(b.aircraft, 60), company: str(b.contact?.company, 100), contactName: str(b.contact?.name, 80), requestSummary: text?.slice(0, 400), requestedPriceUsdPerL: Number(b.requestedPriceUsdPerL) > 0 ? Number(b.requestedPriceUsdPerL) : undefined }, { channel: "instinct", email, phone }, now);
-    if (!r.ok) return bad(r.error); if (text) Q.attachRequest(r.quote.id, text, now); if (ref) setRef(ref, r.quote.id);
+    if (!r.ok) return bad(r.error); if (text) { Q.attachRequest(r.quote.id, text, now); await checkClientWords(r.quote.id, text, now); } if (ref) setRef(ref, r.quote.id);
     const how = await Q.notifyAfter(r.quote, now); const q = Q.getQuote(r.quote.id)!; return { status: 200, body: { quoteId: q.id, status: view(q, now).status, missing: q.missing, note: how } };
   }
   const q0 = Q.getQuote(str(b?.quoteId, 20) ?? ""); if (!type || !["reply", "accept", "new_quote"].includes(type)) return bad("type must be request_quote, reply, accept or new_quote"); if (!q0) return bad("unknown quoteId");
@@ -53,5 +69,6 @@ export async function handleEvent(b: any, now = new Date()): Promise<R> {
   }
   const n = qty(b); if (n === "bad") return bad("litres or usGallons must be a positive number");
   const r = Q.draftQuote({ id: q0.id, airport: str(b.airport, 40), litres: n, upliftDate: str(b.upliftDate, 40), aircraft: str(b.aircraft, 60), requestSummary: str(b.text, 400) }, origin(q0), now); if (!r.ok) return bad(r.error);
+  { const t = str(b.text, 1500); if (t) { Q.attachRequest(r.quote.id, t, now); await checkClientWords(r.quote.id, t, now); } }
   const how = await Q.notifyAfter(r.quote, now); const q = Q.getQuote(r.quote.id)!; return { status: 200, body: { quoteId: q.id, status: view(q, now).status, replaces: q0.id, note: how } };
 }

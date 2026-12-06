@@ -70,6 +70,7 @@ export function overrideRow(icao: string, o: { sell?: number; floor?: number; no
   const r = priceFor(icao, now); if (!r) return "REFUSED: no price row for that airport today: compute the sheet first.";
   for (const v of [o.sell, o.floor]) if (v !== undefined && !(v > r.costUsdPerL)) return "REFUSED: a price or floor at or below cost is never allowed.";
   if (o.sell !== undefined && o.floor !== undefined && o.floor > o.sell) return "REFUSED: the floor cannot be above the selling price.";
+  for (const v of [o.sell, o.floor]) if (v !== undefined && Math.abs(Math.round(v * 10_000) / 10_000 - v) > 1e-9) return "REFUSED: a price per litre has at most 4 decimals.";
   const s = st(); s.overrides[icao.toUpperCase()] = { ...o, date: day(now) }; saveJson("daily-prices", s); computeDailyPrices(now); audit({ type: "daily_price_override", icao: icao.toUpperCase(), ...o }); return `${icao.toUpperCase()} updated for today.`;
 }
 /** Human attention: big cost moves, rows with no fresh price. One task a day. */

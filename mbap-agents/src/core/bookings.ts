@@ -1,3 +1,4 @@
+import { lineTotalUsd } from "./money.js";
 import { audit } from "./audit.js";
 import { loadJson, saveJson } from "./persist.js";
 import { recordMetered, recordPaymentProof } from "./pricingModel.js";
@@ -12,12 +13,12 @@ const st = () => loadJson<S>("bookings", { n: 0, list: [] }), save = (s: S) => s
 export const bookings = () => st().list, bookingFor = (quoteId: string) => st().list.find((b) => b.quoteId === quoteId);
 export function logBooking(i: { quoteId: string; client: string; airport: string; upliftDate?: string; priceUsdPerL: number; litres: number }, now = new Date()): Booking {
   const s = st(), have = s.list.find((b) => b.quoteId === i.quoteId); if (have) return have;
-  const n = ++s.n, b: Booking = { id: `B-${String(n).padStart(4, "0")}`, quoteId: i.quoteId, client: i.client, airport: i.airport, upliftDate: i.upliftDate, priceUsdPerL: i.priceUsdPerL, estLitres: i.litres, estInvoiceUsd: +(i.priceUsdPerL * i.litres).toFixed(2), invoiceNo: `INV-${i.quoteId}`, at: now.toISOString() };
+  const n = ++s.n, b: Booking = { id: `B-${String(n).padStart(4, "0")}`, quoteId: i.quoteId, client: i.client, airport: i.airport, upliftDate: i.upliftDate, priceUsdPerL: i.priceUsdPerL, estLitres: i.litres, estInvoiceUsd: lineTotalUsd(i.priceUsdPerL, Math.round(i.litres)), invoiceNo: `INV-${i.quoteId}`, at: now.toISOString() };
   s.list.push(b); save(s); audit({ type: "booking_logged", id: b.id, quote: b.quoteId }); return b;
 }
 /** The fuel was metered: litres sold and the invoice follow the meter. */
 export function setMetered(quoteId: string, litres: number): string {
-  const s = st(), b = s.list.find((x) => x.quoteId === quoteId); recordMetered(quoteId, litres); if (!b) return "no booking for that quote"; b.meteredLitres = Math.round(litres); b.finalInvoiceUsd = +(b.priceUsdPerL * litres).toFixed(2); save(s);
+  const s = st(), b = s.list.find((x) => x.quoteId === quoteId); recordMetered(quoteId, litres); if (!b) return "no booking for that quote"; b.meteredLitres = Math.round(litres); b.finalInvoiceUsd = lineTotalUsd(b.priceUsdPerL, b.meteredLitres); save(s);
   return `${b.invoiceNo}: ${b.meteredLitres.toLocaleString("en-US")} L metered x ${b.priceUsdPerL} = USD ${b.finalInvoiceUsd.toLocaleString("en-US")} (estimate was USD ${b.estInvoiceUsd.toLocaleString("en-US")}).`;
 }
 /** Payment proof: the amount must match the invoice (final if metered, else the estimate) within 2%, else it is held for the owner. */

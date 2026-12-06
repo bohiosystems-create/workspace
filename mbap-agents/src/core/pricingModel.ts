@@ -1,3 +1,4 @@
+import { lineTotalUsd, sumUsd } from "./money.js";
 import { loadJson, saveJson } from "./persist.js";
 import { getSettings } from "./settings.js";
 
@@ -81,7 +82,7 @@ export function standardMarkup(date: Date | string = new Date(), asOf?: Date): n
 export const liftLost = (date: Date | string = new Date(), asOf?: Date) => +Math.max(0, feeFor(date) + feeLift(date, asOf) - standardMarkup(date, asOf)).toFixed(6);
 /** the floor mark-up: the lower of the floor in force and the fee charged */
 export const floorMarkup = (date: Date | string = new Date(), asOf?: Date) => +Math.min(floorInForce(asOf ?? (typeof date === "string" ? new Date() : date)).floorUsdPerL, standardMarkup(date, asOf)).toFixed(6);
-export const discountOf = (standard: number, price: number, litres: number) => Math.max(0, +((standard - price) * litres).toFixed(2));
+export const discountOf = (standard: number, price: number, litres: number) => { const L = Math.round(litres); return Math.max(0, sumUsd([lineTotalUsd(standard, L), -lineTotalUsd(price, L)])); };
 /** Record a confirmed sale and the EBITDA given up on it (price below standard). Idempotent per quote. */
 export function recordSale(quoteId: string, litres: number, discountUsd: number, upliftDate: string | undefined, now = new Date()) {
   const s = st(); if (s.sales.some((x) => x.quoteId === quoteId)) return; const dd = upliftDate && /^\d{4}-\d{2}-\d{2}$/.test(upliftDate) && upliftDate >= day(now) ? upliftDate : day(now); s.sales.push({ quoteId, q: quarterOf(dd), day: dd, litres, discountUsd, at: now.toISOString() }); saveJson("pricing-model", s);

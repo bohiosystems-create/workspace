@@ -1,3 +1,5 @@
+import type { Extraction } from "./extract.js";
+import { lineTotalUsd } from "./money.js";
 import { randomBytes } from "node:crypto";
 import { audit } from "./audit.js";
 import { relayToClient } from "./instinctRelay.js";
@@ -43,7 +45,7 @@ export interface Quote {
   airport?: string; airportName?: string; product: string; litres?: number; upliftDate?: string; aircraft?: string; request: string; requestedPrice?: number;
   /** regulated ceiling in force at the airport when quoted */ ceilingUsdPerL?: number; ceilingAdvisoryUsdPerL?: number; tooLowForCeiling?: boolean; /** the client asked in kg or lb: weight shown on the quote only then, and only with the supplier density */ asked?: { mass: number; unit: "kg" | "lb"; kgPerL: number };
   priceUsdPerL?: number; /** the CFO sheet price when the quote was drafted: a lower price is a discount charged to the launch budget */ standardUsdPerL?: number; /** what the client pays now, told by the owner */ clientPriceUsdPerL?: number; totalUsd?: number; /** the owner took this quote to the absolute floor on purpose */ strategic?: boolean; validUntil?: string; flags: string[]; missing: string[]; mailbox?: string; threadSubject?: string;
-  revisionOf?: string; edited?: boolean; sent?: { at: string; by: "owner" | "auto"; via: string }; decided?: { at: string; note?: string }; infoRequests: number; ownerNotified?: boolean; emailCode?: string; counters?: number; requestText?: string; dueBy?: string; prepared?: { by: string; sheetDate: string; at: string }; checks?: Check[]; review?: { by: string; ok: boolean; issues: string[]; at: string }; chases?: number; called?: boolean; clientAt?: string; clientChases?: number; clientChaseAt?: string; closedNo?: boolean; declinedSent?: boolean; confirmed?: { at: string; jobId: string };
+  revisionOf?: string; edited?: boolean; sent?: { at: string; by: "owner" | "auto"; via: string }; decided?: { at: string; note?: string }; infoRequests: number; ownerNotified?: boolean; emailCode?: string; counters?: number; requestText?: string; dueBy?: string; prepared?: { by: string; sheetDate: string; at: string }; checks?: Check[]; review?: { by: string; ok: boolean; issues: string[]; at: string }; chases?: number; called?: boolean; clientAt?: string; clientChases?: number; clientChaseAt?: string; closedNo?: boolean; declinedSent?: boolean; confirmed?: { at: string; jobId: string }; /** how code and the AI readers read the client's own words (see extract.ts) */ extraction?: Extraction & { mismatch: string[] };
 }
 export interface Check { id: string; ok: boolean; detail: string; /** a failing hard check blocks sending, for everyone */ hard: boolean }
 interface Store { seq: number; quotes: Quote[]; processed: string[]; acks: Record<string, number>; promises: Record<string, { dueBy: string; text: string; at: string }> }
@@ -80,6 +82,19 @@ function sweep(s: Store, now: Date): boolean { let ch = false; for (const q of s
 export function listQuotes(status?: QStatus, now = new Date()): Quote[] { const s = st(); if (sweep(s, now)) save(s); return s.quotes.filter((q) => !status || q.status === status).sort((a, b) => lastTime(b).localeCompare(lastTime(a))); }
 /** Keep the client's own words with the quote: the checks compare the quote against them. */
 export function attachRequest(id: string, text: string, now = new Date()) { const s = st(), q = s.quotes.find((x) => x.id === id); if (!q) return; q.requestText = text.slice(0, 1500); if (q.status === "pending_owner") q.checks = verifyQuote(q, now); save(s); }
+/** Store how the client's words were read. Questions and mismatches keep the quote from going out on its own and are shown to the owner. */
+export function attachExtraction(id: string, x: Extraction, mismatch: string[], warnings: string[]) { const s = st(), q = s.quotes.find((y) => y.id === id); if (!q) return; q.extraction = { ...x, warnings: [...x.warnings, ...warnings], mismatch }; save(s); }
+/** Why the client's own words do not yet prove the numbers, or null. Every number must be proven by code or looked up in our own data; anything only an AI could read waits for the owner. */
+export function extractionBlocker(q: Quote): string | null {
+  const x = q.extraction; if (!x) return q.channel === "instinct" || q.requestText ? "the client's words were not checked" : null;
+  if (x.mismatch.length || x.questions.length) return "the client's words raise a question";
+  const lit = x.evidence.find((e) => e.field === "litres" || e.field === "mass"), ap = x.evidence.find((e) => e.field === "airport");
+  if (!lit) return "the quantity was not found in the client's words"; if (!ap) return "the airport was not found in the client's words";
+  const soft = x.evidence.find((e) => e.trust === "interpreted"); return soft ? `the ${soft.field} was only read by AI ("${soft.source.slice(0, 40)}")` : null;
+}
+const evidenceLines = (q: Quote) => { const x = q.extraction; if (!x) return q.requestText ? "\nClient's words: NOT CHECKED." : "";
+  const tag: Record<string, string> = { proven: "proven by code", looked_up: "looked up", interpreted: "READ BY AI ONLY, check it" };
+  return `\nFrom the client's own words:${x.evidence.map((e) => `\n  ${e.field}: ${typeof e.value === "number" ? e.value.toLocaleString("en-US") : e.value} [${tag[e.trust]}] from "${e.source}"${e.note ? ` (${e.note})` : ""}`).join("") || " nothing could be read"}${[...x.mismatch, ...x.questions].map((m) => `\n  QUESTION for the client: ${m}`).join("")}${x.warnings.map((w) => `\n  note: ${w}`).join("")}`; };
 export const getQuote = (id: string): Quote | undefined => st().quotes.find((q) => q.id === id);
 export const openQuotesFor = (c: { email?: string; phone?: string }): Quote[] => st().quotes.filter((q) => ["needs_info", "pending_owner", "sent"].includes(q.status) && ((c.email && q.contact.email?.toLowerCase() === c.email.toLowerCase()) || (c.phone && q.contact.phone && digits(q.contact.phone) === digits(c.phone))));
 
@@ -131,10 +146,10 @@ export function draftQuote(i: DraftInput, o: Origin, now = new Date()): { ok: tr
       const row = priceFor(ap, now);
       if (!row) q.flags.push(`no price for ${ap} today (the CFO sheet has no row): set the price yourself or decline`);
       else {
-        { const v = validFor(q, row, now); q.validUntil = v.until; q.flags.push(...v.flags); q.priceUsdPerL = q.standardUsdPerL = row.overridden ? row.sellUsdPerL : c3(row.costUsdPerL + standardMarkup(v.until, now)); q.totalUsd = +(q.priceUsdPerL * q.litres!).toFixed(2); if (!row.overridden && feeLift(v.until, now) > 0) { const lost = liftLost(v.until, now); q.flags.push(lost > 0 ? `fee capped at ${getSettings().pricing.feeCapUsdPerL}/L: ${lost.toFixed(4)}/L of the volume-shortfall lift is not charged, the year will miss its plan` : `fee lift: ${feeLift(v.until, now).toFixed(4)}/L is added to every quote this year because litres sold are behind plan`); } }
+        { const v = validFor(q, row, now); q.validUntil = v.until; q.flags.push(...v.flags); q.priceUsdPerL = q.standardUsdPerL = row.overridden ? row.sellUsdPerL : c3(row.costUsdPerL + standardMarkup(v.until, now)); q.totalUsd = lineTotalUsd(q.priceUsdPerL, q.litres!); if (!row.overridden && feeLift(v.until, now) > 0) { const lost = liftLost(v.until, now); q.flags.push(lost > 0 ? `fee capped at ${getSettings().pricing.feeCapUsdPerL}/L: ${lost.toFixed(4)}/L of the volume-shortfall lift is not charged, the year will miss its plan` : `fee lift: ${feeLift(v.until, now).toFixed(4)}/L is added to every quote this year because litres sold are behind plan`); } }
         { const ce = ceilingFor(ap); if (ce && !row.overridden && q.priceUsdPerL !== undefined) {
             const down = (x: number) => Math.floor(x * 1000 + 1e-9) / 1000, margin = +(ce.usdPerL - row.costUsdPerL).toFixed(4), budget = standardMarkup(q.validUntil!, now);
-            if (ce.binding) { q.ceilingUsdPerL = ce.usdPerL; if (q.priceUsdPerL > ce.usdPerL) { const was = q.priceUsdPerL; q.priceUsdPerL = down(ce.usdPerL); q.totalUsd = +(q.priceUsdPerL * q.litres!).toFixed(2); q.flags.push(`regulated ceiling at ${ap}: ${ce.usdPerL.toFixed(4)}/L (${ce.note}). The price is cut from ${was} to ${q.priceUsdPerL}/L`); } }
+            if (ce.binding) { q.ceilingUsdPerL = ce.usdPerL; if (q.priceUsdPerL > ce.usdPerL) { const was = q.priceUsdPerL; q.priceUsdPerL = down(ce.usdPerL); q.totalUsd = lineTotalUsd(q.priceUsdPerL, q.litres!); q.flags.push(`regulated ceiling at ${ap}: ${ce.usdPerL.toFixed(4)}/L (${ce.note}). The price is cut from ${was} to ${q.priceUsdPerL}/L`); } }
             else if ((q.ceilingAdvisoryUsdPerL = ce.usdPerL, q.priceUsdPerL > ce.usdPerL)) q.flags.push(`advisory band at ${ap}: ${ce.usdPerL.toFixed(4)}/L (${ce.note}). Not binding, our price is ${q.priceUsdPerL}/L`);
             if (ce.binding && margin < budget - 1e-9) { const m = `UNECONOMICAL under the regulated ceiling at ${ap}: ceiling ${ce.usdPerL.toFixed(4)}/L less supplier cost ${row.costUsdPerL}/L leaves a fee of ${margin}/L against the budgeted ${budget.toFixed(4)}/L (volume-shortfall lift included, within the cap).${margin <= 0.0006 ? " That is at or below the absolute floor: do not quote." : ""} Quote it only if you decide to.`; q.flags.push(m); q.tooLowForCeiling = true; } } }
         if (row.stale) q.flags.push(`the price for ${ap} was not confirmed by a supplier today${row.note ? ` (${row.note})` : ""}: check it`);
@@ -223,7 +238,7 @@ export function negotiate(id: string, ask: number, o: Origin, now = new Date()):
   else if (ask >= floor) { decision = "accept"; offer = Math.min(c3(ask), cur); } // at or above the floor we meet the customer's price
   else if (cur <= floor || (x.counters ?? 0) >= max) decision = "hold"; // already at the floor: nothing lower
   else { decision = "counter"; offer = Math.min(floor, cur); } // below the floor: the floor is the lowest we go
-  if (decision === "counter" || (decision === "accept" && offer !== cur)) { x.priceUsdPerL = offer; x.totalUsd = +(offer * x.litres!).toFixed(2); x.counters = round; }
+  if (decision === "counter" || (decision === "accept" && offer !== cur)) { x.priceUsdPerL = offer; x.totalUsd = lineTotalUsd(offer, x.litres!); x.counters = round; }
   x.flags = x.flags.filter((f) => !f.startsWith("negotiated")); x.flags.push(`negotiated: customer asked ${ask}/L, now offering ${x.priceUsdPerL}/L (round ${x.counters ?? 0}${decision === "hold" ? ", limit reached: yours to decide" : ""})`);
   x.checks = verifyQuote(x, now); x.review = undefined; x.dueBy = new Date(now.getTime() + cfg().slaMinutes * 60_000).toISOString(); x.chases = undefined; x.updated = now.toISOString(); save(s); audit({ type: "quote_negotiated", id: x.id, ask, offer: x.priceUsdPerL, decision });
   return { ok: true, quoteId: x.id, decision, offerUsdPerL: x.priceUsdPerL!, round: x.counters ?? 0, message: decision === "hold" ? "We have reached the limit of what can be offered without the owner. Do not offer anything lower; the owner will decide." : `The revised quotation (${x.id}) is with the owner for approval. State no price to the customer until it is sent.` };
@@ -320,7 +335,7 @@ export function editQuote(id: string, e: { priceUsdPerL?: number; litres?: numbe
   if (q.status !== "pending_owner") return `REFUSED: ${id} is ${q.status}; only quotes waiting for approval can be edited.`;
   if (e.litres !== undefined) { if (!(e.litres > 0 && e.litres <= 5_000_000)) return "REFUSED: litres must be between 1 and 5,000,000."; q.litres = Math.round(e.litres); }
   if (e.priceUsdPerL !== undefined) { if (e.strategic) q.strategic = true; const fl = floorOf(q, now); if (e.priceUsdPerL < fl) return `REFUSED: ${e.priceUsdPerL} is below ${q.strategic ? "the absolute floor" : "today's floor"} of ${fl.toFixed(4)} for ${q.airport ?? "this airport"}. Only you can take a quote to the absolute floor (strategic client).`; q.priceUsdPerL = +e.priceUsdPerL.toFixed(4); q.edited = true; q.flags = q.flags.filter((f) => !f.includes("not on the list of airports")); }
-  if (q.priceUsdPerL !== undefined && q.litres) q.totalUsd = +(q.priceUsdPerL * q.litres).toFixed(2);
+  if (q.priceUsdPerL !== undefined && q.litres) q.totalUsd = lineTotalUsd(q.priceUsdPerL, q.litres);
   if (e.validityDays !== undefined) { if (!(e.validityDays >= 1 && e.validityDays <= 30)) return "REFUSED: validity is 1 to 30 days."; q.validUntil = day(new Date(now.getTime() + e.validityDays * 864e5)); q.edited = true; }
   else if (!q.validUntil) q.validUntil = validFor(q, q.airport ? priceFor(q.airport, now) : null, now).until;
   q.checks = verifyQuote(q, now); q.review = undefined; q.updated = now.toISOString(); save(s); audit({ type: "quote_edited", id, price: q.priceUsdPerL, litres: q.litres }); return `${id} updated: USD ${q.priceUsdPerL} per litre, ${q.litres} litres.`;
@@ -331,6 +346,7 @@ export function autoBlocker(q: Quote): string | null {
   const c = cfg(); if (!c.autoSend) return "auto-send is off";
   const b = blocker(q); if (b) return b; if (q.flags.length) return "it has flags";
   if (q.edited || q.counters) return "edited or negotiated";
+  { const xb = extractionBlocker(q); if (xb) return xb; }
   if (!q.review?.ok) return q.review ? "the sales review found issues" : "not reviewed by the sales agent"; if ((q.checks ?? []).some((x) => !x.ok)) return "a check failed"; if (!q.airport || !isServed(q.airport)) return "airport not served";
   if ((q.litres ?? 0) > c.maxAutoLitres) return `above ${c.maxAutoLitres.toLocaleString("en-US")} L`;
   if (c.autoSendKnownOnly && !customerFor(q.contact)) return "new contact: not in the customer list";
@@ -354,7 +370,7 @@ export function markProcessed(id: string): boolean { const s = st(); if (s.proce
 export function mayWrite(addr: string, now = new Date()): boolean { const s = st(), k = day(now) + addr.toLowerCase(); if ((s.acks[k] ?? 0) >= 3) return false; for (const x of Object.keys(s.acks)) if (!x.startsWith(day(now))) delete s.acks[x]; s.acks[k] = (s.acks[k] ?? 0) + 1; save(s); return true; }
 export function ownerSummary(q: Quote, now = new Date()): string {
   const cost = (q.airport ? priceFor(q.airport, now)?.costUsdPerL : undefined) ?? PRICING.buyCost, m = q.priceUsdPerL !== undefined && q.litres ? ` Margin USD ${((q.priceUsdPerL - cost) * q.litres).toFixed(0)} (${(q.priceUsdPerL - cost).toFixed(3)}/L; floor ${floorFor(q.airport, now).toFixed(3)}).` : "";
-  return `${q.id}: ${q.contact.company ?? q.contact.name ?? q.contact.email ?? q.contact.phone}, ${q.litres?.toLocaleString("en-US") ?? "?"} L Jet A-1 at ${q.airport ?? "?"}${q.priceUsdPerL !== undefined ? ` at USD ${q.priceUsdPerL}/L` : ""}.${m}${q.flags.length ? ` Check: ${q.flags.join("; ")}.` : ""}\n${q.dueBy ? ` Promised to the customer by ${hhmm(new Date(q.dueBy), "UTC")} UTC.` : ""} ${q.prepared ? `Prepared from the CFO price sheet of ${q.prepared.sheetDate}.` : ""} Sales agent review: ${q.review ? (q.review.ok ? "ok" : "ISSUES: " + q.review.issues.join("; ")) : "pending"}. Code checks: ${(q.checks ?? []).filter((x) => !x.ok).length ? (q.checks ?? []).filter((x) => !x.ok).map((x) => `${x.hard ? "FAILED" : "check"} ${x.id} (${x.detail})`).join("; ") : "all passed"}.\nReply "approve ${q.id}" to send it, or "decline ${q.id}". Edit the price in the Quotes tab.`;
+  return `${q.id}: ${q.contact.company ?? q.contact.name ?? q.contact.email ?? q.contact.phone}, ${q.litres?.toLocaleString("en-US") ?? "?"} L Jet A-1 at ${q.airport ?? "?"}${q.priceUsdPerL !== undefined ? ` at USD ${q.priceUsdPerL}/L` : ""}.${m}${q.flags.length ? ` Check: ${q.flags.join("; ")}.` : ""}\n${q.dueBy ? ` Promised to the customer by ${hhmm(new Date(q.dueBy), "UTC")} UTC.` : ""} ${q.prepared ? `Prepared from the CFO price sheet of ${q.prepared.sheetDate}.` : ""} Sales agent review: ${q.review ? (q.review.ok ? "ok" : "ISSUES: " + q.review.issues.join("; ")) : "pending"}. Code checks: ${(q.checks ?? []).filter((x) => !x.ok).length ? (q.checks ?? []).filter((x) => !x.ok).map((x) => `${x.hard ? "FAILED" : "check"} ${x.id} (${x.detail})`).join("; ") : "all passed"}.${evidenceLines(q)}\nReply "approve ${q.id}" to send it, or "decline ${q.id}". Edit the price in the Quotes tab.`;
 }
 export async function notifyOwner(q: Quote, now = new Date()): Promise<void> {
   const s = st(), x = s.quotes.find((y) => y.id === q.id); if (!x || x.ownerNotified) return; x.ownerNotified = true; x.emailCode = randomBytes(4).toString("hex").slice(0, 6).toUpperCase(); save(s);
@@ -381,6 +397,7 @@ export const quotesOverview = (now = new Date()) => ({ stats: quoteStats(now), q
 /** In away mode a quote goes out without the owner only if nothing in it needs a human: no flag beyond information, every check passed, reviewed, a price from an existing supplier. */
 export function awayBlocker(q: Quote): string | null {
   const b = blocker(q); if (b) return b; if (q.priceUsdPerL === undefined || !isJetA1(q.product)) return "no price or not Jet A-1"; if (q.tooLowForCeiling) return "uneconomical under a ceiling";
+  { const xb = extractionBlocker(q); if (xb) return xb; }
   if (!q.review?.ok) return "not cleared by the sales review"; if ((q.checks ?? []).some((x) => !x.ok)) return "a check failed"; if (q.edited || q.counters) return "edited or negotiated";
   const bad = q.flags.find((f) => !/^(fee capped|fee lift|full tank|regulated ceiling at|advisory band|quantity asked in)/.test(f)); return bad ? `flag: ${bad.slice(0, 60)}` : null;
 }
