@@ -1,11 +1,12 @@
-# m.b.a.p.: detailed set-up and test checklist
+# m.b.a.p.: detailed set-up and test checklist (Hetzner)
 
-For the set-up where Instinct is the sales agent. Do the sections in
-order. Tick a box only after you saw the result yourself. Everything has
-been tested against mocks only, so every live step is the first real
-test: take it slowly in week one. Secrets (keys, tokens, passwords) go
-into the server through a secure link or directly on the server, never
-into chat or email.
+For the set-up where Instinct is the sales agent, the server is a
+Hetzner Cloud VM, and Cloudflare Tunnel and Access sit in front of it.
+Do the sections in order. Tick a box only after you saw the result
+yourself. Everything has been tested against mocks only, so every live
+step is the first real test: take it slowly in week one. Secrets (keys,
+tokens, passwords) go into the server through a secure link or directly
+on the server, never into chat or email.
 
 ## 0. What runs where
 
@@ -162,19 +163,31 @@ sets a price: m.b.a.p. code does.</td>
 
 - Site key on the website form; secret stored
 
-### 2.6 Domain and DNS (to be confirmed)
+### 2.6 Domain, Cloudflare and DNS (domain still to be confirmed)
 
 1.  Decide the name that serves the panel and webhooks, for example
-    `desk.yourdomain`. This becomes `PUBLIC_URL`.
-2.  DNS A record for it, pointing to the server.
-3.  On the sending domain add SPF (include Microsoft), DKIM (two CNAME
-    records from Exchange admin) and DMARC (`p=none` for week one, then
-    `quarantine`).
-4.  Check with a mail tester: send from quotes@ to a Gmail address;
+    `desk.yourdomain`. This becomes `PUBLIC_URL`. A subdomain of a
+    domain you already own costs nothing extra; a new domain is about
+    USD 50 a year in your budget.
+2.  Create a free Cloudflare account (use your work email and turn on
+    2FA). Add the domain, and at your registrar change the nameservers
+    to the two Cloudflare gives you. Wait until Cloudflare shows
+    "Active" (minutes to a day). From now on all DNS records are edited
+    in Cloudflare.
+3.  Do **not** create an A record for `desk`: the tunnel in section 3.9
+    creates it. The server will have no open web port.
+4.  Mail records for the sending domain, in Cloudflare DNS: SPF (include
+    Microsoft), the two DKIM CNAME records from the Exchange admin
+    centre, and DMARC (`p=none` for week one, then `quarantine`). Set
+    the Cloudflare proxy to "DNS only" (grey cloud) for the mail
+    records.
+5.  Check with a mail tester: send from quotes@ to a Gmail address;
     "Show original" must say SPF, DKIM, DMARC: PASS.
+6.  Cloudflare Zero Trust (free plan, up to 50 users): create the team
+    name when asked. You will use it for Access in section 3.10.
 
 - Domain decided
-- A record resolves
+- Cloudflare shows the domain as Active
 - SPF, DKIM, DMARC pass
 
 ### 2.7 Instinct
@@ -189,70 +202,191 @@ sets a price: m.b.a.p. code does.</td>
 
 - Key generated and stored; handed over securely
 
-## 3. Build the server
+## 3. Build the server (Hetzner Cloud)
 
-1.  Create a small Linux VM (2 vCPU, 2 GB RAM is enough) in a region you
-    accept for the data. Enable disk encryption.
+### 3.1 Account
 
-2.  Create a non-root user `mbap`. Disable password login over SSH; keys
-    only.
+1.  Sign up at hetzner.com (Cloud). Use a company email and 2FA. New
+    accounts are often asked for ID or a payment check before they can
+    order, so do this several days ahead.
+2.  Create a Project named "mbap". Everything below lives in it.
+3.  Security, SSH keys: on your laptop run `ssh-keygen -t ed25519`, then
+    paste the content of the **.pub** file as a new key. Keep the
+    private key and its passphrase in the password manager.
 
-3.  Firewall: allow only 22 (your address only) and 443. Everything else
-    closed.
+### 3.2 Create the server
 
-4.  Install Node 22, git and poppler-utils (used to read PDFs):
+1.  Add Server. Location: **Falkenstein or Helsinki** (Hetzner has no
+    Gulf region: your data will sit in Europe; see section 13).
+2.  Image: **Ubuntu 24.04**. Type: shared vCPU, **2 vCPU and 4 GB
+    memory** (the CX22 class, or the nearest current equivalent: names
+    change).
+3.  Networking: public IPv4 and IPv6 on. Do not add a floating IP.
+4.  SSH key: select yours. No password login.
+5.  **Backups: ON** (about 20 percent extra; seven daily copies kept by
+    Hetzner).
+6.  Name it `mbap-1` and create it. Copy its IPv4 address.
 
-        sudo apt update && sudo apt install -y git poppler-utils caddy
-        curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash - && sudo apt install -y nodejs
-        node -v          (must say v22)    pdftotext -v          (must print a version)
+### 3.3 Hetzner firewall
 
-5.  HTTPS reverse proxy with an automatic certificate. With Caddy,
-    `/etc/caddy/Caddyfile`:
+1.  Firewalls, Create: **Inbound** rule only: TCP 22 from **your own IP
+    address** (if your IP changes, edit the rule). Nothing else inbound:
+    not 80, not 443, not 8787. The tunnel is outbound-only, so no web
+    port is needed. Outbound: allow all.
+2.  Apply the firewall to `mbap-1`.
 
-        desk.yourdomain {
-          reverse_proxy 127.0.0.1:8787
-        }
+- Server running; firewall applied with only port 22 from your IP
+- From another network, `ssh` is refused; from yours it works
 
-    then `sudo systemctl reload caddy`. Open https://desk.yourdomain: a
-    browser padlock, no warning.
+### 3.4 First login and basic hardening
 
-6.  Get the code: `git clone` the repository into `/opt/mbap`, then
+1.  `ssh root@SERVER-IP`, then create the service user and give it your
+    key:
+
+        adduser --disabled-password --gecos "" mbap
+        mkdir -p /home/mbap/.ssh && cp /root/.ssh/authorized_keys /home/mbap/.ssh/ && chown -R mbap:mbap /home/mbap/.ssh
+        adduser --disabled-password --gecos "" admin && usermod -aG sudo admin
+        mkdir -p /home/admin/.ssh && cp /root/.ssh/authorized_keys /home/admin/.ssh/ && chown -R admin:admin /home/admin/.ssh
+        echo "admin ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/admin
+
+2.  Turn off root and password login: in
+    `/etc/ssh/sshd_config.d/hardening.conf` put `PermitRootLogin no` and
+    `PasswordAuthentication no`, then `systemctl restart ssh`. **Before
+    closing this window**, open a second terminal and check
+    `ssh admin@SERVER-IP` works.
+
+3.  Automatic security updates:
+    `apt update && apt install -y unattended-upgrades fail2ban`, then
+    `dpkg-reconfigure -plow unattended-upgrades`.
+
+4.  Time: `timedatectl set-timezone UTC` (the app converts to the
+    airport's and your local time itself).
+
+### 3.5 Software
+
+    sudo apt install -y git poppler-utils curl cryptsetup rclone
+    curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash - && sudo apt install -y nodejs
+    node -v          (must say v22)        pdftotext -v          (must print a version)
+
+### 3.6 Encrypted data volume
+
+Hetzner does not encrypt a server's own disk for you. Keep all business
+data on a separate encrypted volume so a stolen snapshot or backup of
+the server alone shows nothing.
+
+1.  In Hetzner: Volumes, Create, 10 GB, same location, attach to
+    `mbap-1`, choose "manual mount". Note its device path (for example
+    `/dev/sdb`).
+
+2.  On the server (replace the device):
+
+        sudo cryptsetup luksFormat /dev/sdb          (choose a long passphrase; store it in the password manager)
+        sudo cryptsetup open /dev/sdb mbapdata
+        sudo mkfs.ext4 /dev/mapper/mbapdata
+        sudo mkdir -p /var/lib/mbap && sudo mount /dev/mapper/mbapdata /var/lib/mbap
+        sudo chown mbap:mbap /var/lib/mbap && sudo chmod 700 /var/lib/mbap
+
+3.  After every reboot the volume is locked until you open and mount it
+    again (the two `cryptsetup open` and `mount` lines, then
+    `sudo systemctl start mbap`). This is deliberate. Write the three
+    lines in the runbook, and accept that a reboot needs you.
+
+- Volume encrypted and mounted at /var/lib/mbap
+- Passphrase in the password manager (lose it and the data is gone)
+
+### 3.7 The code
+
+1.  As user `mbap`:
+    `sudo mkdir -p /opt/mbap && sudo chown mbap /opt/mbap`, then
+    `git clone` the repository into `/opt/mbap` and
     `cd /opt/mbap/mbap-agents && npm ci`.
-
-7.  Run the tests once on the server: `npm test`. Every line must end
+2.  Run the tests once on the server: `npm test`. Every line must end
     with "ok".
 
-8.  Data folder:
-    `sudo mkdir -p /var/lib/mbap && sudo chown mbap /var/lib/mbap && chmod 700 /var/lib/mbap`.
+### 3.8 Service
 
-9.  Service file `/etc/systemd/system/mbap.service`:
+Create `/etc/systemd/system/mbap.service`:
 
-        [Unit]
-        Description=mbap
-        After=network.target
-        [Service]
-        User=mbap
-        WorkingDirectory=/opt/mbap/mbap-agents
-        EnvironmentFile=/etc/mbap.env
-        ExecStart=/usr/bin/npm run serve
-        Restart=always
-        RestartSec=5
-        [Install]
-        WantedBy=multi-user.target
+    [Unit]
+    Description=mbap
+    After=network.target
+    ConditionPathIsMountPoint=/var/lib/mbap
+    [Service]
+    User=mbap
+    WorkingDirectory=/opt/mbap/mbap-agents
+    EnvironmentFile=/etc/mbap.env
+    ExecStart=/usr/bin/npm run serve
+    Restart=always
+    RestartSec=5
+    NoNewPrivileges=true
+    ProtectSystem=full
+    [Install]
+    WantedBy=multi-user.target
 
-10. Backup: a nightly job that copies `/var/lib/mbap` (encrypted) to a
-    second place in another region. Keep 30 days.
+Do not start it yet: section 4 creates `/etc/mbap.env`. Run it as **one
+instance only**: sessions and the audit chain live in this one process.
 
-11. Panel access: put the panel behind a VPN, Cloudflare Access or an IP
-    allowlist in addition to the password. The webhook paths
-    `/webhooks/*`, `/api/rfq` and `/api/v1/*` must stay reachable from
-    the internet (they have their own checks).
+### 3.9 Cloudflare Tunnel (the only way in)
+
+1.  Install `cloudflared` from Cloudflare's package repository
+    (dash.cloudflare.com, Zero Trust, Networks, Tunnels, Create a tunnel
+    shows the exact commands for Debian/Ubuntu).
+2.  Create the tunnel named `mbap`. In its Public Hostname tab add:
+    hostname `desk.yourdomain`, service `HTTP`, URL `127.0.0.1:8787`.
+    Cloudflare creates the DNS record itself.
+3.  Install it as a service with the token command the page shows
+    (`sudo cloudflared service install <token>`). Status must be
+    "Healthy".
+4.  Check: `https://desk.yourdomain` shows a Cloudflare error 502 until
+    the app runs; after section 4 it shows the sign-in page, with a
+    valid certificate.
+
+### 3.10 Cloudflare Access (login before the panel loads)
+
+Without this, anyone on the internet can reach the password page. With
+it, they must first prove they are you.
+
+1.  Zero Trust, Access, Applications, Add, Self-hosted. Name "mbap
+    panel". Domain `desk.yourdomain`, path empty (the whole site).
+2.  Policy: Action **Allow**, Include: Emails: your own address only.
+    Login method: one-time PIN by email, or Microsoft/Google if you
+    prefer. Session length 12 hours.
+3.  Now add a **Bypass** application for each public route (a more
+    specific path wins over the whole-site rule). Each has the same
+    hostname and one path: `webhooks/whatsapp`, `webhooks/twilio`,
+    `api/rfq`, and `api/v1` (with a trailing wildcard if the screen
+    requires). Policy: Action **Bypass**, Include: Everyone. These four
+    have their own checks (signatures, Turnstile, the Instinct key).
+4.  If Instinct has fixed IP addresses: in Cloudflare, Security, WAF,
+    add a custom rule "URI path starts with /api/v1 and source IP not in
+    \[their addresses\]: Block".
+5.  Do **not** bypass `/api/cron/tick`. The server runs its own tick
+    every 30 seconds, so you do not need an external cron.
+
+- Tunnel healthy; Access protects everything except the four paths
+- A private browser window asks for your email code before showing the
+  panel
+
+### 3.11 Backups
+
+1.  Hetzner backups (switched on in 3.2) copy the server disk. They do
+    not contain the encrypted data in readable form, but treat them as a
+    second copy only.
+2.  Off-site copy, a different company: create a Backblaze B2 bucket
+    (private) and an application key limited to that bucket. On the
+    server configure `rclone` with an encrypted remote (type `crypt` on
+    top of the bucket) so Backblaze only holds encrypted files.
+3.  Nightly job (`/etc/cron.d/mbap-backup`):
+    `0 2 * * * mbap rclone copy /var/lib/mbap mbapbackup:daily/$(date +\%F)`.
+    Keep 30 days (a bucket lifecycle rule).
+4.  Once a month, restore the latest copy on a spare machine (section
+    8).
 
 - Node 22 and pdftotext present
-- https works with a valid certificate
 - npm test: all ok on the server
-- Disk encrypted; backup job runs once and a file appears
-- Port 8787 is NOT reachable from outside (test from your laptop)
+- Backup job ran once and an encrypted file is in the bucket
+- Port 8787 and every other port is NOT reachable from outside (test
+  from your laptop: `nmap SERVER-IP` shows only what you allowed)
 
 ## 4. Configuration
 
@@ -264,27 +398,28 @@ sets a price: m.b.a.p. code does.</td>
     Copy the line it prints (`MBAP_PASSWORD_HASH=...`). The password
     itself is stored nowhere: keep it in the password manager.
 
-2.  Create `/etc/mbap.env` (`sudo chmod 600`, owner root) from
-    `.env.example` and fill in:
-    | Variable                                                                      | Value                                                               |
-    |-------------------------------------------------------------------------------|---------------------------------------------------------------------|
-    | MBAP_PASSWORD_HASH                                                            | the line from step 1                                                |
-    | MBAP_API_TOKEN                                                                | 32+ random characters; opens only `POST /api/cron/tick`             |
-    | HOST, TRUST_PROXY, PORT                                                       | `127.0.0.1`, `1`, `8787`                                            |
-    | PUBLIC_URL                                                                    | https://desk.yourdomain (no trailing slash)                         |
-    | MBAP_DATA_DIR                                                                 | /var/lib/mbap                                                       |
-    | OWNER_NAME, REPORT_TO                                                         | your name, your email                                               |
-    | OWNER_WHATSAPP, OWNER_PHONE                                                   | your number with country code, for example +9665...                 |
-    | OPENROUTER_API_KEY (or ANTHROPIC_API_KEY with LLM_PROVIDER=anthropic)         | from 2.1                                                            |
-    | MS_TENANT_ID, MS_CLIENT_ID, MS_CLIENT_SECRET, MAIL_SENDER, QUOTE_MAILBOX      | from 2.2 (MAIL_SENDER and QUOTE_MAILBOX: quotes@)                   |
-    | WHATSAPP_TOKEN, WHATSAPP_PHONE_ID, WHATSAPP_APP_SECRET, WHATSAPP_VERIFY_TOKEN | from 2.3                                                            |
-    | TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_NUMBER                          | from 2.4                                                            |
-    | TURNSTILE_SECRET, RFQ_ALLOWED_ORIGIN, RFQ_FORM_KEY                            | from 2.5; your website's address; a random key your form also sends |
-    | INSTINCT_API_KEY, INSTINCT_MAILBOX                                            | from 2.7; instinct@ mailbox                                         |
+2.  Create `/etc/mbap.env` (as admin with sudo) (`sudo chmod 600`, owner
+    root) from `.env.example` and fill in:
+    | Variable                                                                      | Value                                                                  |
+    |-------------------------------------------------------------------------------|------------------------------------------------------------------------|
+    | MBAP_PASSWORD_HASH                                                            | the line from step 1                                                   |
+    | MBAP_API_TOKEN                                                                | 32+ random characters; opens only `POST /api/cron/tick`                |
+    | HOST, TRUST_PROXY, PORT                                                       | `127.0.0.1`, `1` (Cloudflare supplies the real client address), `8787` |
+    | PUBLIC_URL                                                                    | https://desk.yourdomain (no trailing slash)                            |
+    | MBAP_DATA_DIR                                                                 | /var/lib/mbap                                                          |
+    | OWNER_NAME, REPORT_TO                                                         | your name, your email                                                  |
+    | OWNER_WHATSAPP, OWNER_PHONE                                                   | your number with country code, for example +9665...                    |
+    | OPENROUTER_API_KEY (or ANTHROPIC_API_KEY with LLM_PROVIDER=anthropic)         | from 2.1                                                               |
+    | MS_TENANT_ID, MS_CLIENT_ID, MS_CLIENT_SECRET, MAIL_SENDER, QUOTE_MAILBOX      | from 2.2 (MAIL_SENDER and QUOTE_MAILBOX: quotes@)                      |
+    | WHATSAPP_TOKEN, WHATSAPP_PHONE_ID, WHATSAPP_APP_SECRET, WHATSAPP_VERIFY_TOKEN | from 2.3                                                               |
+    | TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_NUMBER                          | from 2.4                                                               |
+    | TURNSTILE_SECRET, RFQ_ALLOWED_ORIGIN, RFQ_FORM_KEY                            | from 2.5; your website's address; a random key your form also sends    |
+    | INSTINCT_API_KEY, INSTINCT_MAILBOX                                            | from 2.7; instinct@ mailbox                                            |
 
-3.  Start: `sudo systemctl enable --now mbap`, then
-    `journalctl -u mbap -f`. Expected: "MBAP control panel on :8787" and
-    **no** warning about a missing password.
+3.  Start (the encrypted volume must be mounted):
+    `sudo systemctl enable --now mbap`, then `journalctl -u mbap -f`.
+    Expected: "MBAP control panel on :8787" and **no** warning about a
+    missing password.
 
 4.  Leave MAIL_DRY_RUN=1 in the file for the first test pass in section
     7 (emails are written to a file, not sent). Remove it before section
@@ -296,7 +431,8 @@ sets a price: m.b.a.p. code does.</td>
 
 ## 5. First sign-in and panel settings
 
-1.  Open https://desk.yourdomain. Sign in with the password. A wrong
+1.  Open https://desk.yourdomain. Cloudflare Access first asks for your
+    email and a code; then the panel asks for the password. A wrong
     password shows "wrong password"; ten wrong tries lock that address
     for 15 minutes.
 2.  Top bar: the line "Not connected" must list nothing except what you
@@ -336,10 +472,10 @@ sets a price: m.b.a.p. code does.</td>
     quantity, unit, uplift_date, aircraft, company, name, phone,
     message, the Turnstile response, the key (`x-rfq-key`) and a hidden
     empty field named "website".
-4.  **Cron (optional, belt and braces):** an external cron that calls
-    `POST /api/cron/tick` every 5 minutes with
-    `Authorization: Bearer <MBAP_API_TOKEN>`. The server also runs its
-    own tick every 30 seconds.
+4.  **No external cron needed:** the server runs its own tick every 30
+    seconds. Optional extra: a monitor (for example a free uptime
+    service) that checks that the sign-in page answers, and alerts you
+    by email if not.
 
 - Meta verify succeeded
 - Twilio webhook saved
@@ -424,10 +560,16 @@ the box.
   have them)
 - Edit one line of a copy of `audit.jsonl` and run the weekly check on
   the copy: it reports the break
-- Run `curl http://SERVER-IP:8787` from your laptop: no answer (the port
-  is closed)
-- Restore last night's backup on a spare machine and start the service
-  there: it comes up with your data
+- Run `curl http://SERVER-IP:8787` and `nmap SERVER-IP` from your
+  laptop: nothing answers except port 22, and only from your IP
+- Open the panel address in a private window: you hit the Cloudflare
+  Access email-code screen before any panel page; a different email
+  address is refused
+- Reboot the server: the volume is locked, the service stays down; open,
+  mount and start it as in 3.6, and the panel returns with your data
+- Restore last night's Backblaze copy on a spare machine (decrypt with
+  the rclone crypt keys) and start the service there: it comes up with
+  your data
 - Rotate the Instinct key once: the old key answers 401, the new one
   works
 
@@ -522,12 +664,19 @@ reading the dates in the panel and the next-run time in the log.
 - After 20 correct quotes, turn on auto-send for known clients only,
   with a low litre limit, and raise it slowly
 - **Rollback:** to stop everything, empty `INSTINCT_API_KEY` and restart
-  (Instinct is cut off); to stop intake, set the Meta webhook to
-  inactive and disable the mailbox rule. Data and audit stay in the data
-  folder
+  (Instinct is cut off); to stop intake, stop the tunnel
+  (`sudo systemctl stop cloudflared`): the whole site goes dark at once;
+  to wipe, delete the Hetzner server and volume after taking a last
+  backup. Data and audit stay in the data folder
 
 ## 13. Open items to settle (nothing here blocks the tests above)
 
+- **Data location:** Hetzner has no Gulf region, so client data sits in
+  Germany or Finland; Cloudflare also sees traffic in transit. Check
+  this against anything you have promised clients.
+- **A reboot needs you** (the encrypted volume). If you prefer automatic
+  recovery, the alternative is an unencrypted volume with encrypted
+  backups only: less safe, simpler.
 - **Domain** is still to be confirmed: needed for the certificate, the
   webhooks, SPF/DKIM/DMARC and the website form.
 - The API does not yet carry supplier prices, payments, metered litres
@@ -541,3 +690,31 @@ reading the dates in the panel and the next-run time in the log.
   memory, so run one instance only.
 - Everything has been tested against mocks only: expect surprises in
   Meta, Twilio and Microsoft on first contact.
+
+## 14. Budget and spend caps (10 RFQs a day, USD per month)
+
+| Line                                  | Low     | Likely  | High     | Cap to set                       |
+|---------------------------------------|---------|---------|----------|----------------------------------|
+| Hetzner server + backups              | 6       | 7       | 9        | fixed                            |
+| Domain (USD 50 a year)                | 4       | 4       | 4        | fixed                            |
+| Cloudflare, Tunnel, Access, Turnstile | 0       | 0       | 0        | free plans                       |
+| Model tokens                          | 5       | 12      | 25       | USD 40 limit on the key          |
+| OpenRouter fee (about 5.5%)           | 0.3     | 0.7     | 1.4      | inside the key limit             |
+| Microsoft 365                         | 0       | 6       | 12       | fixed                            |
+| WhatsApp (Meta)                       | 3       | 8       | 15       | spend limit if offered           |
+| Twilio                                | 8       | 15      | 30       | usage limit USD 40, alert at 50% |
+| ElevenLabs (optional)                 | 0       | 0       | 5        | skip or cap                      |
+| Instinct                              | 20      | 20      | 20       | fixed                            |
+| Backblaze (backups)                   | 0       | 1       | 2        | fixed                            |
+| **Subtotal**                          | 46      | 74      | 123      |                                  |
+| **Buffer 15%**                        | 7       | 11      | 18       |                                  |
+| **Total**                             | **~53** | **~85** | **~141** |                                  |
+
+Prices are from memory and not checked live; VAT (5% in the UAE) and any
+extra Instinct charges are not included. Plan on about USD 85 a month
+and look into it if a month passes 140.
+
+- Limit set on the model key
+- Twilio usage limit and 50% alert set
+- Meta spend limit set (if the account offers one)
+- First month's bills compared with this table
