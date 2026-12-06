@@ -9,8 +9,6 @@
     "serve": "tsx src/server.ts",
     "test": "tsx tests/smoke.ts && tsx tests/openrouter.ts && tsx tests/procurement.ts && tsx tests/quotes.ts && tsx tests/logistics.ts && tsx tests/wa_lines.ts && tsx tests/server.ts",
     "airports:refresh": "tsx scripts/fetch-airports.ts",
-    "fullenrich:login": "tsx scripts/fullenrich-login.ts",
-    "travel:passport": "tsx scripts/travel-passport.ts",
     "tz:refresh": "tsx scripts/refresh-tz.ts",
     "set-password": "tsx scripts/set-password.ts"
   },
