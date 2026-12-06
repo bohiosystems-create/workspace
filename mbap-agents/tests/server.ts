@@ -83,7 +83,7 @@ assert.equal((await fetch(base + "/webhooks/whatsapp", { method: "POST", headers
   }
 for (const id of ["tLogi", "lgSave", "lpAdd"]) assert.match(await (await fetch(base + "/")).text(), new RegExp(`id="${id}"`), id);
 for (const id of ["tQuotes", "qSave", "pCompute", "qTpl"]) assert.match(await (await fetch(base + "/")).text(), new RegExp(`id="${id}"`), id);
-assert.match(await (await fetch(base + "/")).text(), /id="tMkt"/);
+assert.match(await (await fetch(base + "/")).text(), /id="tQuotes"/);
 // password login: session cookie, CSRF header, bearer only for the cron route, lockout
 {
   const PA = await import("../src/core/panelAuth.js"); srv.clearFails();
@@ -119,5 +119,12 @@ assert.match(await (await fetch(base + "/")).text(), /id="tMkt"/);
   for (let k = 0; k < 10; k++) await fetch(`${base}/api/state`, { headers: { authorization: "Bearer nope" } }); assert.equal((await fetch(`${base}/api/state`, { headers: { authorization: "Bearer nope" } })).status, 429, "locked out after repeated failures");
   assert.equal((await fetch(`${base}/api/state`, { headers: { authorization: `Bearer ${process.env.MBAP_API_TOKEN}` } })).status, 429, "even the right token waits while locked out (same address)");
 }
+// Instinct: client messages queued for it are served on /api/v1/inbound, with its own key only
+process.env.INSTINCT_API_KEY = "i".repeat(32);
+{ const IR = await import("../src/core/instinctRelay.js"); IR.queueInbound({ channel: "whatsapp", from: "254700000009", text: "Hello", openQuotes: [] });
+  const k = { authorization: "Bearer " + "i".repeat(32) };
+  assert.equal((await fetch(base + "/api/v1/inbound")).status, 401); assert.equal((await fetch(base + "/api/v1/inbound", { headers: { authorization: "Bearer t0k-0123456789abcdef0123456789abcdef" } })).status, 401, "the panel token is not Instinct's key");
+  const r = await (await fetch(base + "/api/v1/inbound", { headers: k })).json() as any; const list = Array.isArray(r) ? r : r.messages ?? r.inbound; assert.ok(list.some((m: any) => m.from === "254700000009"));
+  assert.equal((await fetch(base + "/api/v1/inbound?since=nonsense", { headers: k })).status, 400); }
 console.log("server ok");
 process.exit(0);
