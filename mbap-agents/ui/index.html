@@ -46,12 +46,13 @@ body.nomenu main{grid-template-columns:1fr}body.nomenu #agents{display:none}body
 <body>
 <div id="login"><form onsubmit="return doLogin(event)">
   <h1>MBAP Agents</h1>
-  <input id="tok" type="password" placeholder="Access token" autocomplete="current-password" required>
+  <input id="tok" type="password" placeholder="Password" autocomplete="current-password" required>
   <button class="primary">Sign in</button><div id="loginErr"></div>
 </form></div>
 
 <header>
   <button id="menuBtn" aria-controls="agents">Hide menu</button>
+  <button id="outBtn" onclick="signOut()">Sign out</button>
   <h1>MBAP Agents</h1>
   <span id="missing"></span>
   <input id="owner" type="email" placeholder="Report email" size="26"><button id="saveOwner">Save</button>
@@ -180,20 +181,27 @@ body.nomenu main{grid-template-columns:1fr}body.nomenu #agents{display:none}body
 <script>
 const $ = (id) => document.getElementById(id);
 const el = (t, c, txt) => { const e = document.createElement(t); if (c) e.className = c; if (txt !== undefined) e.textContent = txt; return e; };
-let token = localStorage.getItem("mbap_token") || "", state = null, sel = null, rec = null;
+let csrf = "", state = null, sel = null, rec = null;
 const sid = sessionStorage.getItem("mbap_sid") || (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()));
 sessionStorage.setItem("mbap_sid", sid);
 
 async function api(path, opt = {}) {
-  const r = await fetch(path, { ...opt, headers: { ...(opt.headers || {}), authorization: "Bearer " + token } });
-  if (r.status === 401) { showLogin("Wrong token"); throw new Error("unauthorized"); }
+  const r = await fetch(path, { ...opt, credentials: "same-origin", headers: { ...(opt.headers || {}), "x-mbap-csrf": csrf } });
+  if (r.status === 401) { showLogin("Please sign in"); throw new Error("unauthorized"); }
+  if (r.status === 429) { showLogin("Too many attempts. Try again in 15 minutes."); throw new Error("locked"); }
   if (!r.ok) { let m = r.statusText; try { m = (await r.json()).error || m; } catch {} throw new Error(m); }
   return r;
 }
 const get = (p) => api(p).then((r) => r.json());
 const post = (p, b) => api(p, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(b) }).then((r) => r.json());
 const showLogin = (e) => { $("login").classList.remove("hide"); $("loginErr").textContent = e || ""; };
-async function doLogin(e) { e.preventDefault(); token = $("tok").value.trim(); try { await load(); localStorage.setItem("mbap_token", token); $("login").classList.add("hide"); } catch {} return false; }
+async function doLogin(e) {
+  e.preventDefault(); const pw = $("tok").value; $("tok").value = "";
+  const r = await fetch("/api/login", { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify({ password: pw }) });
+  if (!r.ok) { let m = "Wrong password"; try { m = (await r.json()).error || m; } catch {} showLogin(m); return false; }
+  csrf = (await r.json()).csrf; try { await load(); $("login").classList.add("hide"); } catch {} return false;
+}
+async function signOut() { try { await fetch("/api/logout", { method: "POST", credentials: "same-origin", headers: { "x-mbap-csrf": csrf } }); } catch {} csrf = ""; location.reload(); }
 
 async function load() {
   state = await get("/api/state");
@@ -513,7 +521,7 @@ $("sdrRun").onclick = async () => { try { await post("/api/sdr/run-now", {}); sa
 $("careSave").onclick = async () => { try { state.care = await post("/api/care", { enabled: $("careOn").checked, time: $("careTime").value, channel: $("careCh").value, dailyCap: +$("careCap").value, cadenceDays: +$("careCad").value }); say("careMsg", "Saved"); } catch (e) { say("careMsg", e.message); } };
 $("careRun").onclick = async () => { say("careMsg", "Running…"); try { say("careMsg", (await post("/api/care/run-now", {})).result); loadMemory(); } catch (e) { say("careMsg", e.message); } };
 
-if (token) load().then(() => $("login").classList.add("hide")).catch(() => showLogin()); else showLogin();
+fetch("/api/session", { credentials: "same-origin" }).then((r) => (r.ok ? r.json() : Promise.reject())).then((j) => { csrf = j.csrf; return load(); }).then(() => $("login").classList.add("hide")).catch(() => showLogin());
 </script>
 </body>
 </html>

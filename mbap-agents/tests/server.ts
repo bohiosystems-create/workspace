@@ -7,7 +7,7 @@ import { join } from "node:path";
 process.env.MBAP_DATA_DIR = mkdtempSync(join(tmpdir(), "mbap-"));
 process.env.MBAP_API_TOKEN = "t0k-0123456789abcdef0123456789abcdef";
 process.env.PORT = String(20000 + Math.floor(Math.random() * 10000));
-await import("../src/server.js");
+const srv = await import("../src/server.js");
 await new Promise((r) => setTimeout(r, 300));
 const base = `http://localhost:${process.env.PORT}`;
 const call = (path: string, body?: unknown, auth = true) =>
@@ -196,6 +196,32 @@ assert.equal((await call("/api/marketing", undefined, false)).status, 401);
 for (const id of ["tLogi", "lgSave", "lpAdd"]) assert.match(await (await fetch(base + "/")).text(), new RegExp(`id="${id}"`), id);
 for (const id of ["tQuotes", "qSave", "pCompute", "qTpl"]) assert.match(await (await fetch(base + "/")).text(), new RegExp(`id="${id}"`), id);
 assert.match(await (await fetch(base + "/")).text(), /id="tMkt"/);
+// password login: session cookie, CSRF header, bearer only for the cron route, lockout
+{
+  const PA = await import("../src/core/panelAuth.js"); srv.clearFails();
+  assert.equal(PA.passwordProblem("short"), "use at least 12 characters"); assert.ok(PA.passwordProblem("aaaaaaaaaaaaaa")); assert.ok(PA.passwordProblem("passwordpassword")); assert.equal(PA.passwordProblem("correct horse battery"), null);
+  const h = PA.hashPassword("correct horse battery"), h2 = PA.hashPassword("correct horse battery"); assert.notEqual(h, h2, "salted"); assert.ok(PA.verifyPassword("correct horse battery", h) && !PA.verifyPassword("correct horse batterx", h) && !PA.verifyPassword("", h) && !PA.verifyPassword("x", "garbage"));
+  const login = (password: unknown, ip = "9.9.9.1") => fetch(`${base}/api/login`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ password }) });
+  assert.equal((await login("correct horse battery")).status, 404, "not set up: no login");
+  process.env.MBAP_PASSWORD_HASH = h;
+  const bad = await login("nope"); assert.equal(bad.status, 401); assert.ok(!bad.headers.get("set-cookie"));
+  const ok = await login("correct horse battery"); assert.equal(ok.status, 200); const ck = ok.headers.get("set-cookie")!; assert.match(ck, /mbap_session=[\w-]{40,}/); assert.match(ck, /HttpOnly/); assert.match(ck, /SameSite=Strict/); assert.doesNotMatch(ck, /Secure/, "plain http in the test");
+  const { csrf } = (await ok.json()) as { csrf: string }; const cookie = ck.split(";")[0]; assert.ok(csrf.length >= 24);
+  assert.equal((await fetch(`${base}/api/state`)).status, 401, "no cookie"); assert.equal((await fetch(`${base}/api/state`, { headers: { authorization: `Bearer ${process.env.MBAP_API_TOKEN}` } })).status, 401, "the bearer token no longer opens the panel");
+  assert.equal((await fetch(`${base}/api/state`, { headers: { cookie } })).status, 200, "reading needs only the cookie");
+  const sess = await fetch(`${base}/api/session`, { headers: { cookie } }); assert.equal(sess.status, 200); assert.equal(((await sess.json()) as { csrf: string }).csrf, csrf);
+  const post = (extra: Record<string, string>) => fetch(`${base}/api/settings`, { method: "POST", headers: { cookie, "content-type": "application/json", ...extra }, body: JSON.stringify({}) });
+  assert.equal((await post({})).status, 401, "a change without the CSRF header is refused"); assert.equal((await post({ "x-mbap-csrf": "wrong" })).status, 401); assert.notEqual((await post({ "x-mbap-csrf": csrf })).status, 401);
+  assert.equal((await fetch(`${base}/api/cron/reports`, { method: "POST", headers: { authorization: `Bearer ${process.env.MBAP_API_TOKEN}` } })).status, 200, "the external cron still works with the token");
+  assert.equal((await fetch(`${base}/api/cron/reports`, { method: "POST" })).status, 401);
+  assert.equal((await fetch(`${base}/api/v1/quotes`)).status, 404, "Instinct has its own key and is not affected");
+  const out = await fetch(`${base}/api/logout`, { method: "POST", headers: { cookie, "x-mbap-csrf": csrf } }); assert.equal(out.status, 200); assert.match(out.headers.get("set-cookie") ?? "", /Max-Age=0/);
+  assert.equal((await fetch(`${base}/api/state`, { headers: { cookie } })).status, 401, "the session is gone after logout");
+  const t0 = Date.now(); PA.startSession(t0); const s1 = PA.startSession(t0); assert.ok(PA.readSession(`mbap_session=${s1.id}`, t0 + 59 * 60_000), "alive inside the idle limit"); assert.equal(PA.readSession(`mbap_session=${s1.id}`, t0 + 59 * 60_000 + 61 * 60_000), null, "idle for an hour: closed");
+  const s2 = PA.startSession(t0); assert.equal(PA.readSession(`mbap_session=${s2.id}`, t0 + 13 * 3600_000), null, "twelve hours at most");
+  for (let k = 0; k < 6; k++) PA.startSession(); assert.equal(PA.readSession(`mbap_session=${s1.id}`), null, "only 5 sessions at once: the oldest is dropped");
+  PA.endAllSessions(); delete process.env.MBAP_PASSWORD_HASH; srv.clearFails();
+}
 {
   const AU = await import("../src/core/audit.js"), { readFileSync: rf, writeFileSync: wf } = await import("node:fs"); const dir = process.env.MBAP_DATA_DIR!;
   AU.audit({ type: "t1" }); AU.audit({ type: "t2" }); assert.equal(AU.verifyAudit(dir).ok, true, "chain intact");

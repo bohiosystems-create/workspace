@@ -1,0 +1,48 @@
+import { scryptSync, randomBytes, timingSafeEqual, createHash } from "node:crypto";
+
+/**
+ * Password login for the control panel.
+ *  - The password is never stored: MBAP_PASSWORD_HASH holds a salted scrypt hash made by `npm run set-password`.
+ *  - A correct password opens a session: a random 256-bit id in an HttpOnly, SameSite=Strict cookie (Secure over HTTPS). Only its SHA-256 is kept in memory.
+ *  - Sessions end after 12 hours, or 60 minutes without use, or on logout, or when the server restarts.
+ *  - Every change made through the panel must carry the session's CSRF token in the x-mbap-csrf header.
+ */
+const N = 1 << 15, R = 8, P = 1, KEYLEN = 32;
+export const passwordMode = () => !!(process.env.MBAP_PASSWORD_HASH ?? "").trim();
+
+export function hashPassword(pw: string): string {
+  const salt = randomBytes(16); const h = scryptSync(pw, salt, KEYLEN, { N, r: R, p: P, maxmem: 128 * N * R * 2 });
+  return ["scrypt", N, R, P, salt.toString("base64"), h.toString("base64")].join("$");
+}
+export function verifyPassword(pw: string, stored = process.env.MBAP_PASSWORD_HASH ?? ""): boolean {
+  const [alg, n, r, p, salt, hash] = stored.trim().split("$"); if (alg !== "scrypt" || !hash) return false;
+  const want = Buffer.from(hash, "base64"), n_ = Number(n);
+  if (!Number.isInteger(n_) || n_ < 1 << 14 || n_ > 1 << 20) return false;
+  try { const got = scryptSync(pw, Buffer.from(salt, "base64"), want.length, { N: n_, r: Number(r), p: Number(p), maxmem: 128 * n_ * Number(r) * 2 }); return got.length === want.length && timingSafeEqual(got, want); } catch { return false; }
+}
+/** At least 12 characters, not one repeated character, not a single common word. */
+export function passwordProblem(pw: string): string | null {
+  if (pw.length < 12) return "use at least 12 characters"; if (new Set(pw).size < 5) return "use more different characters";
+  if (/^(password|qwerty|letmein|12345678|administrator)/i.test(pw)) return "that is too easy to guess"; return null;
+}
+
+interface Sess { csrf: string; created: number; seen: number }
+const sessions = new Map<string, Sess>();
+const IDLE = 60 * 60_000, MAX_AGE = 12 * 3600_000, MAX_SESSIONS = 5, COOKIE = "mbap_session";
+const key = (id: string) => createHash("sha256").update(id).digest("hex");
+export function startSession(now = Date.now()): { id: string; csrf: string } {
+  for (const [k, s] of sessions) if (now - s.seen > IDLE || now - s.created > MAX_AGE) sessions.delete(k);
+  while (sessions.size >= MAX_SESSIONS) sessions.delete(sessions.keys().next().value as string);
+  const id = randomBytes(32).toString("base64url"), csrf = randomBytes(24).toString("base64url"); sessions.set(key(id), { csrf, created: now, seen: now }); return { id, csrf };
+}
+export function readSession(cookieHeader: string | undefined, now = Date.now()): { id: string; csrf: string } | null {
+  const m = new RegExp(`(?:^|;\\s*)${COOKIE}=([A-Za-z0-9_-]{20,80})`).exec(cookieHeader ?? ""); if (!m) return null;
+  const s = sessions.get(key(m[1])); if (!s) return null;
+  if (now - s.seen > IDLE || now - s.created > MAX_AGE) { sessions.delete(key(m[1])); return null; }
+  s.seen = now; return { id: m[1], csrf: s.csrf };
+}
+export const endSession = (cookieHeader: string | undefined) => { const s = readSession(cookieHeader); if (s) sessions.delete(key(s.id)); };
+export const endAllSessions = () => sessions.clear();
+export const sessionCookie = (id: string, secure: boolean) => `${COOKIE}=${id}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${MAX_AGE / 1000}${secure ? "; Secure" : ""}`;
+export const clearCookie = (secure: boolean) => `${COOKIE}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0${secure ? "; Secure" : ""}`;
+export const csrfOk = (a: string, b: string) => { const x = Buffer.from(a), y = Buffer.from(b); return x.length > 0 && x.length === y.length && timingSafeEqual(x, y); };

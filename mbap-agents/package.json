@@ -11,7 +11,8 @@
     "airports:refresh": "tsx scripts/fetch-airports.ts",
     "fullenrich:login": "tsx scripts/fullenrich-login.ts",
     "travel:passport": "tsx scripts/travel-passport.ts",
-    "tz:refresh": "tsx scripts/refresh-tz.ts"
+    "tz:refresh": "tsx scripts/refresh-tz.ts",
+    "set-password": "tsx scripts/set-password.ts"
   },
   "engines": {
     "node": ">=20"

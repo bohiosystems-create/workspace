@@ -194,3 +194,7 @@ Buy cost $1.120/L flat; list $1.205. Never at or below cost; below the contract-
 - **Demo/stub**: `src/data/store.ts` (CRM, ERP, invoices, depot/supplier data). Replace with real integrations; tools don't change.
 - **Not verified live**: the FullEnrich OAuth login and tool names (mock MCP server only), WhatsApp Cloud API calls, Graph inbox reading, Microsoft Graph and ElevenLabs calls (tested only against mocks here), the Claude calls, and the morning-report run. First run: use "Send report now" per agent.
 - **Not yet done**: channel adapters, inbound-email handling (customer replies to a dunning email are not routed to the CFO yet; external senders can't reach it by design), bank reconciliation (agents cannot mark invoices paid), persistent sessions, approval UI, evals. Live API calls have not been run (no key in this environment).
+
+## Panel password
+
+`npm run set-password` asks for a password twice (12+ characters, hidden) and prints `MBAP_PASSWORD_HASH=...` (salted scrypt) for the server's environment. Signing in sets an HttpOnly, SameSite=Strict cookie (Secure over HTTPS) that lasts 12 hours, or 60 minutes without use; every change made in the panel also needs that session's CSRF token. Ten wrong passwords from one address lock it out for 15 minutes. The bearer `MBAP_API_TOKEN` no longer opens the panel once a password is set; it opens only the external cron route. Sessions live in memory, so a restart signs everyone out. No two-factor step yet: put the panel behind a VPN or Cloudflare Access as well.

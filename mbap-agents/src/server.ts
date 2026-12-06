@@ -1,4 +1,5 @@
 import { audit } from "./core/audit.js";
+import { passwordMode, verifyPassword, startSession, readSession, endSession, sessionCookie, clearCookie, csrfOk } from "./core/panelAuth.js";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { readFileSync } from "node:fs";
 import { timingSafeEqual } from "node:crypto";
@@ -74,12 +75,21 @@ async function readBody(req: IncomingMessage, limit = 10_000_000): Promise<Buffe
 const fails = new Map<string, number[]>();
 const ipOf = (req: IncomingMessage) => String((process.env.TRUST_PROXY === "1" ? req.headers["x-forwarded-for"] : "") || req.socket.remoteAddress || "").split(",")[0].trim();
 export const lockedOut = (ip: string, now = Date.now()) => (fails.get(ip) ?? []).filter((t) => now - t < 900_000).length >= 10;
+export const clearFails = () => fails.clear();
 export const noteFail = (ip: string, now = Date.now()) => { const l = (fails.get(ip) ?? []).filter((t) => now - t < 900_000); l.push(now); fails.set(ip, l); };
 const SEC_HEADERS: Record<string, string> = { "x-content-type-options": "nosniff", "x-frame-options": "DENY", "referrer-policy": "no-referrer", "permissions-policy": "camera=(), geolocation=(), payment=()", "strict-transport-security": "max-age=31536000; includeSubDomains", "content-security-policy": "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'", "cache-control": "no-store" };
-function authed(req: IncomingMessage): boolean {
+const bearerOk = (req: IncomingMessage): boolean => {
   const token = process.env.MBAP_API_TOKEN; if (!token || token.length < 32) return false;
   const got = Buffer.from(String(req.headers.authorization ?? "")), want = Buffer.from(`Bearer ${token}`);
   return got.length === want.length && timingSafeEqual(got, want);
+};
+const isHttps = (req: IncomingMessage) => !!(req.socket as { encrypted?: boolean }).encrypted || (process.env.TRUST_PROXY === "1" && String(req.headers["x-forwarded-proto"] ?? "").split(",")[0].trim() === "https");
+/** With MBAP_PASSWORD_HASH set, the panel needs a signed-in session (and the CSRF header for changes); the bearer token then opens only the external cron route. Without it, the old token login applies. */
+function authed(req: IncomingMessage, path = ""): boolean {
+  if (!passwordMode()) return bearerOk(req);
+  if (path === "/api/cron/reports" && bearerOk(req)) return true;
+  const s = readSession(req.headers.cookie); if (!s) return false;
+  return req.method === "GET" || req.method === "HEAD" || csrfOk(String(req.headers["x-mbap-csrf"] ?? ""), s.csrf);
 }
 
 createServer(async (req, res) => {
@@ -119,8 +129,17 @@ createServer(async (req, res) => {
       if (req.method === "POST" && path === "/api/v1/events") { let b: unknown; try { b = JSON.parse((await readBody(req, 100_000)).toString() || "{}"); } catch { return json(res, 400, { error: "invalid JSON" }); } const r = await handleEvent(b); return json(res, r.status, r.body); }
       return json(res, 404, { error: "unknown endpoint" });
     }
-    { const ip = ipOf(req); if (lockedOut(ip)) { audit({ type: "panel_locked_out", ip }); return json(res, 429, { error: "too many failed attempts: try again in 15 minutes" }); } if (!authed(req)) { noteFail(ip); audit({ type: "panel_login_failed", ip, path }); } }
-    if (!authed(req)) return json(res, 401, { error: process.env.MBAP_API_TOKEN ? "unauthorized" : "set MBAP_API_TOKEN to enable the API" });
+    if (path === "/api/login" && req.method === "POST") {
+      const ip = ipOf(req); if (!passwordMode()) return json(res, 404, { error: "password login is not set up: run npm run set-password" });
+      if (lockedOut(ip)) { audit({ type: "panel_locked_out", ip }); return json(res, 429, { error: "too many failed attempts: try again in 15 minutes" }); }
+      let b: { password?: unknown } = {}; try { b = JSON.parse((await readBody(req, 2_000)).toString() || "{}"); } catch { return json(res, 400, { error: "invalid JSON" }); }
+      if (typeof b.password !== "string" || b.password.length > 200 || !verifyPassword(b.password)) { noteFail(ip); audit({ type: "panel_login_failed", ip, path }); return json(res, 401, { error: "wrong password" }); }
+      const s = startSession(); audit({ type: "panel_login_ok", ip }); res.setHeader("set-cookie", sessionCookie(s.id, isHttps(req))); return json(res, 200, { ok: true, csrf: s.csrf });
+    }
+    if (path === "/api/session" && req.method === "GET") { const s = readSession(req.headers.cookie); return passwordMode() && s ? json(res, 200, { ok: true, csrf: s.csrf }) : json(res, 401, { error: "signed out", passwordMode: passwordMode() }); }
+    if (path === "/api/logout" && req.method === "POST") { const s = readSession(req.headers.cookie); if (s && csrfOk(String(req.headers["x-mbap-csrf"] ?? ""), s.csrf)) { endSession(req.headers.cookie); audit({ type: "panel_logout", ip: ipOf(req) }); } res.setHeader("set-cookie", clearCookie(isHttps(req))); return json(res, 200, { ok: true }); }
+    { const ip = ipOf(req); if (lockedOut(ip)) { audit({ type: "panel_locked_out", ip }); return json(res, 429, { error: "too many failed attempts: try again in 15 minutes" }); } if (!authed(req, path)) { noteFail(ip); audit({ type: "panel_login_failed", ip, path }); } }
+    if (!authed(req, path)) return json(res, 401, { error: passwordMode() || process.env.MBAP_API_TOKEN ? "unauthorized" : "set MBAP_PASSWORD_HASH (npm run set-password) to enable the panel" });
 
     const s = getSettings();
     if (req.method === "GET" && path === "/api/state") {
@@ -425,4 +444,4 @@ createServer(async (req, res) => {
     }
     json(res, 404, { error: "not found" });
   } catch (e) { console.error(e); json(res, 500, { error: String((e as Error).message ?? e).slice(0, 300) }); }
-}).listen(Number(process.env.PORT ?? 8787), process.env.HOST ?? "127.0.0.1", () => { console.log("MBAP control panel on :" + (process.env.PORT ?? 8787)); startScheduler(); void attachFullEnrich(agents, ["sdr-ae", "procurement"]); });
+}).listen(Number(process.env.PORT ?? 8787), process.env.HOST ?? "127.0.0.1", () => { console.log("MBAP control panel on :" + (process.env.PORT ?? 8787)); if (!passwordMode()) console.warn("WARNING: MBAP_PASSWORD_HASH is not set, so nobody can sign in to the panel. Run: npm run set-password"); startScheduler(); void attachFullEnrich(agents, ["sdr-ae", "procurement"]); });
