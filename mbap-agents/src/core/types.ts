@@ -1,6 +1,8 @@
 import type { BetaRunnableTool } from "@anthropic-ai/sdk/lib/tools/BetaRunnableTool";
 
-export type AgentId = "sdr-ae" | "fuel-desk" | "partners" | "cmo" | "cfo" | "legal" | "customer-care" | "travel-pa" | "market-researcher" | "it-manager" | "procurement" | "marketing" | "logistics";
+export type AgentId = "owner-desk";
+/** Names a shared mailbox can be given (AGENT_MAILBOXES): the identities that still write mail from this server. */
+export type MailIdentity = "owner-desk" | "sdr-ae" | "procurement" | "logistics" | "customer-care" | "cfo";
 export type Effort = "low" | "medium" | "high" | "xhigh" | "max";
 
 export interface AgentDef {

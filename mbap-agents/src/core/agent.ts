@@ -86,6 +86,7 @@ async function runAgentInner(agent: AgentDef, session: Session, userMessage: str
 
 /** Cheap first-hop classifier for inbound messages. Falls back to the SDR/AE inbox when unsure. */
 export async function route(agents: AgentDef[], message: string): Promise<AgentDef> {
+  if (agents.length === 1) return agents[0]; // one agent: nothing to route
   const menu = agents.map((a) => `- ${a.id}: ${a.routing}`).join("\n");
   let id: string;
   if (provider() === "openrouter") id = await routeWithOpenRouter(menu, message);
@@ -98,5 +99,5 @@ export async function route(agents: AgentDef[], message: string): Promise<AgentD
     });
     id = res.content.flatMap((b) => (b.type === "text" ? [b.text.trim()] : []))[0] ?? "";
   }
-  return agents.find((a) => id.includes(a.id)) ?? agents.find((a) => a.id === "sdr-ae")!;
+  return agents.find((a) => id.includes(a.id)) ?? agents[0];
 }

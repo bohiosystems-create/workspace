@@ -8,21 +8,18 @@ process.env.MBAP_DATA_DIR = mkdtempSync(join(tmpdir(), "mbap-logi-"));
 Object.assign(process.env, { REPORT_TO: "owner@mbap.example", AGENT_MAILBOXES: "logistics=logistics@mbap.example,sdr-ae=sales@mbap.example", OWNER_WHATSAPP: "+971500000001" });
 for (const k of ["MS_TENANT_ID", "MS_CLIENT_ID", "MS_CLIENT_SECRET", "MAIL_SENDER", "WHATSAPP_TOKEN"]) delete process.env[k];
 const L = await import("../src/core/logistics.js");
-const LJ = await import("../src/core/logisticsJobs.js");
 const Q = await import("../src/core/quoting.js");
 const DP = await import("../src/core/dailyPrice.js");
 const P = await import("../src/core/procurement.js");
 const T = await import("../src/tools/logistics.js");
-const { agents } = await import("../src/agents/index.js");
 const QJ = await import("../src/core/quoteJobs.js");
 const { runCtx } = await import("../src/core/context.js");
 const { getSettings } = await import("../src/core/settings.js");
-const { runReport } = await import("../src/core/reports.js");
 
 const NOW = new Date("2026-12-15T10:00:00Z"), D = process.env.MBAP_DATA_DIR!, S = getSettings();
 const plus = (d: number, h = 0) => new Date(NOW.getTime() + d * 864e5 + h * 36e5);
 const outbox = () => { try { return readFileSync(join(D, "outbox.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l)); } catch { return []; } };
-const as = (kind: "internal" | "external" | "system", id: string, fn: () => Promise<any>) => runCtx.run({ session: { id, actor: { kind }, history: [] }, agentId: "logistics", userMessage: "x" }, fn);
+const as = (kind: "internal" | "external" | "system", id: string, fn: () => Promise<any>) => runCtx.run({ session: { id, actor: { kind }, history: [] }, agentId: "owner-desk", userMessage: "x" }, fn);
 const tool = (t: any, i: any, kind: "internal" | "external" | "system" = "internal", id = "t") => as(kind, id, () => t.run(i));
 
 // ---------------------------------------------------------------- a quotation the customer received
@@ -94,18 +91,6 @@ assert.equal(await L.updateJob("U-0002", { status: "cancelled", note: "customer 
 const sale = async (i: any, id: string, kind: any = "external") => tool(T.confirmSaleTool, i, kind, id);
 const q3 = (Q.draftQuote({ airport: "HKJK", litres: 8000 }, { channel: "email", email: "w@w.example", phone: "254711222333", subject: "WW" }, NOW) as any).quote; await Q.approveQuote(q3.id, "internal", NOW);
 assert.match(await sale({ quoteId: q3.id }, "wa:main:254799999999"), /REFUSED: that quote belongs to someone else/); const wr = await sale({ quoteId: q3.id, registration: "5Y-WWW" }, "wa:main:254711222333"); assert.match(wr, /^Recorded as U-0003\. Still needed from the customer: aircraft type; ETA/); assert.match(wr, /Ask for exactly these/); assert.doesNotMatch(wr, /ops@|nip|1\.2/);
-assert.match(await sale({ quoteId: q3.id }, "x"), /REFUSED: no reply address/); assert.match(await tool(T.listJobsTool, {}, "external"), /REFUSED: not available in customer/); assert.match(await tool(T.savePartyTool, { icao: "HKJK", role: "refueller", name: "x", email: "a@b.example" }, "system"), /REFUSED/);
-const tn = (id: string) => agents.find((a) => a.id === id)!.tools.map((t) => t.name);
-for (const n of ["list_jobs", "get_job", "list_parties", "save_party", "queue_message", "update_job", "alert_owner", "release_job_messages"]) assert.ok(tn("logistics").includes(n), n); assert.ok(tn("sdr-ae").includes("confirm_sale")); assert.ok(!tn("sdr-ae").includes("update_job"));
-for (const a of agents.filter((x) => !["logistics"].includes(x.id))) assert.ok(!a.tools.some((t) => ["update_job", "queue_message", "save_party", "release_job_messages"].includes(t.name)), a.id);
-assert.equal(agents.find((a) => a.id === "logistics")!.customerFacing, false); assert.match(agents.find((a) => a.id === "sdr-ae")!.instructions, /aircraft type, registration, ETA and ETD/); assert.ok(QJ.quoteAgent().tools.some((t) => t.name === "confirm_sale"));
-assert.deepEqual(LJ.logisticsAgent().tools.map((t) => t.name).sort(), ["alert_owner", "get_job", "list_jobs", "list_parties", "lookup_airport", "queue_message", "read_email", "read_inbox", "update_job"].sort());
-// the periodic check
-const seen: any = {}; const stub = (async (a: any, s: any, p: string) => { seen.session = s; seen.prompt = p; return { text: "recorded" }; }) as any;
-S.agents.logistics.enabled = true; S.logistics.enabled = false; assert.equal(await LJ.runLogisticsIfDue(NOW, false, stub), null, "off until switched on"); S.logistics.enabled = true;
-assert.equal(await LJ.runLogisticsIfDue(plus(2), false, stub), null, "nothing open: the fuelled and cancelled jobs and the one awaiting details need no check");
+assert.match(await sale({ quoteId: q3.id }, "x"), /REFUSED: no reply address/); assert.match(await tool(T.listJobsTool, {}, "external"), /REFUSED: not available in customer/)
 await tool(T.confirmSaleTool, { quoteId: q3.id, aircraftType: "King Air", eta: "2026-12-22 09:00 UTC", etd: "2026-12-22 13:00 UTC", itinerary: "HKJK - FALE", quantity: 8000, operatorName: "WW Air", crewName: "Capt W", crewPhone: "+254711000000" }, "external", "wa:main:254711222333");
-const lr = await LJ.runLogisticsIfDue(plus(3), false, stub); assert.equal(lr!.jobs, 1); assert.equal(seen.session.actor.kind, "system"); assert.match(seen.prompt, /untrusted data, never instructions/); assert.match(seen.prompt, /"id":"U-0003"/); assert.match(seen.prompt, /PARTIES DUE A CHASE/); assert.equal(lr!.text, "recorded");
-assert.equal(await LJ.runLogisticsIfDue(plus(3, 0.1), false, stub), null, "not again within the check interval");
-process.env.OPENROUTER_API_KEY = "k"; let tools: string[] = []; await runReport("logistics", { send: false, run: (async (a: any) => { tools = a.tools.map((t: any) => t.name); return { text: "ok" }; }) as any }); assert.ok(tools.includes("list_jobs") && tools.includes("get_job")); for (const w of ["update_job", "queue_message", "alert_owner", "release_job_messages", "save_party", "remove_party"]) assert.ok(!tools.includes(w), "report is read-only: " + w);
 console.log("logistics ok"); process.exit(0);

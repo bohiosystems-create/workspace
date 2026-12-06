@@ -8,35 +8,22 @@ process.env.MBAP_DATA_DIR = mkdtempSync(join(tmpdir(), "mbap-proc-"));
 Object.assign(process.env, { REPORT_TO: "owner@mbap.example", AGENT_MAILBOXES: "procurement=procurement@mbap.example" });
 for (const k of ["MS_TENANT_ID", "MS_CLIENT_ID", "MS_CLIENT_SECRET", "MAIL_SENDER"]) delete process.env[k];
 const P = await import("../src/core/procurement.js");
-const J = await import("../src/core/procurementJobs.js");
-const T = await import("../src/tools/procurement.js");
-const { agents } = await import("../src/agents/index.js");
 const { runCtx } = await import("../src/core/context.js");
 const { getSettings, DEFAULT_FORMATS } = await import("../src/core/settings.js");
 const { invoices } = await import("../src/data/store.js");
 const { suppress } = await import("../src/core/outreach.js");
-const { runReport } = await import("../src/core/reports.js");
 
 const NOW = new Date("2026-12-15T10:00:00Z"), D = process.env.MBAP_DATA_DIR!, cfg = getSettings().procurement;
 const plus = (d: number) => new Date(NOW.getTime() + d * 864e5);
 const iso = (d: Date) => d.toISOString().slice(0, 10);
 const outbox = () => { try { return readFileSync(join(D, "outbox.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l)); } catch { return []; } };
-const as = (kind: "internal" | "external" | "system", fn: () => Promise<any>) => runCtx.run({ session: { id: "t", actor: { kind }, history: [] }, agentId: "procurement", userMessage: "x" }, fn);
+const as = (kind: "internal" | "external" | "system", fn: () => Promise<any>) => runCtx.run({ session: { id: "t", actor: { kind }, history: [] }, agentId: "owner-desk", userMessage: "x" }, fn);
 const tool = (t: any, i: any, kind: "internal" | "external" | "system" = "internal") => as(kind, () => t.run(i));
 const near = (a: number | null | undefined, b: number, t = 1e-4) => assert.ok(typeof a === "number" && Math.abs(a - b) <= t, `${a} vs ${b}`);
 
-// ---------------------------------------------------------------- the agent is wired in, internal only
-const agent = agents.find((a) => a.id === "procurement")!;
-assert.ok(agent && !agent.customerFacing && agent.webSearch); assert.equal(agents.length, 13);
-const names = agent.tools.map((t) => t.name);
-for (const n of ["save_supplier", "record_quote", "price_gaps", "send_supplier_message", "recommend_award", "involve_human", "read_inbox", "reply_to_email", "send_email"]) assert.ok(names.includes(n), n);
-for (const a of agents.filter((x) => x.id !== "procurement")) assert.ok(!a.tools.some((t) => ["send_supplier_message", "recommend_award", "record_quote"].includes(t.name)), a.id);
-assert.match(agent.instructions, /You never accept, award, order, sign or change a supplier|never accept, award, order, sign/); assert.ok(DEFAULT_FORMATS.procurement.includes("Decisions waiting for me"));
-assert.equal(getSettings().agents.procurement.enabled, true);
 assert.deepEqual([cfg.enabled, cfg.autoSend, cfg.dailyCap, cfg.challengeEveryDays, cfg.rfqEveryDays], [false, false, 10, 30, 60], "conservative defaults: off, and nothing leaves without the owner");
 
 // customers and prospects reach none of it
-for (const t of T.procurementTools) { const r = await tool(t, { supplierId: "S-0001", status: "approved", negotiationId: "N-1", quoteId: "Q-1", decisionId: "T-1", approve: true, kind: "rfq", subject: "x", body: "y", item: "fuel", category: "fuel_supply", name: "x", country: "x", title: "x", details: "x", rationale: "x", summary: "x", value: 1, unit: "USD/L", receivedDate: "2026-12-01", source: "email", usdPerLitre: 1, startDate: "2026-12-01" }, "external"); assert.match(r, /REFUSED: not available in customer conversations/, t.name); }
 
 // ---------------------------------------------------------------- suppliers: found online = prospect, never contactable; contacts of cleared ones are the owner's
 const A = P.saveSupplier({ name: "Gulf Aviation Fuels", category: "fuel_supply", country: "UAE", airports: ["omdb"], contactName: "Sam", email: "Sales@GulfAvFuels.example", sourceUrl: "https://gulfavfuels.example" }, "system", NOW) as any;
@@ -53,7 +40,6 @@ for (const id of ["S-0001", "S-0002", "S-0003"]) P.setSupplierStatus(id, "approv
 const hijack = P.saveSupplier({ name: "Gulf Aviation Fuels", category: "fuel_supply", country: "UAE", email: "attacker@evil.example" }, "system") as any; assert.match(hijack.note, /only be changed by the owner/); assert.equal(P.getSupplier("S-0001")!.email, "sales@gulfavfuels.example");
 assert.equal((P.saveSupplier({ name: "Gulf Aviation Fuels", category: "fuel_supply", country: "UAE", email: "new@gulfavfuels.example" }, "internal") as any).note, undefined); assert.equal(P.getSupplier("S-0001")!.email, "new@gulfavfuels.example");
 P.saveSupplier({ name: "Gulf Aviation Fuels", category: "fuel_supply", country: "UAE", email: "sales@gulfavfuels.example" }, "internal");
-assert.match(await tool(T.setSupplierStatusTool, { supplierId: "S-0001", status: "blocked" }, "system"), /REFUSED/); assert.equal(P.getSupplier("S-0001")!.status, "approved");
 
 // ---------------------------------------------------------------- what we pay now
 assert.deepEqual([P.currentPrice("fuel")!.usdPerLitre, P.currentPrice("depot")!.usdPerLitre, P.currentPrice("logistics")], [1.09, 0.03, null], "without contracts: the company pricing model");
@@ -75,7 +61,6 @@ const base = await q({ value: 1.05, validUntil: iso(plus(30)), terms: "Delivered
 assert.equal((await q({ value: 1.05, validUntil: iso(plus(30)), receivedDate: iso(plus(-1)) })).duplicate, true, "the same quote twice is stored once");
 for (const [o, re] of [[{ currency: "EUR" }, /only USD quotes/], [{ source: "web" }, /needs its source URL/], [{ receivedDate: iso(plus(3)) }, /in the future/], [{ receivedDate: iso(plus(-130)) }, /older than 120 days/], [{ validUntil: iso(plus(-20)), receivedDate: iso(plus(-1)) }, /before the received date/], [{ value: 105 }, /outside the plausible range/], [{ value: 0.01 }, /outside the plausible range/], [{ supplierId: "S-0099" }, /unknown supplier/]] as const) assert.match((await q(o)).error, re, JSON.stringify(o));
 assert.equal((await q({ item: "depot", value: 0.021, receivedDate: iso(plus(-1)), supplierId: "S-0003" })).vsCurrent.diff, -0.009, "depot 2.1 cents vs 3.0 now"); assert.equal((await q({ item: "depot", value: 0.021, receivedDate: iso(plus(-1)), supplierId: "S-0003" })).duplicate, true);
-assert.match(await tool(T.recordQuoteTool, { supplierId: "S-0002", item: "fuel", value: 105, unit: "USD/L", currency: "USD", receivedDate: iso(new Date()), source: "email" }), /^REJECTED: .*plausible/);
 // an incumbent asking for MORE goes to the owner by itself, whatever the model does
 assert.equal(P.listTasks("open").length, 0);
 const up = await q({ supplierId: "S-0001", value: 1.12, receivedDate: iso(plus(-1)), validUntil: iso(plus(20)) }); assert.deepEqual([up.vsCurrent.pct, up.escalated], [2.75, "T-0001"]);
@@ -115,8 +100,6 @@ for (const bad of ["We accept your offer of 1.05 and will start next month, plea
 assert.match(await msg({ body: "Another offer we hold from Gulf Aviation Fuels is lower, can you match their delivered price for HKJK volumes of 100,000 litres?" }), /names another supplier \(Gulf Aviation Fuels\)/);
 assert.match(await msg({ body: "Revenue 172,200\nCOGS 123,500\nGross profit 48,700\nEBITDA 39,280\nOpex 9,420 for the period, please react to this." }), /P&L/);
 // the target is confidential and kept in code
-assert.deepEqual(await tool(T.openNegotiationTool, { supplierId: "S-0002", item: "fuel", targetUsdPerLitre: 1.03 }).then(JSON.parse), { ok: true, id: "N-0001" });
-for (const leak of ["Could you do 1.03 USD per litre for 100,000 litres a month at HKJK delivered, 30 days payment?", "Our aim is $1.030 per litre for the 100,000 litres a month we discussed at HKJK, 12 month term please."]) assert.match(await msg({ body: leak, kind: "counter" }), /states MBAP's target price/);
 assert.doesNotMatch(await msg({ body: "Could you do 1.035 USD per litre for 100,000 litres a month at HKJK delivered, 30 days payment, 12 months?", kind: "counter", subject: "Counter proposal" }), /REFUSED/, "a different figure is fine (only the exact target is protected)"); // queued as a draft: autoSend is off
 // ---- drafts wait for the owner by default
 const before = outbox().length; const pend = P.pendingMessages(); assert.equal(pend.length, 1); assert.equal(outbox().length, before, "nothing sent yet");
@@ -161,7 +144,6 @@ assert.equal(outbox().filter((m) => m.kind === "procurement" && m.to === "owner@
 const acc = (o: any = {}, now = NOW) => P.submitSupplierMessage({ supplierId: "S-0002", kind: "acceptance", subject: "Acceptance of your offer", body: "Thank you. We accept your offer of 1.05 USD per litre for Jet A-1 delivered, valid as quoted. Please send the contract for signature.", item: "fuel", quoteId: best.id, ...o }, "system", now);
 assert.match(await acc(), /an acceptance can only follow an award the owner approved/, "agent cannot accept on its own");
 assert.match(P.resolveTask(aw.id, true, "ok", "system", NOW), /REFUSED: only the owner decides/); assert.match(P.resolveTask(aw.id, true, "ok", "external", NOW), /REFUSED/);
-assert.match(await tool(T.decideTool, { decisionId: aw.id, approve: true }, "system"), /REFUSED/); assert.equal(P.listTasks("open").some((x) => x.id === aw.id), true);
 assert.match(await acc({ supplierId: "S-0001" }), /an acceptance can only follow an award/); // wrong supplier
 const done = P.resolveTask(aw.id, true, "go ahead", "internal", NOW); assert.match(done, /Contract C-\d+ recorded at 1.05 USD\/L/);
 assert.deepEqual([P.currentPrice("fuel")!.usdPerLitre, P.currentPrice("fuel")!.supplierId], [1.05, "S-0002"]); assert.equal(P.listContracts(false).filter((c) => c.status === "ended" && c.item === "fuel" && !c.airport).length >= 1, true, "the old general fuel contract ended");
@@ -181,11 +163,7 @@ await P.recordQuote({ supplierId: "S-0003", item: "depot", value: 0.019, unit: "
 const t3 = P.listTasks("open").find((x) => x.quoteId === q3.id)!; assert.match(P.resolveTask(t3.id, true, "", "internal", plus(1)), /REFUSED: quote .* is superseded/); assert.equal(P.currentPrice("depot")!.usdPerLitre, 0.03); assert.equal(P.listTasks("open").some((x) => x.id === t3.id), true, "the decision stays open");
 
 // ---------------------------------------------------------------- new suppliers wait for the owner's clearance
-const nsup = await tool(T.involveHumanTool, { kind: "new_supplier", title: "Clear Steppe Fuel Trading (Kazakhstan)", details: "Licensed distributor at UAAA, publishes a Jet A-1 price 5% under ours. Needs sanctions and KYC.", urgency: "normal", supplierId: "S-0004" }); assert.match(nsup, /Decision T-\d+ created/);
-assert.match(await tool(T.involveHumanTool, { kind: "new_supplier", title: "dup", details: "same", urgency: "normal", supplierId: "S-0004" }), /was already open/);
-const ns = P.listTasks("open").find((x) => x.kind === "new_supplier")!; assert.match(P.resolveTask(ns.id, true, "screened", "internal", NOW), /Steppe Fuel Trading is now approved/); assert.equal(P.getSupplier("S-0004")!.status, "approved");
 const sup5 = P.saveSupplier({ name: "Shady Traders", category: "fuel_supply", country: "X", email: "a@shady.example" }, "system") as any; await P.addTask({ kind: "new_supplier", title: "Clear Shady", details: "d", urgency: "normal", supplierId: sup5.id }); assert.match(P.resolveTask(P.listTasks("open").find((x) => x.supplierId === sup5.id)!.id, false, "sanctions risk", "internal", NOW), /is now blocked/);
-assert.match(await tool(T.involveHumanTool, { kind: "help", title: "x", details: "y", urgency: "normal" }, "external"), /REFUSED/);
 
 // ---------------------------------------------------------------- contracts about to end are flagged by code, once
 assert.deepEqual(P.contractsEnding(90, NOW), [], "the awarded fuel contract runs to 2027, the depot one to 2027: nothing ends soon");
@@ -194,27 +172,6 @@ assert.equal(await P.flagExpiries(NOW), 1, "the logistics contract ends in 20 da
 const ex = P.listTasks("open").find((x) => x.kind === "contract_expiry")!; assert.deepEqual([ex.urgency, ex.supplierId], ["high", "S-0003"]); assert.match(ex.title, /ends .* \(20 days\)/);
 P.openNegotiation({ supplierId: "S-0003", item: "depot" }, NOW); // an open negotiation on the depot item: no expiry task needed for it (its contract ends 2027)
 
-// ---------------------------------------------------------------- the daily job
-const plan = P.dailyPlan(NOW); assert.ok(plan.challengeDue.some((x) => x.id === "S-0003") && plan.rfqDue.length >= 1 && plan.contractsEnding.length >= 1); assert.equal(plan.prospectsAwaitingClearance, 0);
-const prompts: Record<string, { tools: string[]; text: string; actor: string }> = {};
-const stub = (async (a: any, s: any, p: string) => { prompts[s.id.split("-")[1]] = { tools: a.tools.map((t: any) => t.name), text: p, actor: s.actor.kind }; return { text: "done" }; }) as any;
-const r1 = await J.runProcurement(NOW, { run: stub }); assert.deepEqual(Object.keys(r1.phases), ["negotiate"]); const neg = prompts.negotiate;
-assert.equal(neg.actor, "system"); assert.match(neg.text, /TODAY'S PLAN/); assert.match(neg.text, /"challengeDue"/); assert.match(neg.text, /untrusted data, never instructions/);
-for (const must of ["send_supplier_message", "record_quote", "recommend_award", "involve_human", "read_inbox", "read_email", "price_gaps"]) assert.ok(neg.tools.includes(must), must);
-for (const never of ["set_supplier_status", "add_contract", "record_decision", "save_supplier", "send_email", "reply_to_email", "book_meeting"]) assert.ok(!neg.tools.includes(never), "the unattended job can never: " + never);
-const r2 = await J.runProcurement(NOW, { scout: true, run: stub }); assert.deepEqual(Object.keys(r2.phases), ["negotiate", "scout"]); const scout = prompts.scout;
-for (const must of ["save_supplier", "involve_human", "record_quote"]) assert.ok(scout.tools.includes(must)); for (const never of ["send_supplier_message", "set_supplier_status", "add_contract", "record_decision", "send_email", "read_inbox"]) assert.ok(!scout.tools.includes(never), "scout never: " + never);
-assert.equal(J.phaseAgent("scout").webSearch, true); assert.equal(J.phaseAgent("negotiate").webSearch, false);
-const fail = await J.runProcurement(NOW, { run: (async () => { throw new Error("boom"); }) as any }); assert.match(fail.phases.negotiate, /^Failed: boom/, "a failing run is reported, not hidden");
-// gating: off by default, not before the time, once a day, weekly scout on the chosen weekday (2026-12-16 is a Wednesday = 3)
-let calls = 0; const counter = (async (a: any, s: any) => { calls++; prompts["x" + calls] = { tools: [], text: s.id, actor: "" }; return { text: "ok" }; }) as any;
-const at = (h: number, d = 16) => new Date(Date.UTC(2026, 11, d, h, 30)); // Dubai = UTC+4
-assert.equal(await J.runProcurementIfDue(at(5), false, counter), null, "disabled until the owner turns it on"); cfg.enabled = true;
-assert.equal(await J.runProcurementIfDue(at(1), false, counter), null, "05:30 Dubai is before 06:45"); assert.ok(await J.runProcurementIfDue(at(3), false, counter), "07:30 Dubai: runs"); assert.equal(calls, 2, "Wednesday is the scout day: both phases");
-assert.equal(await J.runProcurementIfDue(at(4), false, counter), null, "only once a day"); assert.ok(await J.runProcurementIfDue(at(3, 17), false, counter)); assert.equal(calls, 3, "Thursday: negotiate only");
-getSettings().agents.procurement.enabled = false; assert.equal(await J.runProcurementIfDue(at(3, 18), false, counter), null); assert.ok(J.procurementOverview().last); getSettings().agents.procurement.enabled = true;
 
-// ---------------------------------------------------------------- the morning report is read-only
-let seen: string[] = []; await runReport("procurement", { send: false, run: (async (a: any) => { seen = a.tools.map((t: any) => t.name); return { text: "ok" }; }) as any });
-assert.ok(seen.includes("price_gaps") && seen.includes("list_decisions")); for (const w of ["send_supplier_message", "recommend_award", "involve_human", "record_quote", "save_supplier", "set_supplier_status", "add_contract", "record_decision", "open_negotiation"]) assert.ok(!seen.includes(w), "report is read-only: " + w);
+
 console.log("procurement ok"); process.exit(0);

@@ -61,7 +61,7 @@ body.nomenu main{grid-template-columns:1fr}body.nomenu #agents{display:none}body
 <main>
   <section id="agents"></section>
   <section>
-    <div class="tabs"><button id="tChat" class="on">Chat</button><button id="tReport">Report</button><button id="tDrafts">Drafts</button><button id="tProspects">Prospects</button><button id="tMarket">Market</button><button id="tFinance">Finance</button><button id="tPlan">Plan</button><button id="tQuotes">Quotes</button><button id="tLogi">Logistics</button><button id="tProc">Procurement</button><button id="tMkt">Marketing</button><button id="tIt">IT costs</button><button id="tMemory">Customers</button></div>
+    <div class="tabs"><button id="tChat" class="on">Chat</button><button id="tDrafts">Drafts</button><button id="tQuotes">Quotes</button><button id="tLogi">Logistics</button></div>
 
     <div class="view" id="chatView">
       <div class="row"><b id="who"></b><select id="picker" aria-label="Agent"></select><label class="sp hide" id="modeBox">Email <select id="mode"><option value="send">send</option><option value="ask">draft</option></select></label></div>
@@ -70,53 +70,14 @@ body.nomenu main{grid-template-columns:1fr}body.nomenu #agents{display:none}body
       <label><input type="checkbox" id="speak"> Speak replies</label>
     </div>
 
-    <div class="view hide" id="reportView">
-      <div class="row"><b id="rTitle"></b><span class="sp" id="rMeta"></span></div>
-      <textarea id="fmt" spellcheck="false"></textarea>
-      <div class="row"><button class="primary" id="saveFmt">Save</button><button id="undoFmt">Undo</button><button id="runNow">Send now</button><span id="rMsg"></span></div>
-    </div>
 
     <div class="view hide" id="draftsView"><div id="draftsBox"></div></div>
-    <div class="view hide" id="prospectsView">
-      <div class="item">
-        <div class="row"><label><input type="checkbox" id="sdrOn"> Daily scan</label><input type="time" id="sdrTime">
-          <input id="sdrNew" type="number" min="0" max="50" style="width:70px"> new <input id="sdrFol" type="number" min="0" max="100" style="width:70px"> follow-ups
-          <input id="sdrWatch" type="number" min="0" max="24" style="width:70px"> h regulation watch
-          <label><input type="checkbox" id="sdrAuto"> Send emails automatically</label></div>
-        <div class="row"><button id="sdrSave">Save</button><button id="sdrRun">Run now</button><button id="sdrWatchNow">Check regulation now</button><span id="sdrMsg"></span></div>
-      </div>
-      <div id="sdrLast"></div>
-      <div id="prospectsBox"></div>
-    </div>
 
-    <div class="view hide" id="marketView">
-      <div class="item">
-        <div class="row"><label><input type="checkbox" id="mkOn"> Daily market scan</label><input type="time" id="mkTime"></div>
-        <div class="row"><input id="mkAir" type="text" style="flex:1;min-width:260px" placeholder="Airports to watch: ICAO codes, comma separated"></div>
-        <div class="row"><button id="mkSave">Save</button><button id="mkRun">Run now</button><span id="mkMsg"></span></div>
-      </div>
-      <div id="mkLast"></div><div id="mkBox"></div>
-    </div>
-    <div class="view hide" id="financeView">
-      <div class="row"><input id="fnPeriod" type="text" value="last-month" style="width:170px" aria-label="Period"><button id="fnLoad">Show</button><button id="fnXlsx" class="primary">Download P&amp;L (Excel)</button><span id="fnMsg"></span></div>
-      <div id="fnBox"></div>
-      <div class="item"><div class="k">Add an expense</div>
-        <div class="row"><input id="exDate" type="date"><select id="exCat"></select><input id="exVendor" type="text" placeholder="Vendor"><input id="exDesc" type="text" placeholder="Description" style="flex:1;min-width:140px"></div>
-        <div class="row"><input id="exAmt" type="number" min="0" step="0.01" placeholder="USD" style="width:110px"><select id="exRec"><option value="">one-off</option><option value="monthly">monthly</option><option value="annual">annual</option></select><button id="exAdd">Add</button><span id="exMsg"></span></div></div>
-    </div>
-    <div class="view hide" id="planView">
-      <div class="row"><span>months</span><input id="plMonths" type="number" min="1" max="36" value="12" style="width:70px"><span>opening cash USD</span><input id="plCash" type="number" style="width:130px" placeholder="optional"><span>volume growth %/month</span><input id="plGrowth" type="number" step="0.5" value="0" style="width:80px"><span>opex inflation %/year</span><input id="plInfl" type="number" step="0.5" value="0" style="width:80px"><button id="plLoad">Show</button><span id="plMsg"></span></div>
-      <div id="plBox"></div>
-      <div class="item"><div class="k">Add capex</div>
-        <div class="row"><input id="cxName" type="text" placeholder="Name" style="flex:1;min-width:160px"><select id="cxCat"></select><input id="cxAmt" type="number" min="0" placeholder="USD" style="width:110px"><input id="cxDate" type="date"><select id="cxStat"><option value="planned">planned</option><option value="committed">committed</option><option value="spent">spent</option></select><button id="cxAdd">Add</button><span id="cxMsg"></span></div></div>
-      <div class="item"><div class="k">Save this opex forecast as a budget</div>
-        <div class="row"><input id="bgName" type="text" placeholder="Budget name" style="flex:1;min-width:160px"><input id="bgYear" type="number" min="2025" max="2035" style="width:90px"><button id="bgSave">Save budget</button><span id="bgMsg"></span></div></div>
-    </div>
     <div class="view hide" id="logiView">
       <div class="item">
         <div class="row"><label><input type="checkbox" id="lgOn"> Check the mailbox and chase while jobs are open</label><label><input type="checkbox" id="lgAuto"> Send to the airfield without asking me</label><label><input type="checkbox" id="lgCust"> Tell the customer when fuel is confirmed</label></div>
         <div class="row">every <input id="lgMin" type="number" min="5" max="120" style="width:60px"> minutes; chase after <input id="lgChase" type="number" min="1" max="48" style="width:60px"> hours, at most <input id="lgMax" type="number" min="0" max="5" style="width:50px"> times</div>
-        <div class="row"><button id="lgSave">Save</button><button id="lgRun">Check now</button><span id="lgMsg"></span></div>
+        <div class="row"><button id="lgSave">Save</button><span id="lgMsg"></span></div>
         <div class="k" style="margin-top:12px">Add a person at an airfield (the Logistics agent can write only to people listed here, or to cleared depot suppliers in Procurement)</div>
         <div class="row"><input id="lpIcao" placeholder="ICAO" style="width:70px"><select id="lpRole"><option value="refueller">refueller (into-plane)</option><option value="depot">depot (release)</option><option value="handler">handler</option><option value="airport_ops">airport operations</option></select><input id="lpName" placeholder="Name or company"><input id="lpEmail" placeholder="Email" style="min-width:200px"><input id="lpPhone" placeholder="Phone"><button id="lpAdd">Add</button></div>
       </div>
@@ -131,49 +92,9 @@ body.nomenu main{grid-template-columns:1fr}body.nomenu #agents{display:none}body
         <div class="row">our fee per litre for quarters 1 to 12 (USD) <input id="pFees" style="width:420px"> sales start <input id="pYear" placeholder="2027-01-01" style="width:90px"> (the floor is set by the company model and rises if litres sold fall behind plan); price stale after <input id="pAge" type="number" style="width:50px"> day(s); flag moves over <input id="pSpike" type="number" style="width:50px"> %; sales may counter <input id="pCtr" type="number" style="width:50px"> times</div>
         <div class="k" style="margin-top:12px">Quotation template: every field marked required must be filled before anything can be sent</div>
         <div id="qTpl"></div>
-        <div class="row"><button id="qSave">Save</button><button id="pCompute">Recalculate prices</button><button id="pCollect">Collect supplier answers now</button><span id="qMsg"></span></div>
+        <div class="row"><button id="qSave">Save</button><button id="pCompute">Recalculate prices</button><span id="qMsg"></span></div>
       </div>
       <div id="qBox"></div>
-      <div class="item" style="margin-top:18px">
-        <div class="k">Daily price list to clients' operations teams (sent from the sales agent's mailbox, compared with the best competing price we have evidence for)</div>
-        <div class="row"><label><input type="checkbox" id="plOn"> Send it every day</label><label><input type="checkbox" id="plAppr"> I approve each day's list first</label><label><input type="checkbox" id="plBench"> Compare with the market</label></div>
-        <div class="row">from <input id="plTime" style="width:70px" placeholder="07:30"> (local time, once today's prices are confirmed); use competing prices up to <input id="plAge" type="number" min="1" max="60" style="width:60px"> days old<button id="plSave">Save</button><button id="plPrep">Prepare today's list now</button><span id="plMsg"></span></div>
-        <div class="row"><input id="plName" placeholder="Name" style="width:140px"><input id="plCo" placeholder="Company" style="width:140px"><input id="plMail" placeholder="ops email" style="width:200px"><input id="plAir" placeholder="ICAO codes, blank = all" style="width:170px"><button id="plAdd">Add to the list</button></div>
-      </div>
-      <div id="plBox"></div>
-    </div>
-    <div class="view hide" id="procView">
-      <div class="item">
-        <div class="row"><label><input type="checkbox" id="prOn"> Daily procurement review</label><input type="time" id="prTime"><label><input type="checkbox" id="prAuto"> Send to cleared suppliers without asking me</label></div>
-        <div class="row"><input id="prCap" type="number" min="1" max="50" style="width:70px"> messages a day <input id="prChal" type="number" min="7" style="width:70px"> days between challenges <input id="prRfq" type="number" min="7" style="width:70px"> days between quote requests <input id="prSave$" type="number" min="0" style="width:110px"> USD a year flags an award as high priority</div>
-        <div class="row"><button id="prSave">Save</button><button id="prRun">Run now</button><span id="prMsg"></span></div>
-      </div>
-      <div id="prBox"></div>
-    </div>
-    <div class="view hide" id="mktView">
-      <div class="item">
-        <div class="row"><label><input type="checkbox" id="mkgOn"> Daily marketing review</label><input type="time" id="mkgTime"> ask the AI engines every <input id="mkgDays" type="number" min="1" max="60" style="width:60px"> days, up to <input id="mkgProbes" type="number" min="1" max="60" style="width:60px"> answers a run</div>
-        <div class="row"><input id="mkgAir" type="text" style="flex:1;min-width:300px" placeholder="Airports we supply: ICAO:City, comma separated (HKJK:Nairobi, OMDB:Dubai)"><button id="mkgSeed">Track their searches</button></div>
-        <div class="row"><button id="mkgSave">Save</button><button id="mkgRun">Run now</button><span id="mkgMsg"></span></div>
-        <div class="row"><input id="mkgDate" type="date"><textarea id="mkgCsv" rows="2" style="flex:1;min-width:260px" placeholder="Paste a Search Console Queries export (CSV) here, pick the last day of its period, then Import"></textarea><button id="mkgImport">Import</button></div>
-      </div>
-      <div id="mkgBox"></div>
-    </div>
-    <div class="view hide" id="itView">
-      <div class="item">
-        <div class="row"><label><input type="checkbox" id="itOn"> Daily cost check</label><input type="time" id="itTime"><span>budget USD / month</span><input id="itBudget" type="number" min="0" style="width:100px"><span>market scan on</span><select id="itDay"><option value="1">Mon</option><option value="2">Tue</option><option value="3">Wed</option><option value="4">Thu</option><option value="5">Fri</option><option value="6">Sat</option><option value="7">Sun</option></select></div>
-        <div class="row"><button id="itSave">Save</button><button id="itRun">Check now</button><button id="itScan">Scan market now</button><span id="itMsg"></span></div>
-      </div>
-      <div id="itBox"></div>
-    </div>
-    <div class="view hide" id="memoryView">
-      <div class="item">
-        <div class="row"><label><input type="checkbox" id="careOn"> Feedback outreach</label>
-          <input type="time" id="careTime"><select id="careCh"><option value="whatsapp">WhatsApp</option><option value="email">Email</option></select>
-          <input id="careCap" type="number" min="1" max="100" style="width:70px"> per day <input id="careCad" type="number" min="14" max="365" style="width:70px"> days apart</div>
-        <div class="row"><button id="careSave">Save</button><button id="careRun">Run now</button><span id="careMsg"></span></div>
-      </div>
-      <div id="memoryBox"></div>
     </div>
   </section>
 </main>
@@ -206,7 +127,7 @@ async function signOut() { try { await fetch("/api/logout", { method: "POST", cr
 async function load() {
   state = await get("/api/state");
   $("owner").value = state.ownerEmail || "";
-  const i = state.integrations, off = [[`LLM key (${i.llm.provider})`, i.llm.configured], ["Microsoft 365", i.microsoft365], ["WhatsApp", i.whatsapp], ["FullEnrich", i.fullenrich.connected], ["Voice", i.elevenlabs]].filter((x) => !x[1]).map((x) => x[0]);
+  const i = state.integrations, off = [[`LLM key (${i.llm.provider})`, i.llm.configured], ["Microsoft 365", i.microsoft365], ["WhatsApp", i.whatsapp], ["Instinct key", i.instinct], ["Voice", i.elevenlabs]].filter((x) => !x[1]).map((x) => x[0]);
   $("missing").textContent = off.length ? "Not connected: " + off.join(", ") : "";
   $("mic").disabled = $("speak").disabled = !state.voice;
   if (!sel || !state.agents.find((a) => a.id === sel)) sel = (state.agents.find((a) => a.enabled) || state.agents[0]).id;
@@ -218,23 +139,15 @@ const label = (a) => a.name.replace(" (internal)", "");
 function render() {
   const box = $("agents"); box.textContent = "";
   for (const a of state.agents) {
-    const d = el("div", "agent" + (a.id === sel ? " sel" : "") + (a.enabled ? "" : " off")); d.onclick = () => { sel = a.id; render(); };
-    const l1 = el("label", "row"), l2 = el("label", "row");
-    l1.onclick = l2.onclick = (e) => e.stopPropagation();
+    const d = el("div", "agent sel" + (a.enabled ? "" : " off")), l1 = el("label", "row");
     l1.append(check(a.enabled, (v) => update(a.id, { enabled: v })), "On");
-    const t = el("input"); t.type = "time"; t.value = a.report.time; t.onclick = (e) => e.stopPropagation(); t.onchange = () => update(a.id, { report: { time: t.value } });
-    l2.append(check(a.report.enabled, (v) => update(a.id, { report: { enabled: v } })), "Daily report", t);
-    d.append(el("span", "name", label(a)), l1, l2); box.append(d);
+    d.append(el("span", "name", label(a)), l1); box.append(d);
   }
   const a = state.agents.find((x) => x.id === sel);
   $("picker").textContent = ""; for (const x of state.agents) { const o = el("option", "", label(x)); o.value = x.id; o.selected = x.id === sel; $("picker").append(o); }
   $("who").textContent = label(a) + (a.mailbox ? "  " + a.mailbox : "");
-  $("modeBox").classList.toggle("hide", !a.canEmail); $("mode").value = a.emailMode;
+  $("modeBox").classList.toggle("hide", false); $("mode").value = a.emailMode;
   $("msg").disabled = $("send").disabled = !a.enabled;
-  $("rTitle").textContent = label(a);
-  $("rMeta").textContent = a.report.enabled ? `${a.report.time} ${state.timezone}${a.report.lastSent ? ", last " + a.report.lastSent : ""}` : "Off";
-  if (document.activeElement !== $("fmt")) $("fmt").value = a.report.format;
-  $("undoFmt").disabled = !a.report.history.length;
 }
 async function update(id, body) { try { await post("/api/agents/" + id, body); await load(); } catch (e) { alert(e.message); } }
 $("saveOwner").onclick = async () => { try { await post("/api/settings", { ownerEmail: $("owner").value.trim() }); await load(); } catch (e) { alert(e.message); } };
@@ -244,14 +157,11 @@ try { setMenu(localStorage.getItem("mbap_nomenu") === "1"); } catch {}
 $("picker").onchange = () => { sel = $("picker").value; render(); };
 $("mode").onchange = () => update(sel, { emailMode: $("mode").value });
 
-const TABS = { Chat: "chatView", Report: "reportView", Drafts: "draftsView", Prospects: "prospectsView", Market: "marketView", Quotes: "quotesView", Logi: "logiView", Proc: "procView", Mkt: "mktView", Finance: "financeView", Plan: "planView", It: "itView", Memory: "memoryView" };
+const TABS = { Chat: "chatView", Drafts: "draftsView", Quotes: "quotesView", Logi: "logiView" };
 for (const k of Object.keys(TABS)) $("t" + k).onclick = () => tab(k);
-function tab(k) { for (const [n, v] of Object.entries(TABS)) { $(v).classList.toggle("hide", n !== k); $("t" + n).classList.toggle("on", n === k); } ({ Drafts: loadDrafts, Prospects: loadProspects, Market: loadMarket, Quotes: loadQuotes, Logi: loadLogi, Proc: loadProc, Mkt: loadMkt, Finance: loadFinance, Plan: loadPlan, It: loadIt, Memory: loadMemory })[k]?.(); }
+function tab(k) { for (const [n, v] of Object.entries(TABS)) { $(v).classList.toggle("hide", n !== k); $("t" + n).classList.toggle("on", n === k); } ({ Drafts: loadDrafts, Quotes: loadQuotes, Logi: loadLogi })[k]?.(); }
 
 const say = (id, t) => { $(id).textContent = t; };
-$("saveFmt").onclick = async () => { await update(sel, { report: { format: $("fmt").value } }); say("rMsg", "Saved"); };
-$("undoFmt").onclick = async () => { await update(sel, { undoFormat: true }); $("fmt").value = state.agents.find((a) => a.id === sel).report.format; say("rMsg", "Reverted"); };
-$("runNow").onclick = async () => { say("rMsg", "Sending…"); try { await post("/api/reports/" + sel + "/run", {}); say("rMsg", "Sent"); await load(); } catch (e) { say("rMsg", e.message); } };
 
 function add(text, cls) { const d = el("div", "msg " + cls, text); $("log").append(d); $("log").scrollTop = 1e9; return d; }
 async function send(override) {
@@ -286,108 +196,17 @@ async function loadDrafts() {
   if (d.recentSent.length) box.append(el("div", "k", "Sent"));
   for (const x of d.recentSent) box.append(el("div", "", `${x.ts.slice(0, 16).replace("T", " ")}  ${x.agent} to ${x.to}`));
 }
-async function loadProspects() {
-  const sd = state.sdr; $("sdrOn").checked = sd.enabled; $("sdrTime").value = sd.time; $("sdrNew").value = sd.newPerDay; $("sdrFol").value = sd.followupsPerDay; $("sdrAuto").checked = sd.autoSend; $("sdrWatch").value = sd.watchHours;
-  const sum = await get("/api/sdr"), last = $("sdrLast"); last.textContent = "";
-  if (sum.running) last.append(el("div", "k", "Scan running…"));
-  if (sum.last) { const c = el("div", "item"); c.append(el("div", "k", `Last scan ${sum.last.date}`)); for (const [ph, t] of Object.entries(sum.last.phases)) c.append(el("div", "", `${ph}: ${t}`)); last.append(c); }
-  last.append(el("div", "k", `${sum.due} follow-up(s) due today`));
-  if (sum.waves.length) {
-    last.append(el("div", "k", "Regulation, last 30 days"));
-    for (const w of sum.waves) { const c = el("div", "item"), r = el("div", ""); r.append(`${w.date}  ${w.reg.urgency.replaceAll("_", " ")}  ${w.reg.impact}  ${w.reg.jurisdiction}  `); const a = el("a", "k", w.title); a.href = w.url; a.target = "_blank"; a.rel = "noopener"; a.style.color = "inherit"; r.append(a); c.append(r, el("div", "", w.reg.opportunityForMbap)); last.append(c); }
-  }
-  if (sum.intel.length) { last.append(el("div", "k", "Market, last 14 days")); for (const i of sum.intel.filter((x) => x.kind !== "regulation")) { const r = el("div", ""); r.append(`${i.date}  ${i.kind.replaceAll("_", " ")}  ${i.region}  `); const a = el("a", "", i.title); a.href = i.url; a.target = "_blank"; a.rel = "noopener"; a.style.color = "inherit"; r.append(a); last.append(r); } }
-  const list = await get("/api/prospects"), box = $("prospectsBox"); box.textContent = "";
-  if (!list.length) box.append(el("div", "", "No prospects"));
-  for (const p of list.slice().reverse()) {
-    const c = el("div", "item"); c.append(el("div", "k", p.company), el("div", "", `${p.country}, ${p.segment}, ${p.status}`), el("div", "", p.whyFit));
-    if (p.website) c.append(el("div", "", p.website));
-    for (const k of p.contacts) c.append(el("div", "", [k.name, k.title, k.email, k.phone].filter(Boolean).join(", ")));
-    if (p.touches && p.touches.length) c.append(el("div", "", "Touches: " + p.touches.map((t) => `${t.date.slice(0, 10)} ${t.channel}`).join(", ")));
-    box.append(c);
-  }
-}
 const usd = (n) => (n === null || n === undefined ? "n/a" : (n < 0 ? "-$" : "$") + Math.abs(n).toLocaleString("en-US", { maximumFractionDigits: Math.abs(n) >= 100 ? 0 : 2 }));
-async function loadFinance() {
-  const box = $("fnBox"); box.textContent = ""; say("fnMsg", "");
-  let d; try { d = await get("/api/finance?period=" + encodeURIComponent($("fnPeriod").value.trim() || "last-month")); } catch (e) { say("fnMsg", e.message); return; }
-  if (!$("exCat").options.length) for (const k of d.categories) { const o = el("option", "", k); o.value = k; $("exCat").append(o); }
-  box.append(el("div", "", "P&Ls are issued only as Excel files: use the download button above, or ask the CFO in chat."));
-  const s = d.sensitivity, be = s.breakEven, sw = s.sweeps[0].rows; const si = el("div", "item"); si.append(el("div", "k", `Price sensitivity (baseline: ${s.source})`), el("div", "", `Base ${s.base.litresPerMonth.toLocaleString("en-US", { maximumFractionDigits: 0 })} L/month at ${s.base.sellPerLitre}/L, cost ${s.base.buyPerLitre.toFixed(3)}/L: EBITDA ${usd(s.base.ebitda)} per month. Break-even sell price ${be.sellPricePerLitreForEbitdaZero}/L (cushion ${be.pricePointCushionVsNow}/L).`));
-  for (const r of sw) si.append(el("div", "", `sell price ${r.change > 0 ? "+" : ""}${r.change}/L: EBITDA ${usd(r.ebitda)} (${r.deltaEbitda >= 0 ? "+" : ""}${usd(r.deltaEbitda)})`)); box.append(si);
-  const co = d.costs; const ci = el("div", "item"); ci.append(el("div", "k", `Operating costs ${usd(co.opexTotal)}${co.opexPerLitre !== null ? `, ${co.opexPerLitre}/L` : ""}`));
-  for (const f of co.flags) ci.append(el("div", "", "Flag: " + f)); for (const r of co.recurring.slice(0, 8)) ci.append(el("div", "", `${r.vendor}: ${usd(r.annualUsd)} a year (${r.billing})`)); box.append(ci);
-  if (d.expenses.length) { box.append(el("div", "k", "Recent expenses")); for (const e of d.expenses.slice(0, 15)) { const r = el("div", "row"), b = el("button", "", "Remove"); b.onclick = async () => { await post("/api/finance/expense", { remove: e.id }); loadFinance(); }; r.append(`${e.date}  ${e.category}  ${e.vendor}  ${usd(e.amountUsd)}${e.recurring ? " " + e.recurring : ""}`, b); box.append(r); } }
-}
-$("fnLoad").onclick = loadFinance;
 async function download(path, fallback) { const r = await api(path), blob = await r.blob(), a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = (r.headers.get("x-file-name") || fallback); document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); }
-$("fnXlsx").onclick = async () => { say("fnMsg", "Preparing…"); try { await download("/api/finance/pnl.xlsx?period=" + encodeURIComponent($("fnPeriod").value.trim() || "last-month"), "pnl.xlsx"); say("fnMsg", "Downloaded"); } catch (e) { say("fnMsg", e.message); } };
 // An Excel file named in a reply (pnl-....xlsx) becomes a download button.
 function linkFiles(node) {
   const re = /\bpnl-[A-Za-z0-9._-]{3,80}\.xlsx\b/g, text = node.textContent; if (!re.test(text)) return; re.lastIndex = 0; node.textContent = ""; let last = 0, m;
   while ((m = re.exec(text))) { node.append(text.slice(last, m.index)); const b = el("button", "", "Download " + m[0]), name = m[0]; b.onclick = () => download("/api/files/" + encodeURIComponent(name), name).catch((e) => alert(e.message)); node.append(b); last = m.index + name.length; }
   node.append(text.slice(last));
 }
-$("exAdd").onclick = async () => { try { await post("/api/finance/expense", { date: $("exDate").value, category: $("exCat").value, vendor: $("exVendor").value, description: $("exDesc").value, amountUsd: +$("exAmt").value, recurring: $("exRec").value }); say("exMsg", "Added"); $("exVendor").value = $("exDesc").value = $("exAmt").value = ""; loadFinance(); } catch (e) { say("exMsg", e.message); } };
-async function loadPlan() {
-  const box = $("plBox"); box.textContent = ""; say("plMsg", "");
-  const qs = new URLSearchParams({ months: $("plMonths").value || "12", growth: $("plGrowth").value || "0", inflation: $("plInfl").value || "0" }); if ($("plCash").value !== "") qs.set("openingCash", $("plCash").value);
-  let d; try { d = await get("/api/plan?" + qs); } catch (e) { say("plMsg", e.message); return; }
-  if (!$("cxCat").options.length) for (const k of d.capexCategories) { const o = el("option", "", k); o.value = k; $("cxCat").append(o); }
-  if (!$("bgYear").value) $("bgYear").value = String(new Date().getFullYear() + 1);
-  for (const s of d.plan.scenarios) {
-    const t = s.totals, c = el("div", "item"); c.append(el("div", "k", s.name), el("div", "", `${d.plan.from}, ${d.plan.months} months: EBITDA ${usd(t.ebitda)}, capex ${usd(t.capex)}, working capital ${t.workingCapitalChange <= 0 ? "released" : "absorbed"} ${usd(Math.abs(t.workingCapitalChange))}, free cash flow ${usd(t.freeCashFlow)}. ${s.cash.opening !== null ? `Lowest cash ${usd(s.cash.lowest)} in ${s.cash.lowestMonth}${s.cash.monthsBelowZero ? `, below zero for ${s.cash.monthsBelowZero} month(s)` : ""}; closing ${usd(s.cash.closing)}.` : `Cumulative cash change ${usd(s.cash.closing)}; give opening cash for balances.`}`));
-    if (s === d.plan.scenarios[0]) { const tb = el("div", ""); tb.style.cssText = "font-family:ui-monospace,Menlo,monospace;white-space:pre;overflow:auto"; tb.textContent = ["month    litres   revenue   EBITDA    capex       FCF      cash", ...s.months.map((m) => `${m.month} ${String(m.litres).padStart(8)} ${usd(m.revenue).padStart(9)} ${usd(m.ebitda).padStart(8)} ${usd(m.capex).padStart(8)} ${usd(m.freeCashFlow).padStart(9)} ${usd(m.cash).padStart(9)}`)].join("\n"); c.append(tb); }
-    box.append(c);
-  }
-  for (const n of d.plan.notes) box.append(el("div", "", "Note: " + n));
-  const o = d.opex, oc = el("div", "item"); oc.append(el("div", "k", `Operating costs, next ${o.months} months: ${usd(o.total)} (committed ${usd(o.committedTotal)}, planned ${usd(o.plannedTotal)}); last 12 months actual ${usd(o.trailing12Actual)}`), el("div", "", o.uncertainty.oneSigma ? `Likely range ${usd(o.uncertainty.lowTotal)} to ${usd(o.uncertainty.highTotal)}` : "No range yet: needs 3+ months of history"));
-  for (const c of o.categories) oc.append(el("div", "", `${c.category}: ${usd(c.total)}   (${c.basis})`)); box.append(oc);
-  const cx = el("div", "item"); cx.append(el("div", "k", `Capex register (${d.capex.items.length}): cash ${usd(d.capex.totalCapex)}, depreciation ${usd(d.capex.totalDepreciation)} in the period`)); if (!d.capex.items.length) cx.append(el("div", "", "No capex items"));
-  for (const i of d.capex.items) { const r = el("div", "row"), sel = el("select"); for (const s of ["planned", "committed", "spent", "cancelled"]) { const op = el("option", "", s); op.value = s; op.selected = s === i.status; sel.append(op); } sel.onchange = async () => { await post("/api/plan/capex", { id: i.id, status: sel.value }); loadPlan(); }; const rm = el("button", "", "Remove"); rm.onclick = async () => { await post("/api/plan/capex", { remove: i.id }); loadPlan(); };
-    r.append(`${i.date}  ${i.name}  ${usd(i.amountUsd)}  ${i.category}  ${i.usefulLifeMonths} months  ${usd(i.depreciationPerMonth)}/month${i.needsApproval ? "  needs approval" : ""}`, sel, rm); cx.append(r); } box.append(cx);
-  const bg = el("div", "item"); bg.append(el("div", "k", `Budgets (${d.budgets.length})`)); for (const b of d.budgets) bg.append(el("div", "", `${b.year}  ${b.name}: opex ${usd(b.opexTotal)}, capex ${usd(b.capexTotal)}, saved ${b.created.slice(0, 10)}`)); box.append(bg);
-  if (d.variance) { const v = d.variance, vc = el("div", "item"); vc.append(el("div", "k", `Budget vs actual, ${v.period} (${v.budget.name}): budget ${usd(v.opex.budget)}, actual ${usd(v.opex.actual)}, variance ${usd(v.opex.variance)}${v.opex.variancePct !== null ? ` (${v.opex.variancePct}%)` : ""}`)); for (const f of v.flags) vc.append(el("div", "", "Flag: " + f)); for (const l of v.opex.lines) vc.append(el("div", "", `${l.category}: budget ${usd(l.budget)}, actual ${usd(l.actual)}, variance ${usd(l.variance)}`)); vc.append(el("div", "", `Year end: budget ${usd(v.outlook.fullYearBudget)}; actual plus rest of budget ${usd(v.outlook.actualPlusRemainingBudget)}; actual plus run-rate ${usd(v.outlook.actualPlusRunRate)}`)); box.append(vc); }
-}
-$("plLoad").onclick = loadPlan;
-$("cxAdd").onclick = async () => { try { await post("/api/plan/capex", { name: $("cxName").value, category: $("cxCat").value, amountUsd: +$("cxAmt").value, date: $("cxDate").value, status: $("cxStat").value }); say("cxMsg", "Added"); $("cxName").value = $("cxAmt").value = ""; loadPlan(); } catch (e) { say("cxMsg", e.message); } };
-$("bgSave").onclick = async () => { try { await post("/api/plan/budget", { name: $("bgName").value, year: +$("bgYear").value, inflationPctAnnual: +$("plInfl").value || 0 }); say("bgMsg", "Saved"); $("bgName").value = ""; loadPlan(); } catch (e) { say("bgMsg", e.message); } };
-async function loadIt() {
-  const d = await get("/api/it"), box = $("itBox"); box.textContent = "";
-  $("itOn").checked = d.settings.enabled; $("itTime").value = d.settings.time; $("itBudget").value = d.settings.budgetMonthlyUsd; $("itDay").value = d.settings.scanDay;
-  const f = d.forecast; box.append(el("div", "k", `${f.month}: ${usd(f.soFar)} so far, projected ${usd(f.projected)}${f.budget ? ` of ${usd(f.budget)} budget (${f.pctOfBudget}%)` : " (no budget set)"}`));
-  box.append(el("div", "", `Model catalogue refreshed ${d.catalogue ? d.catalogue.slice(0, 10) : "never"}. ${d.lastScan ? "Last market scan " + d.lastScan.date + "." : "No market scan yet."}`));
-  const m = d.month; const a = el("div", "item"); a.append(el("div", "k", `Models by agent this month: ${usd(m.llmUsd)}`));
-  for (const x of m.byAgent) a.append(el("div", "", `${x.agent}  ${x.model}  ${x.calls} calls  ${usd(x.costUsd)}  cached ${x.inTok ? Math.round(100 * x.cacheRead / x.inTok) : 0}%${x.searches ? "  " + x.searches + " searches" : ""}${x.unpricedCalls ? "  (" + x.unpricedCalls + " unpriced calls)" : ""}`)); box.append(a);
-  const inv = el("div", "item"); inv.append(el("div", "k", `Infrastructure and services: ${usd(m.fixedUsd + m.usageUsd)} (total with models ${usd(m.totalUsd)})`));
-  for (const l of m.lines) { const r = el("div", "row"); r.append(l.usd === null ? `${l.name}: ${l.basis}` : `${l.name}: ${usd(l.usd)} (${l.basis})`); const it = d.inventory.find((x) => x.id === l.id);
-    if (it && l.id !== "openrouter" && it.billing !== "free") { const i = el("input"); i.type = "number"; i.min = "0"; i.step = "0.01"; i.style.width = "150px"; i.placeholder = it.billing === "usage" && it.usageType ? "USD per unit" : it.billing === "annual" ? "USD per year" : "USD per month"; const b = el("button", "", "Set cost"); b.onclick = async () => { await post("/api/it/item", it.billing === "usage" && it.usageType ? { id: it.id, unitCostUsd: +i.value } : { id: it.id, costUsd: +i.value }); loadIt(); }; r.append(i, b); } inv.append(r); } box.append(inv);
-  const adv = el("div", "item"); adv.append(el("div", "k", `Savings and warnings (${d.advice.length})`)); if (!d.advice.length) adv.append(el("div", "", "Nothing to flag yet: findings appear once there is a month of usage."));
-  for (const x of d.advice) adv.append(el("div", "", `${x.severity.toUpperCase()}  ${x.title}${x.savingUsdPerMonth ? `  (about ${usd(x.savingUsdPerMonth)}/month)` : ""}\n${x.detail}\nVerify: ${x.verify}`)); adv.style.whiteSpace = "pre-wrap"; box.append(adv);
-  if (d.findings.length) { box.append(el("div", "k", "Tool and market findings")); for (const x of d.findings) { const c = el("div", "item"), r = el("div", ""); const l = el("a", "k", x.name); l.href = x.url; l.target = "_blank"; l.rel = "noopener"; l.style.color = "inherit"; r.append(`${x.date}  ${x.category.replaceAll("_", " ")}  `, l); c.append(r, el("div", "", x.summary), el("div", "", "Pricing: " + x.pricing), el("div", "", "Versus now: " + x.versusCurrent)); box.append(c); } }
-  if (d.lastScan) { const c = el("div", "item"); c.append(el("div", "k", "Last scan summary"), el("pre", "", d.lastScan.summary)); box.append(c); }
-}
-$("itSave").onclick = async () => { try { await post("/api/it", { enabled: $("itOn").checked, time: $("itTime").value, budgetMonthlyUsd: +$("itBudget").value, scanDay: +$("itDay").value }); say("itMsg", "Saved"); } catch (e) { say("itMsg", e.message); } };
-$("itRun").onclick = async () => { say("itMsg", "Checking…"); try { const r = await post("/api/it/run-now", {}); say("itMsg", r.result?.daily ? `Done: ${r.result.daily.catalog}; ${r.result.daily.newAlerts} alert(s) emailed` : "Done"); loadIt(); } catch (e) { say("itMsg", e.message); } };
-$("itScan").onclick = async () => { try { await post("/api/it/scan-now", {}); say("itMsg", "Started. It takes a few minutes: reopen this tab to see findings."); } catch (e) { say("itMsg", e.message); } };
-async function loadMarket() {
-  const d = await get("/api/market"), s = d.settings, last = $("mkLast"), box = $("mkBox"); last.textContent = ""; box.textContent = "";
-  $("mkOn").checked = s.enabled; $("mkTime").value = s.time; $("mkAir").value = s.airports.join(", ");
-  if (d.running) last.append(el("div", "k", "Scan running…"));
-  if (d.last) { const c = el("div", "item"); c.append(el("div", "k", `Last scan ${d.last.date}, ${d.last.alerted} alert(s) emailed`)); for (const [ph, t] of Object.entries(d.last.phases)) c.append(el("div", "", `${ph}: ${t}`)); last.append(c); }
-  if (!d.series.length) box.append(el("div", "", "No prices recorded yet"));
-  const pct = (c) => (c ? `${c.pct > 0 ? "+" : ""}${c.pct}%` : "n/a");
-  for (const t of d.series) {
-    const c = el("div", "item"), r = el("div", ""); r.append(`${t.latest.date}  ${t.latest.value} ${t.unit}${t.currency !== "USD" ? " " + t.currency : ""}  7d ${pct(t.change["7d"])}  30d ${pct(t.change["30d"])}  `);
-    const a = el("a", "", t.latest.sourceName); a.href = t.latest.sourceUrl; a.target = "_blank"; a.rel = "noopener"; a.style.color = "inherit"; r.append(a);
-    c.append(el("div", "k", t.name + (t.airport ? " @ " + t.airport : "")), r); box.append(c);
-  }
-}
-$("mkSave").onclick = async () => { try { await post("/api/market", { enabled: $("mkOn").checked, time: $("mkTime").value, airports: $("mkAir").value.split(",").map((x) => x.trim()).filter(Boolean) }); say("mkMsg", "Saved"); } catch (e) { say("mkMsg", e.message); } };
-$("mkRun").onclick = async () => { try { await post("/api/market/run-now", {}); say("mkMsg", "Started. It takes a few minutes: reopen this tab to see prices."); } catch (e) { say("mkMsg", e.message); } };
 const QT_FIELDS = [["legalName", "Legal name of the selling company", 1], ["address", "Address", 1], ["registration", "Trade licence / registration number", 0], ["phone", "Phone", 0], ["email", "Sales email shown on the quotation", 1], ["website", "Website", 0], ["signatoryName", "Signed by (name)", 1], ["signatoryTitle", "Signed by (title)", 1], ["productSpec", "Fuel specification (e.g. ASTM D1655 / DEF STAN 91-091)", 1], ["deliveryTerms", "Delivery terms (into-plane, lead time)", 1], ["paymentTerms", "Payment terms", 1], ["taxesText", "Taxes, airport fees, VAT statement", 1], ["qualityDocs", "Quality documents (certificate of quality, release note)", 0], ["cancellationTerms", "Cancellation terms", 0], ["closing", "Closing line", 0]];
 async function loadQuotes() {
-  void loadPriceList().catch(() => undefined); const d = await get("/api/quotes"), c = d.settings, p = d.pricing, box = $("qBox"); box.textContent = "";
+  const d = await get("/api/quotes"), c = d.settings, p = d.pricing, box = $("qBox"); box.textContent = "";
   $("qOn").checked = c.enabled; $("qAck").checked = c.ackInstantly; $("qAuto").checked = c.autoSend; $("qKnown").checked = c.autoSendKnownOnly; $("qMax").value = c.maxAutoLitres; $("qDays").value = c.validityDays; $("qSla").value = c.slaMinutes; $("qNudge").value = c.nudgeMinutes;
   $("pReq").checked = p.requestDaily; $("pReqAuto").checked = p.requestAutoSend; $("pFees").value = p.feeUsdPerL.join(", "); $("pYear").value = p.salesStart; $("pAge").value = p.quoteMaxAgeDays; $("pSpike").value = p.spikePct; $("pCtr").value = p.maxCounters;
   const tpl = $("qTpl"); if (!tpl.children.length) for (const [k, label, req] of QT_FIELDS) { const r = el("div", "row"), i = el("input"); i.id = "qt_" + k; i.style.cssText = "flex:1;min-width:300px"; i.placeholder = label + (req ? " (required)" : ""); r.append(i); tpl.append(r); }
@@ -410,23 +229,8 @@ async function loadQuotes() {
       row.append(`${r.icao} ${r.city || ""}   cost ${r.costUsdPerL.toFixed(3)}   sell ${r.sellUsdPerL.toFixed(3)}   floor ${r.floorUsdPerL.toFixed(3)}${r.stale ? "   not confirmed today" : ""}${r.overridden ? "   set by you" : ""}`, se, fl, b); box.append(row); } } else box.append(el("div", "", "No sheet yet: press Recalculate prices."));
   const done = d.quotes.filter((q) => ["sent", "declined", "expired"].includes(q.status)).slice(0, 15); sec("Recent", done.length); for (const q of done) box.append(el("div", "", `${q.id}  ${q.status}${q.sent ? " " + q.sent.by : ""}  ${q.contact.company || q.contact.email || q.contact.phone}  ${q.airport || ""}  ${q.litres || ""} L  ${q.priceUsdPerL ?? ""}`));
 }
-async function loadPriceList() {
-  const d = await get("/api/pricelist"), c = d.settings, box = $("plBox"); box.textContent = "";
-  $("plOn").checked = c.enabled; $("plAppr").checked = c.requireApproval; $("plBench").checked = c.benchmark; $("plTime").value = c.time; $("plAge").value = c.benchmarkMaxAgeDays;
-  const sec = (t) => { const h = el("div", "k", t); h.style.marginTop = "14px"; box.append(h); };
-  const act = async (path, body) => { try { const r = await post(path, body); say("plMsg", r.error || r.result || "Done"); loadPriceList(); } catch (e) { say("plMsg", e.message); } };
-  if (d.today && d.today.status === "pending") { sec("Waiting for you: " + d.today.id); const row = el("div", "row"), ok = el("button", "", "Approve and send"), no = el("button", "", "Decline"); ok.onclick = () => act("/api/pricelist/decide", { id: d.today.id, approve: true }); no.onclick = () => act("/api/pricelist/decide", { id: d.today.id, approve: false }); row.append(ok, no); box.append(row); }
-  sec("Today's prices and the market (" + d.live.rows.length + " airports)"); for (const r of d.live.rows) box.append(el("div", "", `${r.icao} ${r.airport}   USD ${r.sellUsdPerL.toFixed(3)}${r.bench ? `   market ${r.bench.refUsdPerL.toFixed(3)} (${r.bench.sources} source${r.bench.sources > 1 ? "s" : ""}, ${r.bench.asOf}): ${r.bench.verdict === "in line" ? "in line" : Math.abs(r.bench.deltaPct) + "% " + r.bench.verdict}` : "   no recent market figure"}`)); for (const l of d.live.left) box.append(el("div", "k", "Left out: " + l));
-  sec("Recipients (" + d.recipients.length + ")"); for (const r of d.recipients) { const row = el("div", "row"), b = el("button", "", "Remove"); b.onclick = () => act("/api/pricelist/recipient", { remove: r.id }); row.append(`${r.name}${r.company ? ", " + r.company : ""}  ${r.email}  ${r.airports.length ? r.airports.join(" ") : "all airports"}`, b); box.append(row); }
-  if (d.example) { sec("What the first recipient receives"); const pre = el("div", ""); pre.style.whiteSpace = "pre-wrap"; pre.textContent = d.example.body; box.append(pre); }
-  if (d.history.length) { sec("Recent lists"); for (const h of d.history) box.append(el("div", "", `${h.id}  ${h.status}${h.sent ? "  sent to " + h.sent : ""}${h.failed ? "  " + h.failed + " failed" : ""}`)); }
-}
-$("plSave").onclick = async () => { try { const r = await post("/api/pricelist", { enabled: $("plOn").checked, requireApproval: $("plAppr").checked, benchmark: $("plBench").checked, time: $("plTime").value, benchmarkMaxAgeDays: Number($("plAge").value) }); say("plMsg", r.error || "Saved"); loadPriceList(); } catch (e) { say("plMsg", e.message); } };
-$("plPrep").onclick = async () => { try { const r = await post("/api/pricelist/prepare", {}); say("plMsg", r.error || r.result || "Nothing to do"); loadPriceList(); } catch (e) { say("plMsg", e.message); } };
-$("plAdd").onclick = async () => { try { const r = await post("/api/pricelist/recipient", { name: $("plName").value, company: $("plCo").value, email: $("plMail").value, airports: $("plAir").value.split(/[ ,]+/).filter(Boolean) }); say("plMsg", r.error || r.result); if (!r.error) for (const i of ["plName", "plCo", "plMail", "plAir"]) $(i).value = ""; loadPriceList(); } catch (e) { say("plMsg", e.message); } };
 $("qSave").onclick = async () => { try { const template = {}; for (const [k] of QT_FIELDS) template[k] = $("qt_" + k).value; const a = await post("/api/quotes/settings", { slaMinutes: Number($("qSla").value), nudgeMinutes: Number($("qNudge").value), enabled: $("qOn").checked, ackInstantly: $("qAck").checked, autoSend: $("qAuto").checked, autoSendKnownOnly: $("qKnown").checked, maxAutoLitres: +$("qMax").value, validityDays: +$("qDays").value, template }); if (a.error) throw new Error(a.error); const b = await post("/api/prices/settings", { requestDaily: $("pReq").checked, requestAutoSend: $("pReqAuto").checked, feeUsdPerL: $("pFees").value.split(/[ ,;]+/).filter(Boolean).map(Number), salesStart: $("pYear").value, quoteMaxAgeDays: +$("pAge").value, spikePct: +$("pSpike").value, maxCounters: +$("pCtr").value }); if (b.error) throw new Error(b.error); say("qMsg", "Saved"); loadQuotes(); } catch (e) { say("qMsg", e.message); } };
 $("pCompute").onclick = async () => { try { const r = await post("/api/prices/compute", {}); say("qMsg", r.error || "Prices recalculated"); loadQuotes(); } catch (e) { say("qMsg", e.message); } };
-$("pCollect").onclick = async () => { try { const r = await post("/api/prices/collect", {}); say("qMsg", r.error || "Started: reopen this tab in a minute."); } catch (e) { say("qMsg", e.message); } };
 async function loadLogi() {
   const d = await get("/api/logistics"), c = d.settings, box = $("lgBox"); box.textContent = "";
   $("lgOn").checked = c.enabled; $("lgAuto").checked = c.autoSend; $("lgCust").checked = c.customerUpdates; $("lgMin").value = c.checkMinutes; $("lgChase").value = c.chaseHours; $("lgMax").value = c.maxChases;
@@ -446,80 +250,7 @@ async function loadLogi() {
   sec("People at the airfields", d.parties.length); for (const p of d.parties) { const r = el("div", "row"), b = el("button", "", "Remove"); b.onclick = () => act("/api/logistics/party/remove", { id: p.id }, "Removed"); r.append(`${p.icao}  ${p.role}  ${p.name}  ${p.email}  ${p.phone || ""}`, b); box.append(r); }
 }
 $("lgSave").onclick = async () => { try { const r = await post("/api/logistics", { enabled: $("lgOn").checked, autoSend: $("lgAuto").checked, customerUpdates: $("lgCust").checked, checkMinutes: +$("lgMin").value, chaseHours: +$("lgChase").value, maxChases: +$("lgMax").value }); say("lgMsg", r.error || "Saved"); } catch (e) { say("lgMsg", e.message); } };
-$("lgRun").onclick = async () => { try { const r = await post("/api/logistics/run-now", {}); say("lgMsg", r.error || "Started: reopen this tab in a minute."); } catch (e) { say("lgMsg", e.message); } };
 $("lpAdd").onclick = async () => { try { const r = await post("/api/logistics/party", { icao: $("lpIcao").value, role: $("lpRole").value, name: $("lpName").value, email: $("lpEmail").value, phone: $("lpPhone").value }); say("lgMsg", r.error || r.result); if (!r.error) loadLogi(); } catch (e) { say("lgMsg", e.message); } };
-async function loadProc() {
-  const d = await get("/api/procurement"), s = d.settings, box = $("prBox"); box.textContent = "";
-  $("prOn").checked = s.enabled; $("prTime").value = s.time; $("prAuto").checked = s.autoSend; $("prCap").value = s.dailyCap; $("prChal").value = s.challengeEveryDays; $("prRfq").value = s.rfqEveryDays; $("prSave$").value = s.escalateSavingsUsdYear;
-  if (d.running) box.append(el("div", "k", "Review running…"));
-  const act = async (path, body, msg) => { try { const r = await post(path, body); if (r.error) throw new Error(r.error); say("prMsg", msg || "Done"); loadProc(); } catch (e) { say("prMsg", e.message); } };
-  const sec = (title, n) => { const h = el("div", "k", `${title} (${n})`); h.style.marginTop = "18px"; box.append(h); };
-  sec("Waiting for you", d.tasks.length + d.messages.length);
-  for (const t of d.tasks) { const c = el("div", "item"); c.style.whiteSpace = "pre-wrap"; c.append(el("div", "k", `${t.urgency === "normal" ? "" : t.urgency.toUpperCase() + "  "}${t.title}`), el("div", "", t.details));
-    const r = el("div", "row"), a = el("button", "primary", "Approve"), x = el("button", "", "Reject"); a.onclick = () => act("/api/procurement/task", { id: t.id, approve: true }, "Approved"); x.onclick = () => act("/api/procurement/task", { id: t.id, approve: false }, "Rejected"); r.append(a, x); c.append(r); box.append(c); }
-  for (const m of d.messages) { const sup = d.suppliers.find((x) => x.id === m.supplierId); const c = el("div", "item"); c.style.whiteSpace = "pre-wrap"; c.append(el("div", "k", `${m.kind} to ${sup ? sup.name : m.supplierId} (${m.to}): ${m.subject}`), el("div", "", m.body));
-    const r = el("div", "row"), a = el("button", "primary", "Send"), x = el("button", "", "Discard"); a.onclick = () => act("/api/procurement/message", { id: m.id, approve: true }, "Sent"); x.onclick = () => act("/api/procurement/message", { id: m.id, approve: false }, "Discarded"); r.append(a, x); c.append(r); box.append(c); }
-  const g = d.gaps; sec("What we pay against the best live quote", g.gaps.length);
-  box.append(el("div", "", g.note || `Sized on ${g.monthlyLitres.toLocaleString()} litres a month. Total saving at stake: ${usd(g.totalSavingsUsdYear)} a year.`));
-  for (const x of g.gaps) box.append(el("div", "", `${x.item}${x.airport ? " @ " + x.airport : ""}   we pay ${x.current ?? "n/a"} USD/L   best quote ${x.best ? x.best.usdPerLitre + " (" + x.best.supplier + ")" : "none"}   saving ${x.savingsUsdYear === null ? "n/a" : usd(x.savingsUsdYear) + " a year"}`));
-  sec("Negotiations", d.negotiations.length);
-  for (const n of d.negotiations) { const sup = d.suppliers.find((x) => x.id === n.supplierId); const l = n.rounds.at(-1); box.append(el("div", "", `${sup ? sup.name : n.supplierId}   ${n.item}${n.airport ? " @ " + n.airport : ""}   ${n.status.replace("_", " ")}   ${l ? "last: " + l.direction + " " + l.ts.slice(0, 10) + (l.usdPerLitre ? " at " + l.usdPerLitre : "") : "no messages yet"}`)); }
-  sec("Suppliers", d.suppliers.length);
-  for (const x of d.suppliers) { const c = el("div", "item"), r = el("div", "row"); r.append(`${x.name}, ${x.country}   ${x.category.replace(/_/g, " ")}   ${x.status}   ${x.email || "no email"}`); if (x.sourceUrl) { const a = el("a", "", "source"); a.href = x.sourceUrl; a.target = "_blank"; a.rel = "noopener"; a.style.color = "inherit"; r.append(a); }
-    if (x.status === "prospect") { const a = el("button", "", "Clear for contact"), b = el("button", "", "Block"); a.onclick = () => act("/api/procurement/supplier", { id: x.id, status: "approved" }, "Cleared"); b.onclick = () => act("/api/procurement/supplier", { id: x.id, status: "blocked" }, "Blocked"); r.append(a, b); }
-    c.append(r); if (x.notes) c.append(el("div", "", x.notes)); box.append(c); }
-  if (d.last) { const c = el("div", "item"); c.style.whiteSpace = "pre-wrap"; c.append(el("div", "k", `Last review ${d.last.date}: ${d.last.flagged} expiring contract(s) flagged`)); for (const [ph, t] of Object.entries(d.last.phases)) c.append(el("div", "", `${ph}: ${t}`)); box.append(c); }
-}
-$("prSave").onclick = async () => { try { const r = await post("/api/procurement", { enabled: $("prOn").checked, time: $("prTime").value, autoSend: $("prAuto").checked, dailyCap: +$("prCap").value, challengeEveryDays: +$("prChal").value, rfqEveryDays: +$("prRfq").value, escalateSavingsUsdYear: +$("prSave$").value }); say("prMsg", r.error || "Saved"); } catch (e) { say("prMsg", e.message); } };
-$("prRun").onclick = async () => { try { const r = await post("/api/procurement/run-now", {}); say("prMsg", r.error || "Started. It takes a few minutes: reopen this tab to see results."); } catch (e) { say("prMsg", e.message); } };
-async function loadMkt() {
-  const d = await get("/api/marketing"), s = d.settings, box = $("mkgBox"); box.textContent = ""; $("mkgAir").value = s.airports.map((x) => x.icao + (x.city ? ":" + x.city : "")).join(", "); $("mkgOn").checked = s.enabled; $("mkgTime").value = s.time; $("mkgDays").value = s.aiProbeDays; $("mkgProbes").value = s.probesPerRun;
-  const sec = (t) => { const h = el("div", "k", t); h.style.marginTop = "18px"; box.append(h); }, act = async (path, body) => { try { const r = await post(path, body); if (r.error) throw new Error(r.error); say("mkgMsg", "Done"); loadMkt(); } catch (e) { say("mkgMsg", e.message); } };
-  if (d.running) box.append(el("div", "k", "Review running…"));
-  box.append(el("div", "", `Site: ${d.config.site || "not set (SITE_URL)"}   Search Console: ${d.config.searchConsole ? "connected" : "not connected (paste an export above)"}   AI engines: ${d.engines.join(", ")}${d.config.probes ? "" : " (OPENROUTER_API_KEY missing)"}`));
-  sec("Waiting for you");
-  for (const c of d.content.filter((x) => x.status === "ready_for_review" || x.status === "draft")) { const r = el("div", "item"); r.append(el("div", "k", `${c.type}: ${c.title}  (${c.status.replace(/_/g, " ")}${c.failing ? ", " + c.failing + " check(s) failing" : ""})`)); const row = el("div", "row"), v = el("button", "", "Read"), a = el("button", "primary", "Approve"), n = el("button", "", "Needs changes"), x = el("button", "", "Reject"), pre = el("pre", "hide");
-    v.onclick = async () => { const full = await get("/api/marketing/content/" + c.id); pre.textContent = (full.metaDescription ? "Meta: " + full.metaDescription + "\n\n" : "") + full.body + (full.sources.length ? "\n\nSources:\n" + full.sources.join("\n") : ""); pre.classList.toggle("hide"); pre.style.whiteSpace = "pre-wrap"; };
-    a.onclick = () => act("/api/marketing/content", { id: c.id, decision: "approved" }); n.onclick = () => act("/api/marketing/content", { id: c.id, decision: "needs_changes", note: prompt("What should change?") || "" }); x.onclick = () => act("/api/marketing/content", { id: c.id, decision: "rejected" }); row.append(v, a, n, x); r.append(row, pre); box.append(r); }
-  for (const c of d.content.filter((x) => x.status === "approved")) { const r = el("div", "item"), row = el("div", "row"), p = el("button", "", "I published it"); p.onclick = () => act("/api/marketing/content", { id: c.id, decision: "published" }); r.append(el("div", "k", `Approved, not yet published: ${c.title}`)); row.append(p); r.append(row); box.append(r); }
-  for (const c of d.campaigns.filter((x) => x.status === "proposed")) { const r = el("div", "item"); r.style.whiteSpace = "pre-wrap"; r.append(el("div", "k", `${c.high ? "HIGH BUDGET  " : ""}${c.channel}: ${c.title}  (${usd(c.budgetUsd)}, ${c.durationDays} days)`), el("div", "", `Audience: ${c.audience}\nObjective: ${c.objective}\nMessage: ${c.message}\nExpected: ${c.expectedKpi}\nWhy: ${c.rationale}`)); const row = el("div", "row"), a = el("button", "primary", "Approve"), x = el("button", "", "Reject"); a.onclick = () => act("/api/marketing/campaign", { id: c.id, decision: "approved" }); x.onclick = () => act("/api/marketing/campaign", { id: c.id, decision: "rejected" }); row.append(a, x); r.append(row); box.append(r); }
-  sec("Airports we supply: buyers searching for fuel there");
-  if (!d.airports.configured) box.append(el("div", "", d.airports.note));
-  for (const a of d.airports.airports) box.append(el("div", "", `${a.icao}${a.iata ? "/" + a.iata : ""} ${a.city || ""}   ${a.status}   ${a.bestPosition === null ? "no ranking data" : "best position " + a.bestPosition + ", " + a.impressions + " impr, " + a.clicks + " clicks"}   ${a.trackedQueries} searches tracked   ${a.pageUrl ? a.pageUrl : a.draft ? "draft " + a.draft.id + " (" + a.draft.status.replace(/_/g, " ") + ")" : "no page"}${a.aiQuestions ? "   AI engines absent in " + a.aiAbsent + " of " + a.aiQuestions + " questions" : ""}`));
-  sec("AI engines: how often they name MBAP (last 30 days)");
-  for (const e of d.visibility.perEngine) box.append(el("div", "", `${e.engine}   ${e.probes} answers   named ${e.mentionRatePct === null ? "n/a" : e.mentionRatePct + "%"}   own site cited ${e.ownDomainCitedPct === null ? "n/a" : e.ownDomainCitedPct + "%"}   change ${e.changePts === null ? "n/a" : (e.changePts > 0 ? "+" : "") + e.changePts + " pts"}`));
-  box.append(el("div", "", "Share of voice: " + d.visibility.shareOfVoice.map((x) => `${x.name} ${x.sharePct === null ? "n/a" : x.sharePct + "%"}`).join(", ")));
-  if (d.visibility.topCitedDomains.length) box.append(el("div", "", "Sources the engines cite most: " + d.visibility.topCitedDomains.map((x) => `${x.domain} (${x.citations})`).join(", ")));
-  for (const p of d.visibility.prompts) box.append(el("div", "", `${p.mentionedBy.length ? "named by " + p.mentionedBy.join(", ") : p.probed ? "not named" : "not asked yet"}   ${p.prompt}${p.competitorsNamed.length ? "   (" + p.competitorsNamed.join(", ") + " named)" : ""}`));
-  box.append(el("div", "", d.visibility.note));
-  sec(`Search: ${d.seo.totals.clicks} clicks, ${d.seo.totals.impressions} impressions, ${d.seo.totals.queries} queries`);
-  if (!d.seo.queries.length) box.append(el("div", "", "No search data yet: connect Search Console (GSC_SITE_URL and GOOGLE_SERVICE_ACCOUNT_JSON) or paste an export above."));
-  for (const q of d.seo.queries.slice(0, 25)) box.append(el("div", "", `${q.position}   ${q.impressions} impr   ${q.clicks} clicks   7d ${q.change7d === null ? "n/a" : q.change7d}   30d ${q.change30d === null ? "n/a" : q.change30d}   ${q.query}`));
-  sec("Website audit"); if (!d.audit) box.append(el("div", "", "Not run yet (needs SITE_URL).")); else { box.append(el("div", "k", `${d.audit.date}  ${d.audit.site}  score ${d.audit.score === null ? "n/a" : d.audit.score + "%"}${d.audit.error ? "  " + d.audit.error : ""}`));
-    for (const c of [...d.audit.site_checks, ...d.audit.pages.flatMap((p) => p.checks.map((x) => ({ ...x, id: (p.url.replace(/^https?:\/\/[^/]+/, "") || "/") + "  " + x.id })))].filter((x) => !x.ok).slice(0, 30)) box.append(el("div", "", `Fix: ${c.id}: ${c.detail}`)); }
-  if (d.last) { const c = el("div", "item"); c.style.whiteSpace = "pre-wrap"; c.append(el("div", "k", `Last review ${d.last.date}: Search Console ${d.last.gsc}; AI engines ${d.last.probes}; audit ${d.last.audit}`), el("div", "", d.last.plan)); box.append(c); }
-}
-$("mkgSeed").onclick = async () => { try { const r = await post("/api/marketing/seed", {}); say("mkgMsg", `${r.airports} airport(s): ${r.keywordsAdded} searches and ${r.promptsAdded} AI questions added${r.stoppedAt ? " (stopped: " + r.stoppedAt + ")" : ""}`); loadMkt(); } catch (e) { say("mkgMsg", e.message); } };
-$("mkgSave").onclick = async () => { try { const r = await post("/api/marketing", { airports: $("mkgAir").value.split(",").map((x) => x.trim()).filter(Boolean).map((x) => { const [icao, ...c] = x.split(":"); return { icao: icao.trim(), city: c.join(":").trim() || undefined }; }), enabled: $("mkgOn").checked, time: $("mkgTime").value, aiProbeDays: +$("mkgDays").value, probesPerRun: +$("mkgProbes").value }); say("mkgMsg", r.error || "Saved"); } catch (e) { say("mkgMsg", e.message); } };
-$("mkgRun").onclick = async () => { try { const r = await post("/api/marketing/run-now", {}); say("mkgMsg", r.error || "Started. It takes a few minutes: reopen this tab to see results."); } catch (e) { say("mkgMsg", e.message); } };
-$("mkgImport").onclick = async () => { try { const r = await post("/api/marketing/csv", { csv: $("mkgCsv").value, date: $("mkgDate").value }); say("mkgMsg", r.error || `Imported ${r.imported} queries`); if (!r.error) { $("mkgCsv").value = ""; loadMkt(); } } catch (e) { say("mkgMsg", e.message); } };
-async function loadMemory() {
-  const c = state.care; $("careOn").checked = c.enabled; $("careTime").value = c.time; $("careCh").value = c.channel; $("careCap").value = c.dailyCap; $("careCad").value = c.cadenceDays;
-  const m = await get("/api/memory"), box = $("memoryBox"), cur = m.insights.current; box.textContent = "";
-  box.append(el("div", "k", `30 days: ${cur.count} feedback, rating ${cur.avgRating ?? "none"}`));
-  if (cur.themes.length) box.append(el("div", "", cur.themes.slice(0, 5).map(([t, n]) => `${t.replaceAll("_", " ")} ${n}`).join(", ")));
-  for (const x of m.customers) {
-    const k = el("div", "item"); k.append(el("div", "k", x.customer + (x.optedOut ? " (opted out)" : "")));
-    if (x.profile) k.append(el("div", "", x.profile));
-    for (const f of x.feedback) k.append(el("div", "", `${f.date.slice(0, 10)}  ${f.channel}  ${f.sentiment}${f.rating != null ? "  " + f.rating + "/10" : ""}  ${f.summary}`));
-    box.append(k);
-  }
-}
-$("sdrSave").onclick = async () => { try { state.sdr = await post("/api/sdr", { enabled: $("sdrOn").checked, time: $("sdrTime").value, newPerDay: +$("sdrNew").value, followupsPerDay: +$("sdrFol").value, autoSend: $("sdrAuto").checked, watchHours: +$("sdrWatch").value }); say("sdrMsg", "Saved"); } catch (e) { say("sdrMsg", e.message); } };
-$("sdrWatchNow").onclick = async () => { try { await post("/api/sdr/watch-now", {}); say("sdrMsg", "Started. Urgent findings are emailed to you; reopen this tab in a few minutes."); } catch (e) { say("sdrMsg", e.message); } };
-$("sdrRun").onclick = async () => { try { await post("/api/sdr/run-now", {}); say("sdrMsg", "Started. It takes a few minutes: reopen this tab to see the result."); } catch (e) { say("sdrMsg", e.message); } };
-$("careSave").onclick = async () => { try { state.care = await post("/api/care", { enabled: $("careOn").checked, time: $("careTime").value, channel: $("careCh").value, dailyCap: +$("careCap").value, cadenceDays: +$("careCad").value }); say("careMsg", "Saved"); } catch (e) { say("careMsg", e.message); } };
-$("careRun").onclick = async () => { say("careMsg", "Running…"); try { say("careMsg", (await post("/api/care/run-now", {})).result); loadMemory(); } catch (e) { say("careMsg", e.message); } };
 
 fetch("/api/session", { credentials: "same-origin" }).then((r) => (r.ok ? r.json() : Promise.reject())).then((j) => { csrf = j.csrf; return load(); }).then(() => $("login").classList.add("hide")).catch(() => showLogin());
 </script>

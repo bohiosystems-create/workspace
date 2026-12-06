@@ -27,7 +27,7 @@ function ackFacts(reply: string, client: string): boolean {
   return true;
 }
 export const ackOk = (r: string, c: string) => { try { return ackFacts(r, c); } catch { return false; } };
-export function ackAgent(): AgentDef { const b = agents.find((a) => a.id === "sdr-ae")!; return { ...b, model: process.env.MODEL_QUOTES ?? FAST_MODEL(), effort: "low", customerFacing: false, webSearch: false, tools: [] }; }
+export function ackAgent(): AgentDef { const b = agents.find((a) => a.id === "owner-desk")!; return { ...b, model: process.env.MODEL_QUOTES ?? FAST_MODEL(), effort: "low", customerFacing: false, webSearch: false, tools: [] }; }
 /** The acknowledgement text for a client's message, on any channel. Never promises a time, never gives a price. */
 export async function buildAck(client: string, run: typeof runAgent = runAgent, channel: "email" | "short" = "email"): Promise<string> {
   const clean = client.replace(/\r/g, "").trim().slice(0, 1200), tpl = () => ackText({ echo: clean });

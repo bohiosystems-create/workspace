@@ -7,7 +7,6 @@ import { mailboxOf } from "./mailboxes.js";
 import { getSettings } from "./settings.js";
 import { PRICING } from "../knowledge/pricing.js";
 import { looksLikePnl } from "./pnlGuard.js";
-import { MAX_TOUCHES, FOLLOWUP_GAPS, digits, isOpen, loadProspects, recordTouch } from "./prospectStore.js";
 import type { AgentId } from "./types.js";
 
 /**
@@ -82,7 +81,6 @@ export async function submitEmail(a: { agent: AgentId; to: string; subject: stri
     return `Draft ${d.id} saved for the owner's approval in the control panel (this agent is set to "draft, I approve"). It has NOT been sent.`;
   }
   const mail = await deliverEmail(a);
-  if (a.ref?.startsWith("PR-") && a.kind === "outreach") recordTouch(a.ref, { date: new Date().toISOString(), channel: "email", kind: "first", subject: a.subject });
   return `Sent to ${a.to} from the owner's mailbox (${mail}).`;
 }
 
@@ -99,53 +97,6 @@ export async function submitReply(a: { agent: AgentId; mailbox: string; messageI
   return `Reply sent to ${a.to} from ${a.mailbox}.`;
 }
 
-// ---- Daily SDR job: queue (or send) first touches and follow-ups for saved prospects
-export interface QueueArgs { prospectId: string; channel: "email" | "whatsapp"; contact: string; subject?: string; body: string; kind: "first" | "followup"; anchorId?: string }
-export async function queueProspectOutreach(a: QueueArgs, now = new Date()): Promise<string> {
-  const cfg = getSettings().sdr;
-  const p = loadProspects().find((x) => x.id === a.prospectId);
-  if (!p) return "REFUSED: unknown prospect.";
-  if (!isOpen(p)) return `REFUSED: prospect is ${p.status}; do not contact.`;
-  const person = p.contacts.find((c) => (a.channel === "email" ? c.email?.toLowerCase() === a.contact.trim().toLowerCase() : c.phone && digits(c.phone) === digits(a.contact)));
-  if (!person) return "REFUSED: that contact is not saved on this prospect. Contacts must come from FullEnrich or an official source and be saved with save_prospect first.";
-  const addr = a.channel === "email" ? person.email! : person.phone!;
-  if (isSuppressed(a.channel === "email" ? addr : "wa:" + digits(addr))) return "REFUSED: this contact unsubscribed.";
-  const last = p.touches.at(-1);
-  if (a.kind === "first" && p.touches.length) return "REFUSED: already contacted: use kind followup when due.";
-  if (a.kind === "followup") {
-    if (!last || p.touches.length >= MAX_TOUCHES) return `REFUSED: no follow-up allowed (max ${MAX_TOUCHES} touches).`;
-    const gap = FOLLOWUP_GAPS[p.touches.length - 1], days = Math.floor((now.getTime() - Date.parse(last.date)) / 864e5);
-    if (days < gap) return `REFUSED: follow-up not due until ${gap} days after the last touch (${days} so far).`;
-  }
-  const subject = a.channel === "email" ? (a.subject ?? "") : "WhatsApp";
-  const bad = content(subject, a.body); if (bad) return `REFUSED: ${bad}.`;
-  if (a.channel === "email" && (!a.subject || a.subject.length < 3)) return "REFUSED: email needs a subject.";
-  const s = st(), day = now.toISOString().slice(0, 10);
-  if (s.queued.date !== day) s.queued = { date: day, first: 0, followup: 0 };
-  const cap = a.kind === "first" ? cfg.newPerDay : cfg.followupsPerDay;
-  if (s.queued[a.kind] >= cap) return `REFUSED: today's ${a.kind === "first" ? "new outreach" : "follow-up"} cap (${cap}) is reached. Stop.`;
-  if (s.drafts.some((d) => d.status === "pending" && d.prospectId === p.id)) return "REFUSED: a draft for this prospect is already waiting for approval.";
-  const anchor = a.anchorId;
-  const kind: DraftKind = a.kind === "first" ? "outreach" : "followup";
-
-  if (a.channel === "email" && cfg.autoSend) {
-    const problem = checkSendable({ to: addr, subject, body: a.body, kind: a.kind === "first" ? "outreach" : "reply" }, now);
-    if (problem) return `REFUSED: ${problem}.`;
-    await deliverEmail({ agent: "sdr-ae", to: addr, subject, body: a.body, kind, ref: p.id });
-    recordTouch(p.id, { date: now.toISOString(), channel: "email", kind: a.kind, subject, anchor });
-    const s2 = st(); s2.queued = s.queued; s2.queued[a.kind]++; save(s2);
-    return `Sent ${a.kind} email to ${person.name} at ${p.company}.`;
-  }
-  const d: Draft = {
-    id: "DR-" + randomBytes(3).toString("hex"), agent: "sdr-ae", channel: a.channel, to: addr, subject, body: a.channel === "whatsapp" ? a.body + WA_FOOTER : a.body, kind, ref: p.id,
-    prospectId: p.id, anchor, created: now.toISOString(), status: "pending",
-    waLink: a.channel === "whatsapp" ? `https://wa.me/${digits(addr)}?text=${encodeURIComponent(a.body + WA_FOOTER)}` : undefined,
-  };
-  s.drafts.push(d); s.queued[a.kind]++; save(s);
-  audit({ type: "draft_queued", id: d.id, agent: "sdr-ae", to: addr, channel: a.channel, prospect: p.id });
-  return `Draft ${d.id} queued for ${person.name} at ${p.company} (${a.channel}); the owner approves it in the panel.`;
-}
-
 export const listDrafts = () => { const s = st(); return { pending: s.drafts.filter((d) => d.status === "pending"), recentSent: s.sent.slice(-30).reverse(), suppressed: s.suppressed.length }; };
 
 export async function resolveDraft(id: string, approve: boolean) {
@@ -153,10 +104,8 @@ export async function resolveDraft(id: string, approve: boolean) {
   if (!d) throw new Error("draft not found or already handled");
   const finish = (status: "sent" | "rejected") => { const s2 = st(); const d2 = s2.drafts.find((x) => x.id === id)!; d2.status = status; d2.resolved = new Date().toISOString(); save(s2); return status; };
   if (!approve) return finish("rejected");
-  const pid = d.prospectId ?? (d.ref?.startsWith("PR-") ? d.ref : undefined);
-  const touch = (channel: "email" | "whatsapp") => pid && recordTouch(pid, { date: new Date().toISOString(), channel, kind: d.kind === "followup" ? "followup" : "first", subject: d.channel === "email" ? d.subject : undefined, anchor: d.anchor });
-  if (d.channel === "whatsapp") { touch("whatsapp"); return finish("sent"); } // the owner sent it by hand from their own WhatsApp via the link
+  if (d.channel === "whatsapp") return finish("sent"); // the owner sent it by hand from their own WhatsApp via the link
   const problem = checkSendable(d); if (problem) throw new Error(problem);
-  await deliverEmail(d); touch("email");
+  await deliverEmail(d);
   return finish("sent");
 }

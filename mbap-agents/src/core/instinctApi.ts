@@ -3,11 +3,12 @@ import { sendMail } from "./mail.js";
 import { ownerMailbox } from "./outreach.js";
 import * as Q from "./quoting.js";
 import * as L from "./logistics.js";
-import { messagesSince, refFor, setRef } from "./instinctRelay.js";
+import { messagesSince, inboundSince, refFor, setRef } from "./instinctRelay.js";
 
 /**
  * The API Instinct uses when it is the sales agent: plain HTTPS and JSON, one bearer key, polling.
  *   GET  /api/v1/quotes?since=ISO     new or changed quotations, each with a status
+ *   GET  /api/v1/inbound?since=ISO    what clients wrote to us on email, WhatsApp, SMS and the web form (after the instant acknowledgement), for Instinct to read and answer
  *   GET  /api/v1/messages?since=ISO   what Instinct must pass on to a client (the approved quotation, requests for missing details, logistics updates)
  *   POST /api/v1/events               the client's request, reply, acceptance or request for a new quotation
  * MBAP's code prices every quotation and the owner approves it; nothing here shows cost, margin or the floor, approves, releases logistics or changes a price.
@@ -19,6 +20,7 @@ export const view = (q: Q.Quote, now = new Date()) => {
     missing: q.missing, ...(r ? { priceUsdPerL: q.priceUsdPerL, totalUsd: q.totalUsd, validUntil: q.validUntil, message: { subject: r.subject, body: r.body } } : {}), ...(job ? { jobId: job.id, jobStatus: job.status } : {}) };
 };
 export const quotesSince = (since?: string, now = new Date()) => { const l = Q.listQuotes(undefined, now).filter((q) => !since || q.updated > since).sort((a, b) => a.updated.localeCompare(b.updated)).slice(0, 200); return { quotes: l.map((q) => view(q, now)), cursor: l.at(-1)?.updated ?? since ?? null }; };
+export const inboundApi = (since?: string) => { const m = inboundSince(since); return { inbound: m, cursor: m.at(-1)?.ts ?? since ?? null }; };
 export const messagesApi = (since?: string) => { const m = messagesSince(since); return { messages: m, cursor: m.at(-1)?.ts ?? since ?? null }; };
 
 type R = { status: number; body: unknown };

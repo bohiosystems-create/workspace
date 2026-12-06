@@ -1,5 +1,5 @@
 import { getSettings } from "./settings.js";
-import type { AgentId } from "./types.js";
+import type { MailIdentity as AgentId } from "./types.js";
 
 /**
  * Each agent has its own Outlook mailbox (use shared mailboxes: no licence needed):

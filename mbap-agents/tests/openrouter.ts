@@ -93,11 +93,7 @@ assert.equal((await runAgent(agent as any, session(), "long")).stopReason, "max_
 script = [() => new Response(JSON.stringify({ choices: [{ message: { role: "assistant", content: "" }, finish_reason: "content_filter" }], usage: {} }), { status: 200 })];
 assert.match((await runAgent(agent as any, session(), "x")).text, /can't help with that here/);
 
-// 6. router uses the cheap model and falls back to the sales agent
-reqs.length = 0; script = [() => ok({ role: "assistant", content: "fuel-desk" })];
-assert.equal((await route(agents, "I need 20,000 litres tomorrow")).id, "fuel-desk");
-assert.equal(reqs[0].body.model, "anthropic/claude-haiku-5.5"); assert.equal(reqs[0].body.max_tokens, 300);
-script = [() => ok({ role: "assistant", content: "banana" })];
-assert.equal((await route(agents, "???")).id, "sdr-ae");
+// 6. with a single agent the router needs no model call
+reqs.length = 0; assert.equal((await route(agents, "I need 20,000 litres tomorrow")).id, "owner-desk"); assert.equal(reqs.length, 0);
 globalThis.fetch = realFetch;
 console.log("openrouter ok"); process.exit(0);

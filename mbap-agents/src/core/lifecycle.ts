@@ -12,7 +12,7 @@ import { listTasks } from "./procurement.js";
 import { loadJson, saveJson } from "./persist.js";
 import { getSettings } from "./settings.js";
 import { localDay } from "../data/tz.js";
-import { nowInTz } from "./reports.js";
+import { nowInTz } from "./scheduler.js";
 
 /** A short note to a client on the channel their request came in on (never a price, never a time promise). */
 export async function sendClientNote(q: Quote, subject: string, body: string): Promise<void> {

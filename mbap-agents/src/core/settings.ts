@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import type { AgentId } from "./types.js";
 
-export const ALL_AGENT_IDS: AgentId[] = ["sdr-ae", "fuel-desk", "partners", "customer-care", "cmo", "cfo", "legal", "travel-pa", "market-researcher", "it-manager", "procurement", "marketing", "logistics"];
+export const ALL_AGENT_IDS: AgentId[] = ["owner-desk"];
 
 export interface ReportCfg { enabled: boolean; time: string; format: string; history: string[]; lastSent?: string }
 /** ask = drafts wait for your approval in the panel; send = the agent sends when you tell it to. */
@@ -29,25 +29,11 @@ const DIR = process.env.MBAP_DATA_DIR ?? "data-out";
 const FILE = `${DIR}/settings.json`;
 
 /** Starting report format per agent. The owner changes these by talking to the agent or editing in the UI. */
-export const DEFAULT_FORMATS: Record<AgentId, string> = {
-  "sdr-ae": "Sales report. 1) Headline: new prospects found, drafts waiting for me, replies (one sentence). 2) Regulatory waves from the last day (what changed, where, impact and urgency for MBAP, what we should do), then other market news (new airports, operators, fuel market), with links. 3) Table: prospect | country | segment | status | next step. 4) Follow-ups due today. 5) One recommended action. Keep under 300 words.",
-  "fuel-desk": "Overnight desk report. 1) Headline: orders taken, urgent requests, incidents. 2) Table of open requests: order | customer | airport | litres | window | status. 3) Escalations raised and their status. 4) Anything needing a human today. Keep under 200 words.",
-  partners: "Supply-side report. 1) Headline on the fuel partner and the airport depot/into-plane provider (rates vs agreed: partner $1.090/L, depot $0.030/L). 2) Open tickets and SLA breaches. 3) Contracts nearing renewal. 4) Risks to MBAP's margin. Keep under 200 words.",
-  cmo: "Marketing report. 1) Headline: what moved since yesterday. 2) Table: campaign | spend | leads | won | cost per lead | cost per win. 3) Two market or competitor notes with sources and dates. 4) One recommendation. Keep under 250 words.",
-  "customer-care": "Customer care report. 1) Headline: feedback received since yesterday, average rating, sentiment mix. 2) Table: customer | channel | rating | sentiment | main issue. 3) Top recurring themes this month vs last. 4) Open complaints needing a human. 5) Customers not contacted in over 30 days. Keep under 250 words.",
-  "market-researcher": "Market brief. 1) Headline: what moved in fuel and oil since yesterday and what it means for MBAP (two sentences). 2) Table: airport | latest jet fuel price (USD/L) | change 7d | change 30d | source. 3) Benchmarks (IATA Jet Fuel Price Monitor by region) and where MBAP's buy cost and list price sit against them. 4) Commodities: Brent, ULSD/heating oil, jet crack spread, USD FX: latest, 7d and 30d change, direction. 5) Two or three market stories worth knowing, with links. 6) What I could not find. Keep under 350 words.",
-  "it-manager": "IT and cost report. 1) Headline: spend this month so far, forecast and budget (one sentence). 2) Table by agent: model | calls | cost | share cached. 3) Cost lines still unpriced. 4) Top three savings with estimated USD per month, confidence and how to verify. 5) Market: new or cheaper models and tools this week, with links. Keep under 300 words.",
-  procurement: "Procurement report. 1) Headline: what we pay now against the best live quotes and the yearly saving at stake (one sentence). 2) Table: item | we pay (USD/L) | best live quote (USD/L) | supplier | saving per year. 3) Negotiations: supplier | item | last move | waiting on whom. 4) Decisions waiting for me (awards, price increases, new suppliers, expiring contracts), most urgent first. 5) New suppliers found this week. Keep under 250 words.",
-  marketing: "Marketing report. 1) Headline: search clicks and impressions, and how often AI engines name MBAP, against the previous period (one sentence). 2) Table: AI engine | questions asked | named MBAP % | change. 3) Top three SEO opportunities (query | position | impressions | what to do). 4) Site audit: score and the three most important fixes. 5) Content and campaigns waiting for my approval. Keep under 250 words.",
-  logistics: "Logistics report. 1) Headline: uplifts today and in the next 48 hours, and how many are fully arranged (one sentence). 2) Table: job | aircraft | airport | ETA | litres | refueller confirmed | release | what is missing. 3) Messages waiting for my approval and parties that have not answered. 4) Anything at risk (ETA soon, no confirmation, no refueller on file). Short.",
-  "travel-pa": "Travel report. 1) Upcoming trips with dates and references. 2) Anything that needs a decision (unconfirmed plans, visa or passport issues). Keep under 120 words.",
-  cfo: "Finance & collections report. 1) Headline: collections and cash in one sentence. Do NOT list P&L lines: the month-to-date P&L is attached as an Excel file. 2) Table of overdue invoices: invoice | customer | amount | days overdue | last chase stage | next allowed stage. 3) Disputes and promises to pay. 4) Margin watch: any price below year average or near cost. 5) Plan: opex and capex versus budget year to date, and cash outlook (lowest cash month). 6) Decisions needed from me. Keep under 300 words.",
-  legal: "Legal & compliance report. 1) Headline: contracts awaiting review, approvals pending. 2) Table: item | counterparty | risk (red/amber/green) | next step. 3) Regulatory or sanctions items worth knowing, with sources and dates. Keep under 200 words.",
-};
+export const DEFAULT_FORMATS: Record<AgentId, string> = { "owner-desk": "" };
 
 function defaults(): Settings {
   const agents = {} as Record<AgentId, AgentCfg>;
-  for (const id of ALL_AGENT_IDS) agents[id] = { enabled: true, emailMode: id === "sdr-ae" ? "send" : "ask", report: { enabled: id !== "travel-pa", time: "07:00", format: DEFAULT_FORMATS[id], history: [] } };
+  for (const id of ALL_AGENT_IDS) agents[id] = { enabled: true, emailMode: "ask", report: { enabled: false, time: "07:00", format: DEFAULT_FORMATS[id], history: [] } };
   return { ownerEmail: process.env.REPORT_TO ?? "", timezone: process.env.REPORT_TZ ?? "Asia/Dubai", agents, care: { enabled: false, time: "10:00", dailyCap: 10, cadenceDays: 30, channel: "whatsapp" },
     sdr: { enabled: false, time: "06:00", newPerDay: 10, followupsPerDay: 15, autoSend: false, watchHours: 4 },
     market: { enabled: false, time: "05:30", airports: ["OMDB", "OMDW", "HKJK", "DNMM", "FAOR", "HAAB", "UAAA", "UTTT"] },
