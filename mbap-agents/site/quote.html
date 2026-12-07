@@ -126,10 +126,13 @@ h2,h3,.pxh,.t90{filter:url(#aliasPx)}
     var t = form.querySelector('[name="cf-turnstile-response"]'); if (t) body['cf-turnstile-response'] = t.value;
     say('Sending...');
     fetch('/api/rfq', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
-      .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); })
+      .then(function (r) { return r.json().catch(function () { return {}; }).then(function (j) { return { ok: r.ok, status: r.status, j: j || {} }; }); })
       .then(function (r) {
-        if (r.ok) { form.reset(); say((r.j && r.j.message) || 'Thank you. We have received your request and will reply shortly.'); }
-        else if (r.j && /captcha|too many/.test(r.j.error || '')) say(r.j.error === 'too many requests' ? 'Too many requests from this address. Please try again later.' : 'Please complete the check and try again.');
+        var e = String(r.j.error || '');
+        if (r.ok) { form.reset(); say(r.j.message || 'Thank you. We have received your request and will reply shortly.'); }
+        else if (r.status === 429) say('Too many requests from this address. Please try again later, or email rfq@mbapenergy.com.');
+        else if (r.status === 403) say('Please complete the check and try again.');
+        else if (r.status === 400 && e) say(e.charAt(0).toUpperCase() + e.slice(1) + '.');
         else { say('We could not send this online. Opening your email app instead.'); mailto(); }
       })
       .catch(function () { say('We could not send this online. Opening your email app instead.'); mailto(); });

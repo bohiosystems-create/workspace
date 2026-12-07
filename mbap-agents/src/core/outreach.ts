@@ -66,7 +66,7 @@ async function deliverEmail(d: { agent: AgentId; to: string; subject: string; bo
   const body = d.kind === "reply" ? d.body : d.body + FOOTER();
   const owner = ownerMailbox(), own = mailboxOf(d.agent); // each agent writes from its own mailbox when it has one
   if ((d as Draft).replyTo) { const r = (d as Draft).replyTo!; await replyToMessage(r.mailbox, r.messageId, body); const s = st(); s.sent.push({ ts: new Date().toISOString(), agent: d.agent, to: norm(d.to), kind: "reply" }); save(s); return `reply-${Date.now().toString(36)}`; }
-  const id = await sendMail({ to: d.to, subject: d.subject, body, kind: d.kind === "reply" ? "onbehalf" : "outreach", ref: d.ref ?? d.agent, from: own ?? owner, bcc: owner ? [owner] : undefined });
+  const id = await sendMail({ to: d.to, subject: d.subject, body, kind: d.kind === "reply" ? "onbehalf" : "outreach", ref: d.ref ?? d.agent, from: own, bcc: owner ? [owner] : undefined });
   const s = st(); s.sent.push({ ts: new Date().toISOString(), agent: d.agent, to: norm(d.to), kind: d.kind }); save(s);
   return id;
 }

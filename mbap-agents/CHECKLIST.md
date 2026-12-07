@@ -2,7 +2,7 @@
 
 One action per box. Tick a box only after you have seen the result written under it (→). Do the parts in order: later parts use what earlier parts create. Secrets (keys, tokens, passwords) go into the password manager and then straight into AWS Parameter Store. Never paste them into chat, email or a document. Each part says roughly how long it takes; some steps wait on other companies (Meta verification, DNS), so start those early.
 
-> **Before go-live, code fixes are still open** (reported, not yet applied): (1) mail is sorted by mailbox, not by who sent it, so a reply from your own address that is not an approve or decline command, or a forward, could reach Instinct with margin and floor in it; (2) a revised quote keeps the old reading of the client's words, so a revision may not be held for you; (3) duplicate quotes on retry; (4) when the website form is rejected, it opens the email app instead of showing why; (5) outreach for an agent with no mailbox sends from your personal address, which the access policy now blocks. You can do Parts 1 to 25 now. Keep auto-send OFF until these are fixed and the tests in Parts 24 to 29 pass.
+> **Fixed in the code (7 December):** mail is now sorted by who sent it (your own address goes to the approval lane only; the server's own mail is ignored; internal text such as margin and floor is withheld from Instinct on every channel); a revised quote is held for you until the client's words are read again; a retry no longer creates a duplicate quote; the form shows the reason when a request is refused; outreach never sends from your personal address; the server warns at start-up if the owner's address is a polled mailbox or Turnstile is half set. **Still open** (do not block set-up): ranges like "10–12,000 L", past dates, loose airport matching. Keep auto-send OFF in week one anyway.
 
 
 ## Part 0. The plan in one page
@@ -249,7 +249,7 @@ One action per box. Tick a box only after you have seen the result written under
 - [ ] **12.1** Cloudflare dashboard → **Turnstile** → **Add widget**.
 - [ ] **12.2** Widget name `mbap-quote`; Hostnames: add `mbapenergy.com` and `www.mbapenergy.com`; Widget mode **Managed**; pre-clearance No → Create.
 - [ ] **12.3** Copy **Site Key** as TURNSTILE_SITEKEY and **Secret Key** as TURNSTILE_SECRET.
-> Set both or neither. A secret without a site key makes the server refuse every form (one of the open issues: there is no start-up warning yet).
+> Set both or neither. A secret without a site key makes the server refuse every form (the server log shows a WARNING at start-up if only one is set).
 
 
 ## Part 13. Instinct key
@@ -571,7 +571,7 @@ Do **not** create: INSTINCT_MAILBOX, AGENT_MAILBOXES, RFQ_ALLOWED_ORIGIN, RFQ_FO
   ```
   journalctl -u mbap -f
   ```
-  - → "MBAP control panel on :8787" and **no** warning about a missing password. Press Ctrl+C to stop watching.
+  - → "MBAP control panel on :8787" and **no** line starting with WARNING. Press Ctrl+C to stop watching.
 - [ ] **21.7** Check the secrets file exists only in memory:
 
   ```
@@ -639,7 +639,7 @@ While MAIL_DRY_RUN is 1, **nothing is sent**: emails go to `/var/lib/mbap/outbox
 - [ ] **24.8** **Form:** private window → `https://mbapenergy.com/quote` → fill all fields, email = your Gmail → Send.
   - → "Thank you" on the page; acknowledgement in the outbox file.
 - [ ] **24.9** Submit the form 6 times within an hour from the same connection.
-  - → The 6th is refused. (Known issue: the page then opens your email app instead of showing the reason.)
+  - → The 6th is refused and the page says "Too many requests from this address".
 
 ## Part 25. Switch to real sending
 
@@ -744,31 +744,33 @@ While MAIL_DRY_RUN is 1, **nothing is sent**: emails go to `/var/lib/mbap/outbox
   - → Their acknowledgement contains nothing internal.
 - [ ] **28.12** Panel: 10 wrong passwords in a row from one browser.
   - → Locked for 15 minutes.
-- [ ] **28.13** (After the mail fix only) From mb@jeddahsicon.com, forward one of the "quote waiting" emails to rfq@.
-  - → Nothing reaches Instinct; you get a "not understood" reply. **Don't run this before the fix.**
-- [ ] **28.14** Server session, check the audit chain:
+- [ ] **28.13** From mb@jeddahsicon.com, forward one of the "quote waiting" emails to rfq@.
+  - → Nothing reaches Instinct; you get a "Not understood" reply.
+- [ ] **28.14** Ask your helper to forward a "quote waiting" email (you send it to them) to rfq@ from their address.
+  - → Instinct gets only "[withheld by m.b.a.p. …]" and you get a "Withheld" email.
+- [ ] **28.15** Server session, check the audit chain:
 
   ```
   cd /opt/mbap/mbap-agents && sudo -u mbap env MBAP_DATA_DIR=/var/lib/mbap npx tsx -e 'import("./src/core/audit.ts").then(m => console.log(m.verifyAudit()))'
   ```
   - → `ok: true` and `brokenAt: null`.
-- [ ] **28.15** IAM → Roles → mbap-server → remove the inline policy `mbap-secrets` (copy its JSON first). Then:
+- [ ] **28.16** IAM → Roles → mbap-server → remove the inline policy `mbap-secrets` (copy its JSON first). Then:
 
   ```
   sudo systemctl restart mbap-env mbap
   ```
   - → `mbap-env` fails and `mbap` does not start. This proves the server cannot run without its secrets.
-- [ ] **28.16** Put the `mbap-secrets` policy back (same JSON, same name), then restart again.
+- [ ] **28.17** Put the `mbap-secrets` policy back (same JSON, same name), then restart again.
   - → The site works again.
-- [ ] **28.17** EC2 → the instance → Instance state → **Reboot**.
+- [ ] **28.18** EC2 → the instance → Instance state → **Reboot**.
   - → Within 5 minutes the website and panel are back with your data, and you typed nothing.
-- [ ] **28.18** AWS Backup → Protected resources → mbap-1 → latest recovery point → **Restore**: same role, security group `mbap-sg` → Restore.
-- [ ] **28.19** On the restored test instance, **before** it starts the app: Session Manager in → `sudo systemctl disable --now mbap cloudflared` (so it does not answer clients or connect the tunnel).
-- [ ] **28.20** On the test instance: `sudo ls /var/lib/mbap`.
+- [ ] **28.19** AWS Backup → Protected resources → mbap-1 → latest recovery point → **Restore**: same role, security group `mbap-sg` → Restore.
+- [ ] **28.20** On the restored test instance, **before** it starts the app: Session Manager in → `sudo systemctl disable --now mbap cloudflared` (so it does not answer clients or connect the tunnel).
+- [ ] **28.21** On the test instance: `sudo ls /var/lib/mbap`.
   - → Your data files are there. Then terminate the test instance (turn off its termination protection first).
-- [ ] **28.21** Sign in to the AWS access portal without MFA.
+- [ ] **28.22** Sign in to the AWS access portal without MFA.
   - → Refused.
-- [ ] **28.22** Rotate the Instinct key: new value in `/mbap/INSTINCT_API_KEY`, restart, give it to Instinct.
+- [ ] **28.23** Rotate the Instinct key: new value in `/mbap/INSTINCT_API_KEY`, restart, give it to Instinct.
   - → The old key gets 401; the new one works.
 
 ## Part 29. Test the Instinct connection

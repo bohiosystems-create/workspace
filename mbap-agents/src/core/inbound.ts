@@ -12,6 +12,7 @@ import { suppress } from "./outreach.js";
 import { handleQuoteMail, QUOTE_INTENT, quoteMailbox } from "./quoteJobs.js";
 import { queueInbound } from "./instinctRelay.js";
 import { ownerCommand, emailApproval, openQuotesFor } from "./quoting.js";
+import { ownerMailbox } from "./outreach.js";
 import { ownerLogisticsCommand } from "./logistics.js";
 import { ceilingCommand } from "./ceilingWatch.js";
 import { lifecycleCommand, touchClient } from "./lifecycle.js";
@@ -59,6 +60,14 @@ export async function handleWhatsApp(from: string, text: string, msgId: string, 
 const AUTO = /(automatic reply|out of office|undeliverable|delivery status|auto-?reply)/i, ROBOT = /(no-?reply|mailer-daemon|postmaster)/i;
 const stripQuoted = (b: string) => b.split(/\n(?:On .{5,120} wrote:|-{2,}\s*Original Message\s*-{2,}|From:\s.+\n(?:Sent|Date):)/i)[0].trim().slice(0, 4000);
 
+/** Our own addresses: mail from them is never a client and never reaches Instinct. */
+export const selfAddresses = (): Set<string> => new Set([...pollTargets(), process.env.MAIL_SENDER, process.env.QUOTE_MAILBOX, process.env.INSTINCT_MAILBOX].map((x) => (x ?? "").trim().toLowerCase()).filter(Boolean));
+/** The owner's addresses: mail from them goes to the owner lane only (approve / decline with the code), never to Instinct. */
+export const ownerAddresses = (): Set<string> => new Set([ownerMailbox(), ...(process.env.REPORT_TO ?? "").split(",")].map((x) => (x ?? "").trim().toLowerCase()).filter(Boolean));
+/** Who sent it decides where it goes, not which mailbox it landed in. */
+export function senderKind(addr: string): "self" | "owner" | "other" { const a = addr.trim().toLowerCase(); return selfAddresses().has(a) ? "self" : ownerAddresses().has(a) ? "owner" : "other"; }
+export const OWNER_MAIL_HELP = "Not understood, so nothing was done and nothing was passed on.\n\nThis mailbox only takes your answer to a \"Quote waiting\" email: reply to that email with \"approve CODE\" or \"decline CODE reason\" (the code is in the email). For anything else, use WhatsApp or the panel.";
+
 /** Poll the shared sender plus every agent mailbox. */
 export async function pollInbox(): Promise<number> {
   if (!graphConfigured()) return 0;
@@ -73,16 +82,21 @@ async function pollMailbox(mailbox: string): Promise<number> {
   if (!res.ok) throw new Error(`inbox read failed (${res.status})`);
   const { value } = (await res.json()) as { value: { id: string; subject: string; hasAttachments?: boolean; from?: { emailAddress: { address: string } }; body: { content: string } }[] };
   let handled = 0;
+  const markRead = (id: string) => fetch(`https://graph.microsoft.com/v1.0/users/${box}/messages/${id}`, { method: "PATCH", headers: { ...auth, "content-type": "application/json" }, body: JSON.stringify({ isRead: true }) });
   for (const m of value) {
-    const addr = m.from?.emailAddress.address?.toLowerCase() ?? "";
+    const addr = m.from?.emailAddress.address?.toLowerCase() ?? "", who = senderKind(addr);
+    if (who === "self") { audit({ type: "mail_from_self_ignored", mailbox }); await markRead(m.id); handled++; continue; } // our own mail read back: never a client
+    if (who === "owner") { // the owner: approve / decline with the code, or a "not understood" reply. Never Instinct, never a quote request.
+      if (dedupe("em:" + m.id)) continue;
+      const r = (await emailApproval(addr, m.subject ?? "", stripQuoted(m.body.content))) ?? OWNER_MAIL_HELP;
+      audit({ type: r === OWNER_MAIL_HELP ? "owner_mail_not_understood" : "owner_mail_command", mailbox });
+      try { await sendMail({ to: addr, subject: /^re:/i.test(m.subject ?? "") ? m.subject ?? "" : `Re: ${m.subject ?? ""}`, body: r, kind: "report", ref: "owner-mail", from: mailbox }); } catch (e) { audit({ type: "owner_mail_reply_failed", error: String(e).slice(0, 120) }); }
+      await markRead(m.id); handled++; continue;
+    }
         if (addr && !ROBOT.test(addr) && !AUTO.test(m.subject ?? "") && openBookingFor({ email: addr }) && (m.hasAttachments || PROOF_WORDS.test(`${m.subject ?? ""} ${stripQuoted(m.body.content)}`))) { // payment proof from a client who owes us: any format
       let t = `${m.subject ?? ""}\n${stripQuoted(m.body.content)}`, names: string[] = [];
       if (m.hasAttachments) { const ar = await fetch(`https://graph.microsoft.com/v1.0/users/${box}/messages/${m.id}/attachments?$select=name,contentType,contentBytes&$top=5`, { headers: auth }); if (ar.ok) for (const a of ((await ar.json()) as { value: { name: string; contentType: string; contentBytes?: string }[] }).value) { names.push(a.name); t += `\n[${a.name}] ` + ((a.contentBytes ? await attachmentText(a.name, a.contentType, Buffer.from(a.contentBytes, "base64")) : null) ?? "(could not be read automatically)"); } }
       await handlePaymentProof({ text: t, sender: addr, source: "email", filename: names.join(", ") || undefined }); await fetch(`https://graph.microsoft.com/v1.0/users/${box}/messages/${m.id}`, { method: "PATCH", headers: { ...auth, "content-type": "application/json" }, body: JSON.stringify({ isRead: true }) }); handled++; continue;
-    }
-    if (addr && !ROBOT.test(addr) && /\bQ-\d{4}\b/i.test(m.subject ?? "")) { // the owner answers a quote notification by email: code-checked, handled by code
-      const r = await emailApproval(addr, m.subject ?? "", stripQuoted(m.body.content));
-      if (r !== null) { await sendMail({ to: addr, subject: /^re:/i.test(m.subject ?? "") ? m.subject ?? "" : `Re: ${m.subject}`, body: r, kind: "report", ref: "quote-approval", from: mailbox }); await fetch(`https://graph.microsoft.com/v1.0/users/${box}/messages/${m.id}`, { method: "PATCH", headers: { ...auth, "content-type": "application/json" }, body: JSON.stringify({ isRead: true }) }); handled++; continue; }
     }
     if (mailbox.toLowerCase() === quoteMailbox() && addr && !ROBOT.test(addr) && !AUTO.test(m.subject ?? "") && QUOTE_INTENT.test(`${m.subject ?? ""} ${m.body.content}`)) { // a request for a quotation: handled within seconds
       const r = await handleQuoteMail({ id: m.id, subject: m.subject ?? "", from: addr, body: stripQuoted(m.body.content) }, mailbox);

@@ -28,8 +28,17 @@ export async function relayToClient(m: Omit<RelayMsg, "id" | "ts">, now = new Da
   if (mb) { try { await sendMail({ to: mb, subject: `[for ${m.to.email ?? m.to.phone ?? "client"}] ${m.subject}`, body: m.body, kind: "care", ref: m.quoteId ?? m.jobId ?? msg.id }); } catch (e) { audit({ type: "instinct_backup_mail_failed", id: msg.id, error: String(e).slice(0, 100) }); } }
   return "instinct";
 }
+/**
+ * Text that only our own internal messages carry (the owner's "quote waiting" summary: margin, floor, cost, approval codes).
+ * If it ever arrives as a client message (a forward, a reply that quotes our alert, our own mail read back), it must not reach Instinct.
+ */
+const INTERNAL = /\bMargin USD\s*-?\d|;\s*floor\s+\d+\.\d{3}|\bfloor\s+\d+\.\d{3}\)|To approve by email, reply to this message|\bQuote waiting:\s*Q-\d{4}|\bcostUsdPerL\b|\bbuyCost\b/i;
+export const looksInternal = (t: string) => INTERNAL.test(t);
+export const WITHHELD = "[withheld by m.b.a.p.: this message contained internal pricing text and was not passed on. The owner has been told.]";
 export function queueInbound(m: Omit<InboundMsg, "id" | "ts">, now = new Date()): InboundMsg {
-  const s = st(), msg: InboundMsg = { id: `I-${String((s.iseq = (s.iseq ?? 0) + 1)).padStart(5, "0")}`, ts: now.toISOString(), ...m, text: m.text.slice(0, 4000) };
+  const internal = looksInternal(`${m.subject ?? ""}\n${m.text}`);
+  if (internal) { audit({ type: "inbound_internal_withheld", channel: m.channel, from: m.from.slice(0, 80) }); const to = (process.env.OWNER_MAILBOX || process.env.REPORT_TO || "").split(",")[0].trim(); if (to) void sendMail({ to, subject: "Withheld: internal text arrived as a client message", body: `A ${m.channel} message from ${m.from} contained text from our internal alerts (margin, floor or an approval code). It was NOT passed to Instinct. Check who sent it and why.`, kind: "report", ref: "withheld" }).catch(() => undefined); }
+  const s = st(), msg: InboundMsg = { id: `I-${String((s.iseq = (s.iseq ?? 0) + 1)).padStart(5, "0")}`, ts: now.toISOString(), ...m, subject: internal ? undefined : m.subject, text: internal ? WITHHELD : m.text.slice(0, 4000) };
   s.inbound = [...(s.inbound ?? []), msg].slice(-500); saveJson("instinct", s); audit({ type: "instinct_inbound_queued", id: msg.id, channel: m.channel }); return msg;
 }
 export const inboundSince = (since?: string, limit = 200) => (st().inbound ?? []).filter((m) => !since || m.ts > since).slice(0, limit);

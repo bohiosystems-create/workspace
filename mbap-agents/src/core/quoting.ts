@@ -110,6 +110,7 @@ export function draftQuote(i: DraftInput, o: Origin, now = new Date()): { ok: tr
   else q = s.quotes.find((x) => x.status === "needs_info" && sameContact(x.contact, o)); // the answer to our question completes it
   if (q && q.status === "sent" || q?.status === "expired" || q?.status === "declined") { const prev = q; q = undefined; i = { ...prev, airport: i.airport ?? prev.airport, litres: i.litres ?? prev.litres, upliftDate: i.upliftDate ?? prev.upliftDate, aircraft: i.aircraft ?? prev.aircraft, requestSummary: i.requestSummary, requestedPriceUsdPerL: i.requestedPriceUsdPerL, company: i.company, contactName: i.contactName, id: undefined } as DraftInput; (o as any).revisionOf = prev.id; }
   if (q?.status === "pending_owner" && q.sent) return { ok: false, error: "already sent" };
+  if (q && i.id && (q.extraction || q.requestText)) { q.extraction = undefined; q.review = undefined; q.requestText ??= "(revised)"; } // a revision: the old reading of the client's words (and the review of the old numbers) no longer proves the new numbers, so it stays held until re-read
   const recent = s.quotes.filter((x) => sameContact(x.contact, o) && Date.parse(x.created) > now.getTime() - 864e5).length;
   if (!q && recent >= 10) return { ok: false, error: "too many requests from this sender today: a person will follow up" };
   if (!q && s.quotes.filter((x) => x.status === "pending_owner" || x.status === "needs_info").length >= 200) return { ok: false, error: "200 quotes are already open: the owner must clear some" };

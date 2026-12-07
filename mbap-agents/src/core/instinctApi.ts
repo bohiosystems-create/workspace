@@ -51,7 +51,8 @@ export async function handleEvent(b: any, now = new Date()): Promise<R> {
     const email = str(b.contact?.email, 120)?.toLowerCase(), phone = str(b.contact?.phone, 30)?.replace(/[^\d]/g, ""), n = qty(b); if (n === "bad") return bad("litres or usGallons must be a positive number");
     if (!email && !phone) return bad("contact.email or contact.phone is required: it is where the answer goes"); if (email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return bad("contact.email is not an email address");
     const text = str(b.requestText, 1500), r = Q.draftQuote({ airport: str(b.airport, 40), litres: n, product: str(b.product, 40), upliftDate: str(b.upliftDate, 40), aircraft: str(b.aircraft, 60), company: str(b.contact?.company, 100), contactName: str(b.contact?.name, 80), requestSummary: text?.slice(0, 400), requestedPriceUsdPerL: Number(b.requestedPriceUsdPerL) > 0 ? Number(b.requestedPriceUsdPerL) : undefined }, { channel: "instinct", email, phone }, now);
-    if (!r.ok) return bad(r.error); if (text) { Q.attachRequest(r.quote.id, text, now); await checkClientWords(r.quote.id, text, now); } if (ref) setRef(ref, r.quote.id);
+    if (!r.ok) return bad(r.error); if (ref) setRef(ref, r.quote.id); // saved at once, so a retry while the readers work finds this quote
+    if (text) { Q.attachRequest(r.quote.id, text, now); await checkClientWords(r.quote.id, text, now); }
     const how = await Q.notifyAfter(r.quote, now); const q = Q.getQuote(r.quote.id)!; return { status: 200, body: { quoteId: q.id, status: view(q, now).status, missing: q.missing, note: how } };
   }
   const q0 = Q.getQuote(str(b?.quoteId, 20) ?? ""); if (!type || !["reply", "accept", "new_quote"].includes(type)) return bad("type must be request_quote, reply, accept or new_quote"); if (!q0) return bad("unknown quoteId");

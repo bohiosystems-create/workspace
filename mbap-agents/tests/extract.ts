@@ -134,5 +134,17 @@ assert.deepEqual(reviewAgent().tools.map((t: any) => t.name).sort(), ["quote_con
   X.setReaderRun(reader([{ field: "quantity", kind: "number", source: "20000 kg", value: 20000, unit: "kg" }, { field: "airport", source: "HKJK", code: "HKJK" }]));
   const kg = await IA.handleEvent({ type: "request_quote", contact: { email: "k@air.example" }, airport: "HKJK", litres: 31000, requestText: "Need 20000 kg Jet A-1 at HKJK" }, NOW) as any;
   const qk = Q.getQuote(kg.body.quoteId)!; assert.match(qk.extraction!.mismatch[0], /20,000 kg\. Please confirm the quantity in litres/, "litres worked out outside our code from a weight are never sent on their own"); assert.equal(Q.extractionBlocker(qk), "the client's words raise a question");
+  // a revision through Instinct: the old reading of the client's words no longer proves the new numbers
+  X.setReaderRun(reader([{ field: "quantity", kind: "number", source: "45,000 litres" }, { field: "airport", source: "HKJK", code: "HKJK" }]));
+  const r0 = await IA.handleEvent({ type: "request_quote", contact: { email: "rev@air.example" }, airport: "HKJK", litres: 45000, requestText: "Please quote 45,000 litres at HKJK" }, NOW) as any;
+  assert.equal(Q.extractionBlocker(Q.getQuote(r0.body.quoteId)!), null);
+  const rv = await IA.handleEvent({ type: "new_quote", quoteId: r0.body.quoteId, litres: 90000 }, NOW) as any; const qr = Q.getQuote(rv.body.quoteId)!;
+  assert.equal(qr.litres, 90000); assert.equal(qr.extraction, undefined, "the old reading is dropped"); assert.equal(Q.extractionBlocker(qr), "the client's words were not checked", "a revision without the client's words is held for the owner");
+  // a retry while the readers are still working finds the same quote
+  const slow = reader([{ field: "quantity", kind: "number", source: "45,000 litres" }, { field: "airport", source: "HKJK", code: "HKJK" }]);
+  X.setReaderRun((async (...a: any[]) => { await new Promise((r) => setTimeout(r, 50)); return (slow as any)(...a); }) as any);
+  const ev = { type: "request_quote", externalRef: "RETRY-1", contact: { email: "retry@air.example" }, airport: "HKJK", litres: 45000, requestText: "Please quote 45,000 litres at HKJK" };
+  const [e1, e2] = await Promise.all([IA.handleEvent(ev, NOW), IA.handleEvent(ev, NOW)]) as any[];
+  assert.equal(e1.body.quoteId, e2.body.quoteId, "one quote for one externalRef, even when Instinct retries at once"); assert.equal(e2.body.duplicate, true);
   X.setReaderRun(null); delete process.env.EXTRACT_MODELS; }
 console.log("extract ok");

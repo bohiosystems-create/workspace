@@ -28,6 +28,7 @@ import { tick, startScheduler } from "./core/scheduler.js";
 import { ALL_AGENT_IDS, getSettings, saveSettings } from "./core/settings.js";
 import { speechToText, textToSpeech, voiceEnabled } from "./core/voice.js";
 import type { AgentId } from "./core/types.js";
+import { configWarnings } from "./core/configCheck.js";
 
 /**
  * Control panel + API. Run: npm run serve, open http://localhost:8787 (sign in with the panel password)
@@ -228,4 +229,4 @@ createServer(async (req, res) => {
     }
     json(res, 404, { error: "not found" });
   } catch (e) { console.error(e); json(res, 500, { error: String((e as Error).message ?? e).slice(0, 300) }); }
-}).listen(Number(process.env.PORT ?? 8787), process.env.HOST ?? "127.0.0.1", () => { console.log("MBAP control panel on :" + (process.env.PORT ?? 8787)); if (!passwordMode()) console.warn("WARNING: MBAP_PASSWORD_HASH is not set, so nobody can sign in to the panel. Run: npm run set-password"); startScheduler(); });
+}).listen(Number(process.env.PORT ?? 8787), process.env.HOST ?? "127.0.0.1", () => { console.log("MBAP control panel on :" + (process.env.PORT ?? 8787)); if (!passwordMode()) console.warn("WARNING: MBAP_PASSWORD_HASH is not set, so nobody can sign in to the panel. Run: npm run set-password"); for (const w of configWarnings()) console.warn("WARNING: " + w); startScheduler(); });
