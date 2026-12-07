@@ -48,7 +48,7 @@ h2,h3,.pxh,.t90{filter:url(#aliasPx)}
 </div>
 <div class="w95">
 <div style="background: #13224A; color: #F3EBDB; padding: 6px 12px; font-family: 'MBAP Button', Verdana, Tahoma, sans-serif; font-weight: 700; font-size: 13px; text-transform: uppercase; letter-spacing: 0; font-kerning: none; margin-bottom: 6px">Quote request</div>
-<form action="mailto:mb@jeddahsicon.com?subject=Jet%20fuel%20quote%20request" method="post" enctype="text/plain" novalidate id="quote-form" style="background: #F6F9FD; border: 2px solid; border-color: #5C574C #FFFDF6 #FFFDF6 #5C574C; padding: 32px; box-sizing: border-box; display: flex; flex-direction: column; gap: 24px">
+<form action="mailto:rfq@mbapenergy.com?subject=Jet%20fuel%20quote%20request" method="post" enctype="text/plain" novalidate id="quote-form" style="background: #F6F9FD; border: 2px solid; border-color: #5C574C #FFFDF6 #FFFDF6 #5C574C; padding: 32px; box-sizing: border-box; display: flex; flex-direction: column; gap: 24px">
 <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 24px">
 <div class="fld"><label for="q-operator">Operator name</label><input id="q-operator" name="Operator name" type="text" placeholder="Company or airline"><div class="ferr" data-error-for="operator" hidden role="alert"><span class="ferr-i" aria-hidden="true">!</span>Please fill out this field</div></div>
 <div class="fld"><label for="q-type">Plane type</label><input id="q-type" name="Plane type" type="text" placeholder="Boeing 737-800"><div class="ferr" data-error-for="type" hidden role="alert"><span class="ferr-i" aria-hidden="true">!</span>Please fill out this field</div></div>
@@ -106,7 +106,7 @@ h2,h3,.pxh,.t90{filter:url(#aliasPx)}
   function mailto() {
     var lines = ['Operator: ' + val('q-operator'), 'Plane type: ' + val('q-type'), 'Location: ' + val('q-location'), 'Contact: ' + val('q-contact'), 'Quantity: ' + val('q-qty'),
       'ETD: ' + val('q-etd-date') + ' ' + val('q-etd-time'), 'ETA: ' + val('q-eta-date') + ' ' + val('q-eta-time'), 'Itinerary: ' + val('q-itinerary')];
-    location.href = 'mailto:mb@jeddahsicon.com?subject=' + encodeURIComponent('Jet fuel quote request') + '&body=' + encodeURIComponent(lines.join('\n'));
+    location.href = 'mailto:rfq@mbapenergy.com?subject=' + encodeURIComponent('Jet fuel quote request') + '&body=' + encodeURIComponent(lines.join('\n'));
   }
   form.addEventListener('submit', function (ev) {
     ev.preventDefault();

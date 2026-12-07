@@ -23,7 +23,7 @@ Light blur, lifted/faded blacks, warm cast, slight desaturation, film grain, vig
 
 ## Quote form
 Client-side validation shows a styled "Please fill out this field" flag (`.ferr`, toggled by the script at the bottom of `quote.html`). On success it opens the visitor's mail app via
-`mailto:mb@jeddahsicon.com` (no backend). To post to a server instead, change the `<form>` `action`/`method` and handle it there.
+`mailto:rfq@mbapenergy.com` (no backend). To post to a server instead, change the `<form>` `action`/`method` and handle it there.
 
 ## Contact details in the site
-Email mb@jeddahsicon.com · Phone +966 54 836 3683
+Email rfq@mbapenergy.com · Phone +966 54 836 3683
