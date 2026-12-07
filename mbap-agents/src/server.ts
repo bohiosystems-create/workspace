@@ -29,6 +29,7 @@ import { ALL_AGENT_IDS, getSettings, saveSettings } from "./core/settings.js";
 import { speechToText, textToSpeech, voiceEnabled } from "./core/voice.js";
 import type { AgentId } from "./core/types.js";
 import { configWarnings } from "./core/configCheck.js";
+import { phoneAgentEnabled, voiceAuthOk, voiceTurn, verifyElevenLabs, handlePostCall } from "./core/phoneAgent.js";
 
 /**
  * Control panel + API. Run: npm run serve, open http://localhost:8787 (sign in with the panel password)
@@ -113,6 +114,17 @@ createServer(async (req, res) => {
       if (!verifyTwilio(`${base}/webhooks/twilio`, params, String(req.headers["x-twilio-signature"] ?? ""))) { audit({ type: "webhook_bad_signature", hook: "twilio", ip: ipOf(req) }); return json(res, 401, { error: "bad signature" }); }
       res.writeHead(200, { "content-type": "text/xml" }); res.end("<Response/>"); const m = parseTwilio(params);
       if (m) void handleSms(m.from, m.text, m.id).catch((e) => console.error("sms inbound:", e)); return;
+    }
+    if (/^\/api\/voice\/llm(\/v1)?(\/chat\/completions)?\/?$/.test(path) && req.method === "POST") { // phone agent brain, called by ElevenLabs with its own key
+      if (!phoneAgentEnabled()) return json(res, 404, { error: "not enabled" }); if (!voiceAuthOk(String(req.headers.authorization ?? ""))) { audit({ type: "voice_bad_key", ip: ipOf(req) }); return json(res, 401, { error: "unauthorized" }); }
+      let b: any; try { b = JSON.parse((await readBody(req, 300_000)).toString() || "{}"); } catch { return json(res, 400, { error: "invalid JSON" }); }
+      if (b?.stream === false) { let out = ""; await voiceTurn(b, (s) => { out += s; }); res.writeHead(200, { "content-type": "application/json" }); return res.end(out); }
+      res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive", "x-accel-buffering": "no" }); await voiceTurn(b, (s) => { res.write(s); }); return res.end();
+    }
+    if (path === "/webhooks/elevenlabs" && req.method === "POST") { // after each call: signed by ElevenLabs
+      const raw = (await readBody(req, 5_000_000)).toString();
+      if (!verifyElevenLabs(raw, String(req.headers["elevenlabs-signature"] ?? ""))) { audit({ type: "webhook_bad_signature", hook: "elevenlabs", ip: ipOf(req) }); return json(res, 401, { error: "bad signature" }); }
+      json(res, 200, { ok: true }); let p: unknown; try { p = JSON.parse(raw); } catch { return; } void handlePostCall(p).catch((e) => console.error("post-call:", e)); return;
     }
     if (path.startsWith("/api/v1/")) { // Instinct: its own key, never the panel token
       if (!apiEnabled()) return json(res, 404, { error: "not enabled" }); if (!authOk(String(req.headers.authorization ?? ""))) return json(res, 401, { error: "unauthorized" });

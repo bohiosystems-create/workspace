@@ -8,5 +8,7 @@ export function configWarnings(env = process.env): string[] {
   if (env.TURNSTILE_SECRET && !env.TURNSTILE_SITEKEY) w.push("TURNSTILE_SECRET is set but TURNSTILE_SITEKEY is not: the form shows no check, so every website request is refused. Set both or neither.");
   if (env.TURNSTILE_SITEKEY && !env.TURNSTILE_SECRET) w.push("TURNSTILE_SITEKEY is set but TURNSTILE_SECRET is not: the check is shown but never verified. Set both or neither.");
   if (env.TWILIO_ACCOUNT_SID && !(env.OWNER_PHONE ?? "").trim()) w.push("OWNER_PHONE is not set: the urgent phone call to the owner (a quote waiting too long) cannot be made. Set it to the owner's mobile, e.g. +9665XXXXXXXX.");
+  const vk = (env.VOICE_LLM_KEY ?? "").trim(); if (vk && vk.length < 24) w.push("VOICE_LLM_KEY is shorter than 24 characters: the phone agent stays off. Use a long random value.");
+  if (vk.length >= 24 && !env.ELEVENLABS_WEBHOOK_SECRET) w.push("The phone agent is on but ELEVENLABS_WEBHOOK_SECRET is not set: after a call you will not be told, and the caller's request is not passed on.");
   return w;
 }

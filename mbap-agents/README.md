@@ -47,6 +47,24 @@ Plain HTTPS REST with JSON, one API key (`INSTINCT_API_KEY`, 24+ characters, `Au
 
 m.b.a.p. still prices, checks and waits for your approval; Instinct only talks to the client. Tested against mocks only.
 
+## Phone agent: answers the calls you miss
+
+Your mobile forwards calls you don't take (no answer, busy, phone off) to the Twilio number. There, an ElevenLabs agent answers and holds the conversation: listening, voice, interruptions and turn-taking. For every reply, ElevenLabs asks this server (`POST /api/voice/llm/chat/completions`), which asks the model through OpenRouter.
+
+- **Code checks every sentence before it is spoken** (`src/core/phoneAgent.ts`).
+  - A price, cost, margin or currency figure is replaced with "a written quotation will follow by email".
+  - Supplier details are removed.
+  - The agent has no tools: it cannot quote, book or send anything. It takes a message and a fuel request.
+- **The rules live on this server.** The prompt typed into ElevenLabs is ignored.
+- **After the call** (signed webhook `POST /webhooks/elevenlabs`):
+  - You get the summary and full transcript by email, and a short note on WhatsApp.
+  - The caller's own words go to Instinct, like any client message.
+  - An urgent call (AOG, "urgent", "stranded") also rings your phone.
+  - Your own test calls are not treated as client requests.
+- **Settings:** `VOICE_LLM_KEY` (24+ characters, the "API key" given to ElevenLabs), `ELEVENLABS_WEBHOOK_SECRET`, optional `MODEL_VOICE` (default: the fast model) and `OPENROUTER_VOICE_API_KEY` (a separate key with its own spending limit).
+- **Speed:** each reply records `firstWordsMs`, the time to the first spoken words, in the audit log, so it can be tuned with measurements rather than guesses.
+- **Tested against simulated calls only** (`tests/phone.ts`). Paths `/api/voice/llm` and `/webhooks/elevenlabs` must be reachable from the internet, outside Cloudflare Access.
+
 ## House rule: we never say who our suppliers are
 
 To anyone but the owner, for any reason, no supplier is named or identified: not its name, its contact person, its email address or website, or its phone number. To a client it is "our fuel partner".

@@ -11,7 +11,7 @@ import { scrubOutbound } from "./supplierSecrecy.js";
  */
 export interface RelayMsg { id: string; ts: string; kind: "quote" | "info" | "update"; quoteId?: string; jobId?: string; to: { name?: string; company?: string; email?: string; phone?: string }; subject: string; body: string }
 /** What a client sent us that Instinct (the sales agent) must read and answer: a request, a reply, a question. */
-export interface InboundMsg { id: string; ts: string; channel: "email" | "whatsapp" | "sms" | "web"; from: string; subject?: string; text: string; openQuotes: string[] }
+export interface InboundMsg { id: string; ts: string; channel: "email" | "whatsapp" | "sms" | "web" | "phone"; from: string; subject?: string; text: string; openQuotes: string[] }
 interface Store { seq: number; messages: RelayMsg[]; refs: Record<string, string>; inbound?: InboundMsg[]; iseq?: number }
 const st = (): Store => loadJson<Store>("instinct", { seq: 0, messages: [], refs: {} });
 const save = (s: Store) => { s.messages = s.messages.slice(-500); const k = Object.keys(s.refs); if (k.length > 800) for (const x of k.slice(0, k.length - 800)) delete s.refs[x]; saveJson("instinct", s); };
