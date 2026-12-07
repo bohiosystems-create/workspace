@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 process.env.MBAP_DATA_DIR = mkdtempSync(join(tmpdir(), "mbap-quote-"));
-Object.assign(process.env, { REPORT_TO: "owner@mbap.example", AGENT_MAILBOXES: "procurement=procurement@mbap.example,sdr-ae=sales@mbap.example", OWNER_WHATSAPP: "+971500000001" });
+Object.assign(process.env, { REPORT_TO: "owner@mbap.example", AGENT_MAILBOXES: "procurement=procurement@mbap.example,sdr-ae=sales@mbap.example", OWNER_WHATSAPP: "+971500000001", OWNER_PHONE: "+966500000009" });
 for (const k of ["MS_TENANT_ID", "MS_CLIENT_ID", "MS_CLIENT_SECRET", "MAIL_SENDER", "WHATSAPP_TOKEN"]) delete process.env[k];
 const P = await import("../src/core/procurement.js");
 const DP = await import("../src/core/dailyPrice.js");
@@ -290,7 +290,7 @@ const k2 = Q.draftQuote({ airport: "HKJK", litres: 7000 }, { channel: "email", e
   const pq = draft({ airport: "FZAA", litres: 4000, company: "Wait Air" }, { channel: "email", email: "wait@air.example", subject: "w" }).quote; const px = Q.getQuote(pq.id)!;
   assert.match(LC.recapText(NOW), new RegExp(`Quote ${pq.id}.*approve ${pq.id}`)); assert.equal(PA.chasesPaused(NOW), true); assert.deepEqual(await Q.slaNudges(plus(0, 0.5)), [], "paused");
   assert.match((await LC.lifecycleCommand("+971500000001", "resume reminders"))!, /back on/); assert.equal(await LC.lifecycleCommand("+49000", "recap"), null);
-  { const s0 = Q.getQuote(pq.id)!; void px; const due = new Date(Date.parse(s0.dueBy!) - 5 * 60_000 + 11 * 60_000); const n = twOut().length; const l = await Q.slaNudges(due); assert.ok(l.length >= 1, "chased"); assert.ok(twOut().length > n, "a call was made"); const n2 = twOut().length; assert.match(twOut().at(-1).Twiml, /waiting for your decision.*check WhatsApp/s); assert.equal(twOut().at(-1).To, "+966548363683"); await Q.slaNudges(new Date(due.getTime() + 5 * 60_000)); assert.equal(twOut().length, n2, "each quote is called about only once"); }
+  { const s0 = Q.getQuote(pq.id)!; void px; const due = new Date(Date.parse(s0.dueBy!) - 5 * 60_000 + 11 * 60_000); const n = twOut().length; const l = await Q.slaNudges(due); assert.ok(l.length >= 1, "chased"); assert.ok(twOut().length > n, "a call was made"); const n2 = twOut().length; assert.match(twOut().at(-1).Twiml, /waiting for your decision.*check WhatsApp/s); assert.equal(twOut().at(-1).To, "+966500000009"); await Q.slaNudges(new Date(due.getTime() + 5 * 60_000)); assert.equal(twOut().length, n2, "each quote is called about only once"); }
   // SMS: signature, intake on the same channel
   const params = { MessageSid: "SM1", From: "+254700000001", Body: "Quote please: Jet A-1 at HKJK 8,000 litres" }; process.env.TWILIO_AUTH_TOKEN = "tok"; const { createHmac } = await import("node:crypto"); const sig = createHmac("sha1", "tok").update("https://x.example/webhooks/twilio" + Object.keys(params).sort().map((k) => k + (params as any)[k]).join("")).digest("base64");
   assert.equal(TW.verifyTwilio("https://x.example/webhooks/twilio", params, sig), true); assert.equal(TW.verifyTwilio("https://x.example/webhooks/twilio", { ...params, Body: "x" }, sig), false); delete process.env.TWILIO_AUTH_TOKEN;

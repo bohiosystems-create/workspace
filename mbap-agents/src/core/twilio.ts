@@ -10,7 +10,7 @@ import { scrubOutbound } from "./supplierSecrecy.js";
  * Not configured => everything goes to data-out/twilio-outbox.jsonl instead. Inbound webhooks are accepted only with a valid X-Twilio-Signature.
  */
 export const twilioConfigured = () => !!(process.env.TWILIO_ACCOUNT_SID && process.env.TWILIO_AUTH_TOKEN && process.env.TWILIO_NUMBER) && process.env.MAIL_DRY_RUN !== "1";
-export const ownerPhone = () => (process.env.OWNER_PHONE ?? "+966548363683").trim();
+export const ownerPhone = () => (process.env.OWNER_PHONE ?? "").trim(); // set on the server only: no personal number lives in the code
 const plus = (n: string) => (n.trim().startsWith("+") ? n.trim() : "+" + n.replace(/\D/g, ""));
 async function post(kind: "sms" | "call", form: Record<string, string>): Promise<string> {
   const id = `TW-${Date.now().toString(36)}`; recordUsage({ type: kind === "sms" ? "sms" : "voice_call", qty: 1 } as any);
@@ -22,7 +22,7 @@ async function post(kind: "sms" | "call", form: Record<string, string>): Promise
 export const sendSms = (to: string, body: string) => post("sms", { To: plus(to), Body: scrubOutbound(body, to, "SMS").slice(0, 1500) });
 const esc = (t: string) => t.replace(/[<>&"']/g, " ");
 /** An information-only call: it says the message twice and ends. Nothing can be approved by phone. */
-export const callOwner = (say: string) => post("call", { To: plus(ownerPhone()), Twiml: `<Response><Say voice="alice">${esc(say)}</Say><Pause length="1"/><Say voice="alice">${esc(say)}</Say></Response>` });
+export const callOwner = (say: string) => !ownerPhone() ? Promise.reject(new Error("OWNER_PHONE is not set")) : post("call", { To: plus(ownerPhone()), Twiml: `<Response><Say voice="alice">${esc(say)}</Say><Pause length="1"/><Say voice="alice">${esc(say)}</Say></Response>` });
 
 /** Twilio signs the full URL plus the POST parameters, sorted by name: base64(HMAC-SHA1(token, url + name1 + value1 + ...)). */
 export function verifyTwilio(url: string, params: Record<string, string>, header: string | undefined, token = process.env.TWILIO_AUTH_TOKEN): boolean {
