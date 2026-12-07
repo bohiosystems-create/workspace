@@ -7,7 +7,7 @@ import { scrubOutbound } from "./supplierSecrecy.js";
 
 export interface Mail { to: string; subject: string; body: string; html?: boolean; kind: "invoice" | "collection" | "report" | "outreach" | "onbehalf" | "care" | "procurement" | "logistics"; ref: string;
   /** Mailbox to send from (the owner's, for on-behalf mail). Defaults to MAIL_SENDER. Must be inside the app's Exchange access policy. */
-  from?: string; /** visible copy: the owner is copied on every email except his own reports (set automatically) */ cc?: string[]; bcc?: string[]; attachments?: { name: string; contentType: string; bytes: Buffer }[] }
+  from?: string; /** visible copy: the owner is copied on every email except his own reports (set automatically) */ cc?: string[]; bcc?: string[]; /** where "Reply" goes (e.g. the client, on our own record copy of a web request) */ replyTo?: string; attachments?: { name: string; contentType: string; bytes: Buffer }[] }
 
 /**
  * Mail adapter. Sends through Microsoft 365 (Microsoft Graph, app-only) when configured:
@@ -49,7 +49,7 @@ export async function sendMail(m0: Mail): Promise<string> {
     const res = await fetch(`https://graph.microsoft.com/v1.0/users/${encodeURIComponent(m.from ?? process.env.MAIL_SENDER!)}/sendMail`, {
       method: "POST",
       headers: { authorization: `Bearer ${await graphToken()}`, "content-type": "application/json" },
-      body: JSON.stringify({ message: { subject: m.subject, body: { contentType: m.html ? "HTML" : "Text", content: m.body }, toRecipients: [{ emailAddress: { address: m.to } }], ...(m.attachments?.length ? { attachments: m.attachments.map((a) => ({ "@odata.type": "#microsoft.graph.fileAttachment", name: a.name, contentType: a.contentType, contentBytes: a.bytes.toString("base64") })) } : {}), ...(m.cc?.length ? { ccRecipients: m.cc.map((a) => ({ emailAddress: { address: a } })) } : {}), ...(m.bcc?.length ? { bccRecipients: m.bcc.map((a) => ({ emailAddress: { address: a } })) } : {}) }, saveToSentItems: true }),
+      body: JSON.stringify({ message: { subject: m.subject, body: { contentType: m.html ? "HTML" : "Text", content: m.body }, toRecipients: [{ emailAddress: { address: m.to } }], ...(m.replyTo ? { replyTo: [{ emailAddress: { address: m.replyTo } }] } : {}), ...(m.attachments?.length ? { attachments: m.attachments.map((a) => ({ "@odata.type": "#microsoft.graph.fileAttachment", name: a.name, contentType: a.contentType, contentBytes: a.bytes.toString("base64") })) } : {}), ...(m.cc?.length ? { ccRecipients: m.cc.map((a) => ({ emailAddress: { address: a } })) } : {}), ...(m.bcc?.length ? { bccRecipients: m.bcc.map((a) => ({ emailAddress: { address: a } })) } : {}) }, saveToSentItems: true }),
     });
     if (res.status !== 202) throw new Error(`Microsoft Graph sendMail failed (${res.status}): ${(await res.text()).slice(0, 300)}`);
     audit({ type: "email_sent", via: "m365", id, to: m.to, kind: m.kind, ref: m.ref, subject: m.subject });
