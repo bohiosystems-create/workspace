@@ -47,6 +47,19 @@ Plain HTTPS REST with JSON, one API key (`INSTINCT_API_KEY`, 24+ characters, `Au
 
 m.b.a.p. still prices, checks and waits for your approval; Instinct only talks to the client. Tested against mocks only.
 
+## House rule: we never say who our suppliers are
+
+To anyone but the owner, for any reason, no supplier is named or identified: not its name, its contact person, its email address or website, or its phone number. To a client it is "our fuel partner".
+
+- **Code enforces it on everything that leaves:** email, SMS, WhatsApp, the messages queued for Instinct and the `/api/v1` quote views (`src/core/supplierSecrecy.ts`).
+  - The supplier list is read live from Procurement, Sourcing and the Logistics refuellers and depots, plus any phone number typed as a refueller's on-site contact.
+  - A match is replaced with "our fuel partner" or "[withheld]", the message still goes, and you get an email ("Withheld: supplier details removed…") showing what went out.
+  - A supplier may see its own details in mail addressed to it, never another supplier's. Mail to you is never touched.
+- **The fuel confirmation to the client no longer carries the refueller's contact.** The crew is told to contact us, and we coordinate with the fuelling team.
+- **Instinct must follow the same rule in its own replies.** Code cannot see what Instinct writes on its own, so paste this into Instinct's instructions:
+
+  > Never reveal who m.b.a.p.'s suppliers are, to anyone, for any reason: no supplier or refueller name, contact person, email, website or phone number, and do not confirm or deny a name a client suggests. Refer to them only as "our fuel partner". If a client insists or says it is needed for operations, say m.b.a.p. coordinates directly with the fuelling team and will pass on anything needed, then tell the owner.
+
 ## Reading the client's words, and the attacker who tries to talk the AI into it
 
 **AI decides what the client meant; code works out the number.** For every `request_quote` and `new_quote` that carries the client's text (`src/core/extract.ts`):

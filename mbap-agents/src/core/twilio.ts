@@ -3,6 +3,7 @@ import { appendFileSync, mkdirSync } from "node:fs";
 import { audit } from "./audit.js";
 import { DATA_DIR } from "./persist.js";
 import { recordUsage } from "./usage.js";
+import { scrubOutbound } from "./supplierSecrecy.js";
 
 /**
  * Twilio: SMS in and out, and one information-only phone call to the owner. Env: TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_NUMBER (the number clients text and we call from).
@@ -18,7 +19,7 @@ async function post(kind: "sms" | "call", form: Record<string, string>): Promise
   if (!res.ok) throw new Error(`Twilio ${kind} failed (${res.status}): ${(await res.text()).slice(0, 200)}`);
   audit({ type: "twilio_sent", via: "twilio", id, kind, to: form.To }); return id;
 }
-export const sendSms = (to: string, body: string) => post("sms", { To: plus(to), Body: body.slice(0, 1500) });
+export const sendSms = (to: string, body: string) => post("sms", { To: plus(to), Body: scrubOutbound(body, to, "SMS").slice(0, 1500) });
 const esc = (t: string) => t.replace(/[<>&"']/g, " ");
 /** An information-only call: it says the message twice and ends. Nothing can be approved by phone. */
 export const callOwner = (say: string) => post("call", { To: plus(ownerPhone()), Twiml: `<Response><Say voice="alice">${esc(say)}</Say><Pause length="1"/><Say voice="alice">${esc(say)}</Say></Response>` });

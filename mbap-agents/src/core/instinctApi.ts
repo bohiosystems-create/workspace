@@ -1,6 +1,7 @@
 import { litresFromUsg } from "./money.js";
 import { audit } from "./audit.js";
 import { sendMail } from "./mail.js";
+import { scrubOutbound } from "./supplierSecrecy.js";
 import { ownerMailbox } from "./outreach.js";
 import * as Q from "./quoting.js";
 import * as L from "./logistics.js";
@@ -19,7 +20,7 @@ const G = 3.785411784, STATUS: Record<Q.QStatus, string> = { needs_info: "needs_
 export const view = (q: Q.Quote, now = new Date()) => {
   const job = L.listJobs().find((j) => j.quoteId === q.id && j.status !== "cancelled"), r = q.status === "sent" || q.status === "expired" ? Q.renderQuote(q, now) : undefined;
   return { id: q.id, updated: q.updated, status: job ? "confirmed" : STATUS[q.status], contact: { name: q.contact.name, company: q.contact.company, email: q.contact.email, phone: q.contact.phone }, airport: q.airport, airportName: q.airportName, litres: q.litres, product: q.product, upliftDate: q.upliftDate, aircraft: q.aircraft,
-    missing: q.missing, ...(r ? { priceUsdPerL: q.priceUsdPerL, totalUsd: q.totalUsd, validUntil: q.validUntil, message: { subject: r.subject, body: r.body } } : {}), ...(job ? { jobId: job.id, jobStatus: job.status } : {}) };
+    missing: q.missing, ...(r ? { priceUsdPerL: q.priceUsdPerL, totalUsd: q.totalUsd, validUntil: q.validUntil, message: { subject: scrubOutbound(r.subject, q.contact.email ?? q.contact.phone ?? "client", "api view", true), body: scrubOutbound(r.body, q.contact.email ?? q.contact.phone ?? "client", "api view", true) } } : {}), ...(job ? { jobId: job.id, jobStatus: job.status } : {}) };
 };
 export const quotesSince = (since?: string, now = new Date()) => { const l = Q.listQuotes(undefined, now).filter((q) => !since || q.updated > since).sort((a, b) => a.updated.localeCompare(b.updated)).slice(0, 200); return { quotes: l.map((q) => view(q, now)), cursor: l.at(-1)?.updated ?? since ?? null }; };
 export const inboundApi = (since?: string) => { const m = inboundSince(since); return { inbound: m, cursor: m.at(-1)?.ts ?? since ?? null }; };

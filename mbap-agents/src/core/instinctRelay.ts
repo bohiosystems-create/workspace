@@ -2,6 +2,7 @@ import { timingSafeEqual } from "node:crypto";
 import { audit } from "./audit.js";
 import { loadJson, saveJson } from "./persist.js";
 import { sendMail } from "./mail.js";
+import { scrubOutbound } from "./supplierSecrecy.js";
 
 /**
  * Instinct as the sales agent. When a quote's channel is "instinct", MBAP does not write to the client itself: whatever the client should receive
@@ -22,7 +23,8 @@ export function authOk(header: string | undefined): boolean {
   if (!apiEnabled()) return false; const m = /^Bearer\s+(.+)$/i.exec(header ?? ""); if (!m) return false;
   const a = Buffer.from(m[1].trim()), b = Buffer.from(apiKey()); return a.length === b.length && timingSafeEqual(a, b);
 }
-export async function relayToClient(m: Omit<RelayMsg, "id" | "ts">, now = new Date()): Promise<string> {
+export async function relayToClient(m0: Omit<RelayMsg, "id" | "ts">, now = new Date()): Promise<string> {
+  const who = m0.to.email ?? m0.to.phone ?? "client", m = { ...m0, subject: scrubOutbound(m0.subject, who, "Instinct", true), body: scrubOutbound(m0.body, who, "Instinct") }; // never a supplier's name or details
   const s = st(), msg: RelayMsg = { id: `M-${String(++s.seq).padStart(5, "0")}`, ts: now.toISOString(), ...m }; s.messages.push(msg); save(s); audit({ type: "instinct_message_queued", id: msg.id, kind: m.kind, quote: m.quoteId, job: m.jobId });
   const mb = process.env.INSTINCT_MAILBOX?.trim(); // backup: the same message by email, labelled with who it is for
   if (mb) { try { await sendMail({ to: mb, subject: `[for ${m.to.email ?? m.to.phone ?? "client"}] ${m.subject}`, body: m.body, kind: "care", ref: m.quoteId ?? m.jobId ?? msg.id }); } catch (e) { audit({ type: "instinct_backup_mail_failed", id: msg.id, error: String(e).slice(0, 100) }); } }

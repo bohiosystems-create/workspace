@@ -201,7 +201,7 @@ export async function updateJob(id: string, u: JobUpdate, actor: Session["actor"
   if (u.status === "confirmed") {
     if (!j.confirmedSlot) return "REFUSED: record the refueller's confirmed slot (confirmedSlot) first."; j.status = "confirmed"; log(`confirmed by the refueller: ${j.confirmedSlot}`);
     if (cfg().customerUpdates && !s.messages.some((m) => m.jobId === j.id && m.kind === "customer_update")) {
-      const body = `Good news: the fuel arrangements for ${j.details.registration} at ${j.airportName} (${j.airport}) are confirmed.\n\n${table([["Reference", j.id], ["Slot", j.confirmedSlot], ["Refueller contact", j.refuellerContact], ["Release reference", j.releaseRef], ["Quantity", j.details.litres ? fmtL(j.details.litres) : undefined]])}\n\nPlease tell your crew to contact the refueller at the number above on arrival if needed. If anything changes, let us know and quote ${j.id}.\n\nMBAP Logistics`;
+      const body = `Good news: the fuel arrangements for ${j.details.registration} at ${j.airportName} (${j.airport}) are confirmed.\n\n${table([["Reference", j.id], ["Slot", j.confirmedSlot], ["Release reference", j.releaseRef], ["Quantity", j.details.litres ? fmtL(j.details.litres) : undefined]])}\n\nIf your crew needs anything on arrival, or anything changes, contact us and quote ${j.id}: we coordinate with the fuelling team for you.\n\nMBAP Logistics`;
       const m: JMsg = { id: `UM-${String(++s.mseq).padStart(4, "0")}`, jobId: j.id, role: "customer", to: j.contact.email ?? j.contact.phone ?? "", subject: `Fuel confirmed ${j.id}: ${j.details.registration} at ${j.airport}`, body, kind: "customer_update", status: "pending", created: ts }; s.messages.push(m); save(s); if (cfg().autoSend) await deliverMsg(s, m, now);
     }
   }

@@ -3,6 +3,7 @@ import { appendFileSync, mkdirSync } from "node:fs";
 import { audit } from "./audit.js";
 import { DATA_DIR } from "./persist.js";
 import { recordUsage } from "./usage.js";
+import { scrubOutbound } from "./supplierSecrecy.js";
 
 /**
  * WhatsApp Business Cloud API adapter (Meta). Env: WHATSAPP_TOKEN, WHATSAPP_PHONE_ID, WHATSAPP_APP_SECRET (webhook signature),
@@ -28,7 +29,7 @@ async function post(payload: Record<string, unknown>, label: string, phoneId?: s
   audit({ type: "whatsapp_sent", via: "meta", id, to: payload.to, label }); return id;
 }
 
-export const sendWhatsAppText = (to: string, body: string, phoneId?: string) => post({ to: digits(to), type: "text", text: { body: body.slice(0, 4000) } }, "text", phoneId);
+export const sendWhatsAppText = (to: string, body: string, phoneId?: string) => post({ to: digits(to), type: "text", text: { body: scrubOutbound(body, to, "WhatsApp").slice(0, 4000) } }, "text", phoneId);
 export function sendWhatsAppTemplate(to: string, params: string[]) {
   const name = process.env.WHATSAPP_FEEDBACK_TEMPLATE;
   if (!name) throw new Error("WHATSAPP_FEEDBACK_TEMPLATE is not set: create and get a feedback-request template approved in Meta Business Manager first");

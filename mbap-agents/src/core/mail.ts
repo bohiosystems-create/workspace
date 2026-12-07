@@ -3,6 +3,7 @@ import { audit } from "./audit.js";
 import { DATA_DIR } from "./persist.js";
 import { recordUsage } from "./usage.js";
 import { getSettings } from "./settings.js";
+import { scrubOutbound } from "./supplierSecrecy.js";
 
 export interface Mail { to: string; subject: string; body: string; html?: boolean; kind: "invoice" | "collection" | "report" | "outreach" | "onbehalf" | "care" | "procurement" | "logistics"; ref: string;
   /** Mailbox to send from (the owner's, for on-behalf mail). Defaults to MAIL_SENDER. Must be inside the app's Exchange access policy. */
@@ -40,7 +41,8 @@ function withOwnerCc(m: Mail): Mail {
   return { ...m, cc: [...(m.cc ?? []), o] };
 }
 export async function sendMail(m0: Mail): Promise<string> {
-  const m = withOwnerCc(m0);
+  // house rule: no supplier is ever named to anyone but the owner (a supplier may see its own details)
+  const m = withOwnerCc({ ...m0, subject: scrubOutbound(m0.subject, m0.to, "email", true), body: scrubOutbound(m0.body, m0.to, "email") });
   recordUsage({ type: "email_sent", qty: 1 });
   const id = `MAIL-${Date.now().toString(36)}`;
   if (configured()) {
