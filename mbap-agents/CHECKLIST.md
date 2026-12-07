@@ -56,12 +56,13 @@ sets a price: m.b.a.p. code does.</td>
 ## 1. Before you start: have these ready
 
 - A credit card for: model account, Twilio, Meta (if it asks), the
-  server, the domain
+  server (the domain is already paid at Porkbun)
 - Your WhatsApp number and mobile number (these become OWNER_WHATSAPP
   and OWNER_PHONE)
 - Admin access to your Microsoft 365 tenant (Entra and Exchange)
-- Access to the DNS of the domain (domain still to be confirmed: nothing
-  in sections 2.6, 3 and 6 can be finished until it is)
+- Your Porkbun login (the domain is registered there). In this checklist
+  `yourdomain` stands for it: replace it everywhere with your real
+  domain, for example `desk.example.com`.
 - A password manager in which to store every secret below
 - Instinct's contact person and the date they will connect
 - A second pair of eyes for the security tests in section 8
@@ -163,32 +164,105 @@ sets a price: m.b.a.p. code does.</td>
 
 - Site key on the website form; secret stored
 
-### 2.6 Domain, Cloudflare and DNS (domain still to be confirmed)
+### 2.6 Domain (Porkbun), Cloudflare and DNS
 
-1.  Decide the name that serves the panel and webhooks, for example
-    `desk.yourdomain`. This becomes `PUBLIC_URL`. A subdomain of a
-    domain you already own costs nothing extra; a new domain is about
-    USD 50 a year in your budget.
-2.  Create a free Cloudflare account (use your work email and turn on
-    2FA). Add the domain, and at your registrar change the nameservers
-    to the two Cloudflare gives you. Wait until Cloudflare shows
-    "Active" (minutes to a day). From now on all DNS records are edited
-    in Cloudflare.
-3.  Do **not** create an A record for `desk`: the tunnel in section 3.9
+The domain stays registered and paid at Porkbun. Its DNS moves to
+Cloudflare, because Cloudflare Tunnel and Access (sections 3.9 and 3.10)
+only work for domains whose DNS Cloudflare runs. Porkbun menu names can
+move a little; the steps are the same.
+
+**A. Secure the Porkbun account and the domain first**
+
+1.  Porkbun, Account, Account Settings: turn on two-factor
+    authentication (an authenticator app or a security key, not SMS).
+    Save the recovery codes somewhere offline. Whoever controls this
+    login controls where your clients' messages and webhooks go.
+2.  Domain Management, your domain, Details:
+    - **Auto-renew: ON**, and the card on file valid. A lapsed domain
+      stops the webhooks, the panel and mail at once.
+    - **Transfer lock (domain lock): ON.**
+    - **WHOIS privacy: ON** (free at Porkbun).
+    - **API access: OFF** for this domain (nothing here needs it).
+3.  Confirm the registrant email (ICANN sends a verification link after
+    purchase; an unverified domain is suspended after 15 days). Use an
+    address that is not on this domain, so you can still receive mail if
+    the domain breaks.
+4.  Write down any records Porkbun shows in its DNS tab that you want to
+    keep (it usually has only parking or forwarding records for a new
+    domain). If you set up Porkbun **email forwarding**, note it: it
+    stops working when the nameservers move, so recreate it as real mail
+    (step C) or with Cloudflare Email Routing.
+5.  DNSSEC: in Details, if Porkbun shows a DNSSEC (DS) record, **delete
+    it now**, before changing nameservers. Leaving it makes the domain
+    unreachable after the move. You turn DNSSEC back on through
+    Cloudflare in step B6.
+
+**B. Move the DNS to Cloudflare**
+
+1.  Create a free Cloudflare account with your work email and turn on
+    2FA (My Profile, Authentication).
+2.  Add a domain, enter your domain, choose the **Free** plan.
+    Cloudflare imports what it finds: delete anything you did not create
+    (parking A records, Porkbun URL forwarding records).
+3.  Cloudflare shows two nameservers (for example
+    `xxx.ns.cloudflare.com`). Copy them exactly.
+4.  Porkbun, Domain Management, your domain, Details, **Authoritative
+    Nameservers**, Edit: delete the Porkbun ones (`*.porkbun.com`),
+    enter the two Cloudflare ones, Save.
+5.  Back in Cloudflare, "Check nameservers". Wait until the domain shows
+    **Active** (usually under an hour, up to a day). Cloudflare emails
+    you. From now on every DNS record is edited in Cloudflare, not
+    Porkbun.
+6.  DNSSEC: Cloudflare, DNS, Settings, Enable DNSSEC. It shows a DS
+    record (key tag, algorithm 13, digest type 2, digest). In Porkbun,
+    Details, DNSSEC, add it with exactly those values. Cloudflare shows
+    "DNSSEC is active" within a day.
+7.  SSL/TLS, Overview: mode **Full (strict)**. Edge Certificates:
+    **Always use HTTPS** ON, minimum TLS 1.2.
+8.  Do **not** create an A record for `desk`: the tunnel in section 3.9
     creates it. The server will have no open web port.
-4.  Mail records for the sending domain, in Cloudflare DNS: SPF (include
-    Microsoft), the two DKIM CNAME records from the Exchange admin
-    centre, and DMARC (`p=none` for week one, then `quarantine`). Set
-    the Cloudflare proxy to "DNS only" (grey cloud) for the mail
-    records.
-5.  Check with a mail tester: send from quotes@ to a Gmail address;
-    "Show original" must say SPF, DKIM, DMARC: PASS.
-6.  Cloudflare Zero Trust (free plan, up to 50 users): create the team
+
+**C. Mail on this domain (only if quotes@ and instinct@ will use it)**
+
+1.  Microsoft 365 admin centre, Settings, Domains, Add domain: enter
+    your domain. Microsoft shows a TXT record (`MS=ms...`): add it in
+    Cloudflare DNS, then click Verify.
+2.  Let Microsoft list the records it needs and add each one in
+    Cloudflare by hand (do not use the "sign in to your DNS host"
+    option): MX (`yourdomain-...mail.protection.outlook.com`, priority
+    0), CNAME `autodiscover`, SPF TXT
+    `v=spf1 include:spf.protection.outlook.com -all`.
+3.  Set every mail record to **DNS only** (grey cloud). A proxied
+    (orange) mail record breaks mail.
+4.  Exchange admin centre (or Defender, Email authentication, DKIM):
+    select the domain; it shows two CNAMEs (`selector1._domainkey`,
+    `selector2._domainkey`). Add both in Cloudflare (grey cloud), then
+    switch DKIM on.
+5.  DMARC: TXT record `_dmarc` with
+    `v=DMARC1; p=none; rua=mailto:dmarc@yourdomain` for week one, then
+    change `p=none` to `p=quarantine`.
+6.  Create the mailboxes `quotes@yourdomain` and `instinct@yourdomain`
+    (section 2.2 uses them).
+7.  Test: send from quotes@ to a Gmail address; "Show original" must say
+    SPF, DKIM and DMARC: PASS. Send a reply back and check it arrives.
+
+If your mail stays on another domain you already use, skip C: only the
+panel and webhooks need this domain.
+
+**D. Zero Trust**
+
+1.  Cloudflare Zero Trust (free plan, up to 50 users): create the team
     name when asked. You will use it for Access in section 3.10.
 
-- Domain decided
-- Cloudflare shows the domain as Active
-- SPF, DKIM, DMARC pass
+- Porkbun: 2FA on, auto-renew on, transfer lock on, WHOIS privacy on,
+  API access off, registrant email verified
+- Old DNSSEC record removed at Porkbun before the move
+- Nameservers at Porkbun are the two Cloudflare ones; Cloudflare shows
+  the domain Active
+- DNSSEC active (DS record from Cloudflare added at Porkbun)
+- SSL/TLS Full (strict), Always use HTTPS on
+- (If mail on this domain) Microsoft verified the domain; MX, SPF, DKIM,
+  DMARC in Cloudflare, grey cloud; mail test PASS both ways
 
 ### 2.7 Instinct
 
@@ -677,8 +751,8 @@ reading the dates in the panel and the next-run time in the log.
 - **A reboot needs you** (the encrypted volume). If you prefer automatic
   recovery, the alternative is an unencrypted volume with encrypted
   backups only: less safe, simpler.
-- **Domain** is still to be confirmed: needed for the certificate, the
-  webhooks, SPF/DKIM/DMARC and the website form.
+- **Domain renewal**: bought at Porkbun with auto-renew. Put the renewal
+  date in your calendar a month ahead and check the card is still valid.
 - The API does not yet carry supplier prices, payments, metered litres
   or the daily price sheet. Until it does, Instinct cannot run
   procurement or finance: you enter those in the panel.
@@ -693,22 +767,22 @@ reading the dates in the panel and the next-run time in the log.
 
 ## 14. Budget and spend caps (10 RFQs a day, USD per month)
 
-| Line                                  | Low     | Likely  | High     | Cap to set                       |
-|---------------------------------------|---------|---------|----------|----------------------------------|
-| Hetzner server + backups              | 6       | 7       | 9        | fixed                            |
-| Domain (USD 50 a year)                | 4       | 4       | 4        | fixed                            |
-| Cloudflare, Tunnel, Access, Turnstile | 0       | 0       | 0        | free plans                       |
-| Model tokens                          | 5       | 12      | 25       | USD 40 limit on the key          |
-| OpenRouter fee (about 5.5%)           | 0.3     | 0.7     | 1.4      | inside the key limit             |
-| Microsoft 365                         | 0       | 6       | 12       | fixed                            |
-| WhatsApp (Meta)                       | 3       | 8       | 15       | spend limit if offered           |
-| Twilio                                | 8       | 15      | 30       | usage limit USD 40, alert at 50% |
-| ElevenLabs (optional)                 | 0       | 0       | 5        | skip or cap                      |
-| Instinct                              | 20      | 20      | 20       | fixed                            |
-| Backblaze (backups)                   | 0       | 1       | 2        | fixed                            |
-| **Subtotal**                          | 46      | 74      | 123      |                                  |
-| **Buffer 15%**                        | 7       | 11      | 18       |                                  |
-| **Total**                             | **~53** | **~85** | **~141** |                                  |
+| Line                                                                                      | Low     | Likely  | High     | Cap to set                       |
+|-------------------------------------------------------------------------------------------|---------|---------|----------|----------------------------------|
+| Hetzner server + backups                                                                  | 6       | 7       | 9        | fixed                            |
+| Domain at Porkbun (budgeted at up to USD 50 a year: use the renewal price you were shown) | 4       | 4       | 4        | fixed                            |
+| Cloudflare, Tunnel, Access, Turnstile                                                     | 0       | 0       | 0        | free plans                       |
+| Model tokens                                                                              | 5       | 12      | 25       | USD 40 limit on the key          |
+| OpenRouter fee (about 5.5%)                                                               | 0.3     | 0.7     | 1.4      | inside the key limit             |
+| Microsoft 365                                                                             | 0       | 6       | 12       | fixed                            |
+| WhatsApp (Meta)                                                                           | 3       | 8       | 15       | spend limit if offered           |
+| Twilio                                                                                    | 8       | 15      | 30       | usage limit USD 40, alert at 50% |
+| ElevenLabs (optional)                                                                     | 0       | 0       | 5        | skip or cap                      |
+| Instinct                                                                                  | 20      | 20      | 20       | fixed                            |
+| Backblaze (backups)                                                                       | 0       | 1       | 2        | fixed                            |
+| **Subtotal**                                                                              | 46      | 74      | 123      |                                  |
+| **Buffer 15%**                                                                            | 7       | 11      | 18       |                                  |
+| **Total**                                                                                 | **~53** | **~85** | **~141** |                                  |
 
 Prices are from memory and not checked live; VAT (5% in the UAE) and any
 extra Instinct charges are not included. Plan on about USD 85 a month
