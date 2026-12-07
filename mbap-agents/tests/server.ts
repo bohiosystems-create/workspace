@@ -14,7 +14,12 @@ const call = (path: string, body?: unknown, auth = true) =>
   fetch(base + path, { method: body === undefined ? "GET" : "POST", headers: { ...(auth ? { authorization: "Bearer t0k-0123456789abcdef0123456789abcdef" } : {}), "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
 
 assert.equal((await call("/api/state", undefined, false)).status, 401);
-const ui = await fetch(base + "/"); assert.equal(ui.status, 200); assert.match(await ui.text(), /MBAP Agents/);
+const ui = await fetch(base + "/tellus1"); assert.equal(ui.status, 200); assert.match(await ui.text(), /<h1>tellus<\/h1>/); assert.equal(ui.headers.get("x-robots-tag"), "noindex, nofollow");
+{ const home = await fetch(base + "/"); assert.equal(home.status, 200); const h = await home.text(); assert.match(h, /MBAP Systems Consulting/); assert.match(h, /<a class="flink" href="\/tellus1"[^>]*>Log in<\/a>/, "footer login link to the panel"); assert.doesNotMatch(h, /tellus<\/h1>/, "the panel is not on the home page");
+  assert.match(home.headers.get("content-security-policy")!, /fonts\.googleapis\.com/); const qp = await fetch(base + "/quote"); assert.equal(qp.status, 200); assert.match(await qp.text(), /id="quote-form"/); assert.equal((await fetch(base + "/quote.html")).status, 200);
+  assert.equal((await fetch(base + "/assets/css/style.css")).headers.get("content-type"), "text/css; charset=utf-8"); assert.equal((await fetch(base + "/assets/fonts/mbap-button.woff2")).status, 200);
+  for (const bad of ["/README.md", "/assets/", "/assets/nothing.png", "/%2e%2e/package.json", "/..%2fpackage.json", "/assets/..%2f..%2fpackage.json", "/site/index.html", "/index.html%00.png"]) assert.equal((await fetch(base + bad)).status, 404, bad + " is not served");
+  assert.equal((await fetch(base + "/api/quotes")).status, 401, "panel data is still behind the password"); }
 const st = await (await call("/api/state")).json() as any;
 assert.equal(st.agents.length, 1); assert.equal(st.agents[0].id, "owner-desk"); assert.equal(st.whatsappLines, 0); assert.ok(st.agents.every((a: any) => a.enabled === true));
 assert.equal(st.timezone, "Asia/Dubai");
@@ -81,9 +86,9 @@ assert.equal((await fetch(base + "/webhooks/whatsapp", { method: "POST", headers
   assert.deepEqual(((await (await call("/api/logistics")).json()) as any).parties.map((p: any) => p.email), ["ops@nip.example"]); assert.equal((await call("/api/logistics/party/remove", { id: "PT-9999" })).status, 400); assert.equal((await call("/api/logistics/party/remove", { id: "PT-0001" })).status, 200);
   assert.equal((await call("/api/logistics/confirm", { quoteId: "Q-9999" })).status, 400); assert.equal((await call("/api/logistics/job", { id: "U-9999", status: "confirmed" })).status, 400); assert.equal((await call("/api/logistics/message", { id: "UM-9999", approve: true })).status, 400); assert.match(((await (await call("/api/logistics/dispatch", { jobId: "U-9999" })).json()) as any).result, /Nothing is waiting/);
   }
-for (const id of ["tLogi", "lgSave", "lpAdd"]) assert.match(await (await fetch(base + "/")).text(), new RegExp(`id="${id}"`), id);
-for (const id of ["tQuotes", "qSave", "pCompute", "qTpl"]) assert.match(await (await fetch(base + "/")).text(), new RegExp(`id="${id}"`), id);
-assert.match(await (await fetch(base + "/")).text(), /id="tQuotes"/);
+for (const id of ["tLogi", "lgSave", "lpAdd"]) assert.match(await (await fetch(base + "/tellus1")).text(), new RegExp(`id="${id}"`), id);
+for (const id of ["tQuotes", "qSave", "pCompute", "qTpl"]) assert.match(await (await fetch(base + "/tellus1")).text(), new RegExp(`id="${id}"`), id);
+assert.match(await (await fetch(base + "/tellus1")).text(), /id="tQuotes"/);
 // password login: session cookie, CSRF header, bearer only for the cron route, lockout
 {
   const PA = await import("../src/core/panelAuth.js"); srv.clearFails();

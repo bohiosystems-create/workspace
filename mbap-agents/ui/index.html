@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>MBAP Agents</title>
+<title>tellus · m.b.a.p.</title><meta name="robots" content="noindex, nofollow">
 <style>
 :root{--ink:#000;--bg:#fff;--line:#000}
 *{box-sizing:border-box}
@@ -41,11 +41,35 @@ textarea{width:100%;min-height:240px;resize:vertical}
 #picker{display:none}
 body.nomenu main{grid-template-columns:1fr}body.nomenu #agents{display:none}body.nomenu #picker{display:inline-block}body.nomenu #who{display:none}
 .hide{display:none!important}
+
+/* tellus: same look as the public site (navy, silver bevels, pixel headings) */
+@font-face{font-family:'MBAP Pixel';src:url(/assets/fonts/mbap-pixel-italic.woff2) format('woff2');font-weight:100 900;font-style:italic;font-display:swap}
+@font-face{font-family:'MBAP Button';src:url(/assets/fonts/mbap-button.woff2) format('woff2');font-weight:100 900;font-style:normal;font-display:swap}
+:root{--ink:#13224A;--bg:#F6F9FD;--line:#13224A;--navy:#13224A;--blue:#1B1BD0;--silver:#C9C3B6;--cream:#FFFDF6}
+body{font:14px/1.45 Verdana,Tahoma,Geneva,sans-serif;background:var(--bg)}
+header{background:var(--navy);color:#F3EBDB;border-bottom:3px solid #0B0F1F;box-shadow:0 3px 0 #0B0F1F}
+h1{font-family:'MBAP Pixel','Helvetica Neue',Helvetica,Arial,sans-serif;font-style:italic;font-size:22px;letter-spacing:0;color:inherit}
+input,textarea,select{background:var(--cream);color:var(--navy);border:2px solid;border-color:#5C574C #FFFDF6 #FFFDF6 #5C574C;box-shadow:inset 1px 1px 0 rgba(0,0,0,.15)}
+input:focus,textarea:focus,select:focus{outline:2px dotted var(--blue);outline-offset:2px}
+button{font-family:'MBAP Button',Verdana,Tahoma,sans-serif;font-weight:700;font-size:12.5px;text-transform:uppercase;letter-spacing:0;font-kerning:none;background:var(--silver);color:var(--navy);border:2px solid;border-color:#FFFDF6 #5C574C #5C574C #FFFDF6;text-shadow:1px 1px 0 rgba(255,255,255,.7)}
+button:hover{background:var(--silver);color:var(--blue)}
+button:active,button:focus-visible{background:var(--blue);color:#fff;text-shadow:1px 1px 0 rgba(0,0,0,.55);border-color:#0B0F1F #6F6FE8 #6F6FE8 #0B0F1F;outline:none}
+button:disabled{opacity:.45;background:var(--silver);color:var(--navy)}
+button.primary{background:var(--blue);color:#fff;text-shadow:1px 1px 0 rgba(0,0,0,.55);border-color:#6F6FE8 #0B0F1F #0B0F1F #6F6FE8}button.primary:hover{opacity:1;filter:brightness(1.12);color:#fff}
+header button{background:var(--silver)}
+.tabs{background:#C9C3B6;border-bottom:2px solid #0B0F1F}
+.tabs button{background:none;border:0;border-bottom:3px solid transparent;text-shadow:none;font-size:13px}.tabs button:hover,.tabs button:focus-visible{background:none;color:var(--blue)}.tabs button.on{border-bottom-color:var(--blue);color:var(--blue);font-weight:700}
+.agent.sel{background:var(--navy);color:#F3EBDB}
+.msg{background:#fff}.msg.me{background:var(--navy);color:#F3EBDB}
+.item{background:#fff;border:2px solid;border-color:#FFFDF6 #0B0F1F #0B0F1F #FFFDF6;box-shadow:3px 3px 0 #0B0F1F}
+#login{background:var(--navy)}
+#login form{background:var(--silver);padding:22px 22px 18px;border:2px solid;border-color:#FFFDF6 #0B0F1F #0B0F1F #FFFDF6;box-shadow:inset -1px -1px 0 #5C574C,inset 1px 1px 0 #ECE7DA,4px 4px 0 #0B0F1F}
+#login h1{color:var(--navy)}#loginErr{color:#8a1010;font-weight:700;min-height:1em}
 </style>
 </head>
 <body>
 <div id="login"><form onsubmit="return doLogin(event)">
-  <h1>MBAP Agents</h1>
+  <h1>tellus</h1>
   <input id="tok" type="password" placeholder="Password" autocomplete="current-password" required>
   <button class="primary">Sign in</button><div id="loginErr"></div>
 </form></div>
@@ -53,7 +77,7 @@ body.nomenu main{grid-template-columns:1fr}body.nomenu #agents{display:none}body
 <header>
   <button id="menuBtn" aria-controls="agents">Hide menu</button>
   <button id="outBtn" onclick="signOut()">Sign out</button>
-  <h1>MBAP Agents</h1>
+  <h1>tellus</h1>
   <span id="missing"></span>
   <input id="owner" type="email" placeholder="Report email" size="26"><button id="saveOwner">Save</button>
 </header>

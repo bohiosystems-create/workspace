@@ -63,9 +63,9 @@ sets a price: m.b.a.p. code does.</td>
 - Your WhatsApp number and mobile number (these become OWNER_WHATSAPP
   and OWNER_PHONE)
 - Admin access to your Microsoft 365 tenant (Entra and Exchange)
-- Your Porkbun login (the domain is registered there). In this checklist
-  `yourdomain` stands for it: replace it everywhere with your real
-  domain, for example `desk.example.com`.
+- Your Porkbun login (the domain is registered there). The domain is
+  `mbapenergy.com`: the public website is at `https://mbapenergy.com`
+  and the agent's panel (tellus) at `https://mbapenergy.com/tellus1`.
 - A password manager in which to store every secret below
 - Instinct's contact person and the date they will connect
 - A second pair of eyes for the security tests in section 8
@@ -106,10 +106,10 @@ sets a price: m.b.a.p. code does.</td>
 6.  Limit the app to the two mailboxes only (otherwise it can read every
     mailbox). In Exchange Online PowerShell:
 
-        New-DistributionGroup -Name "mbap-app-scope" -Type Security -Members quotes@yourdomain,instinct@yourdomain
-        New-ApplicationAccessPolicy -AppId <client-id> -PolicyScopeGroupId mbap-app-scope@yourdomain -AccessRight RestrictAccess -Description "mbap-server"
-        Test-ApplicationAccessPolicy -Identity quotes@yourdomain -AppId <client-id>     (must say Granted)
-        Test-ApplicationAccessPolicy -Identity you@yourdomain -AppId <client-id>        (must say Denied)
+        New-DistributionGroup -Name "mbap-app-scope" -Type Security -Members quotes@mbapenergy.com,instinct@mbapenergy.com
+        New-ApplicationAccessPolicy -AppId <client-id> -PolicyScopeGroupId mbap-app-scope@mbapenergy.com -AccessRight RestrictAccess -Description "mbap-server"
+        Test-ApplicationAccessPolicy -Identity quotes@mbapenergy.com -AppId <client-id>     (must say Granted)
+        Test-ApplicationAccessPolicy -Identity you@mbapenergy.com -AppId <client-id>        (must say Denied)
 
 7.  Your own account: 2FA on (done), and a passkey or authenticator as
     the second method.
@@ -160,12 +160,13 @@ sets a price: m.b.a.p. code does.</td>
 
 ### 2.5 Cloudflare Turnstile (stops bots on the website form)
 
-1.  Cloudflare dashboard, Turnstile, Add widget for your website domain.
-    Mode: managed.
-2.  Copy the **site key** (goes into the form on your website) and the
-    **secret** (`TURNSTILE_SECRET`).
+1.  Cloudflare dashboard, Turnstile, Add widget, hostname
+    `mbapenergy.com`. Mode: managed.
+2.  Copy the **site key** (it goes into `TURNSTILE_SITEKEY`: the server
+    then puts the widget on the quote form by itself) and the **secret**
+    (`TURNSTILE_SECRET`).
 
-- Site key on the website form; secret stored
+- Site key and secret stored as parameters (section 4)
 
 ### 2.6 Domain (Porkbun), Cloudflare and DNS
 
@@ -232,8 +233,8 @@ move a little; the steps are the same.
     Cloudflare DNS, then click Verify.
 2.  Let Microsoft list the records it needs and add each one in
     Cloudflare by hand (do not use the "sign in to your DNS host"
-    option): MX (`yourdomain-...mail.protection.outlook.com`, priority
-    0), CNAME `autodiscover`, SPF TXT
+    option): MX (`mbapenergy.com-...mail.protection.outlook.com`,
+    priority 0), CNAME `autodiscover`, SPF TXT
     `v=spf1 include:spf.protection.outlook.com -all`.
 3.  Set every mail record to **DNS only** (grey cloud). A proxied
     (orange) mail record breaks mail.
@@ -242,10 +243,10 @@ move a little; the steps are the same.
     `selector2._domainkey`). Add both in Cloudflare (grey cloud), then
     switch DKIM on.
 5.  DMARC: TXT record `_dmarc` with
-    `v=DMARC1; p=none; rua=mailto:dmarc@yourdomain` for week one, then
-    change `p=none` to `p=quarantine`.
-6.  Create the mailboxes `quotes@yourdomain` and `instinct@yourdomain`
-    (section 2.2 uses them).
+    `v=DMARC1; p=none; rua=mailto:dmarc@mbapenergy.com` for week one,
+    then change `p=none` to `p=quarantine`.
+6.  Create the mailboxes `quotes@mbapenergy.com` and
+    `instinct@mbapenergy.com` (section 2.2 uses them).
 7.  Test: send from quotes@ to a Gmail address; "Show original" must say
     SPF, DKIM and DMARC: PASS. Send a reply back and check it arrives.
 
@@ -291,7 +292,7 @@ the UAE. Console menu names move a little; the steps stay the same.
 ### 3.1 Account and its security (do this first, a few days ahead)
 
 1.  Create the AWS account at aws.amazon.com with a company address that
-    is not your personal mailbox (for example `aws-root@yourdomain`,
+    is not your personal mailbox (for example `aws-root@mbapenergy.com`,
     forwarding to you). Account type: business, with the company's
     details. AWS may verify the card and phone.
 2.  **Root user:** Security credentials, assign MFA: the security key
@@ -432,6 +433,10 @@ key is logged in CloudTrail.
     `cd /opt/mbap/mbap-agents && sudo -u mbap npm ci`.
 2.  Run the tests once on the server: `sudo -u mbap npm test`. Every
     line must end with "ok".
+3.  The website is the `site/` folder of the same repository, served by
+    the same program: to change a page, edit it in the repository and
+    run `sudo -u mbap git pull` on the server (no restart needed for the
+    website; restart `mbap` after code changes).
 
 ### 3.8 Secrets and the service
 
@@ -500,41 +505,54 @@ key is logged in CloudTrail.
 1.  Install `cloudflared` from Cloudflare's package repository
     (dash.cloudflare.com, Zero Trust, Networks, Tunnels, Create a tunnel
     shows the exact commands for Debian/Ubuntu).
-2.  Create the tunnel named `mbap`. In its Public Hostname tab add:
-    hostname `desk.yourdomain`, service `HTTP`, URL `127.0.0.1:8787`.
-    Cloudflare creates the DNS record itself.
+2.  Create the tunnel named `mbap`. In its Public Hostname tab add two
+    entries, both service `HTTP`, URL `127.0.0.1:8787`: hostname
+    `mbapenergy.com` (leave the subdomain empty) and hostname
+    `www.mbapenergy.com`. Cloudflare creates the DNS records itself.
+    Then Rules, Redirect Rules: send `www.mbapenergy.com` to
+    `https://mbapenergy.com` (301).
 3.  Install it as a service with the token command the page shows
     (`sudo cloudflared service install <token>`). Status must be
     "Healthy".
-4.  Check: `https://desk.yourdomain` shows a Cloudflare error 502 until
-    the app runs; after section 4 it shows the sign-in page, with a
-    valid certificate.
+4.  Check: `https://mbapenergy.com` shows a Cloudflare error 502 until
+    the app runs; after section 4 it shows the website, with a valid
+    certificate, and `https://mbapenergy.com/tellus1` shows the tellus
+    sign-in.
 
 ### 3.10 Cloudflare Access (login before the panel loads)
 
-Without this, anyone on the internet can reach the password page. With
-it, they must first prove they are you.
+The website on `mbapenergy.com` is public. The agent's panel
+(`/tellus1`) and its data (`/api/...`) are not: without Access, anyone
+could reach the password page. With it, they must first prove they are
+you. The address `/tellus1` is not a secret and is not the protection;
+Access and the password are.
 
-1.  Zero Trust, Access, Applications, Add, Self-hosted. Name "mbap
-    panel". Domain `desk.yourdomain`, path empty (the whole site).
+1.  Zero Trust, Access, Applications, Add, Self-hosted. Name "tellus".
+    Add **two** destinations on `mbapenergy.com`: path `tellus1` (with
+    its wildcard form `tellus1*` if the screen asks) and path `api` with
+    `/*`.
 2.  Policy: Action **Allow**, Include: Emails: your own address only.
     Login method: one-time PIN by email, or Microsoft/Google if you
     prefer. Session length 12 hours.
-3.  Now add a **Bypass** application for each public route (a more
-    specific path wins over the whole-site rule). Each has the same
-    hostname and one path: `webhooks/whatsapp`, `webhooks/twilio`,
-    `api/rfq`, and `api/v1` (with a trailing wildcard if the screen
-    requires). Policy: Action **Bypass**, Include: Everyone. These four
-    have their own checks (signatures, Turnstile, the Instinct key).
+3.  Now add a **Bypass** application for each public route under `/api`
+    and `/webhooks` (a more specific path wins over the wider rule).
+    Each has hostname `mbapenergy.com` and one path: `api/rfq`, `api/v1`
+    (with a trailing wildcard if the screen requires),
+    `webhooks/whatsapp`, `webhooks/twilio`. Policy: Action **Bypass**,
+    Include: Everyone. These routes have their own checks (signatures,
+    Turnstile, the Instinct key). The website itself (every other path)
+    has no Access rule.
 4.  If Instinct has fixed IP addresses: in Cloudflare, Security, WAF,
     add a custom rule "URI path starts with /api/v1 and source IP not in
     \[their addresses\]: Block".
 5.  Do **not** bypass `/api/cron/tick`. The server runs its own tick
     every 30 seconds, so you do not need an external cron.
 
-- Tunnel healthy; Access protects everything except the four paths
-- A private browser window asks for your email code before showing the
-  panel
+- Tunnel healthy; the website opens for anyone
+- A private browser window on `https://mbapenergy.com/tellus1` asks for
+  your email code before showing the sign-in
+- The quote form still works from a private window (the bypass for
+  `/api/rfq`)
 
 ### 3.11 Backups
 
@@ -575,21 +593,22 @@ it, they must first prove they are you.
     `/mbap/OPENROUTER_API_KEY`), tier Standard, type **SecureString**,
     KMS key `alias/mbap`, the value pasted in. `.env.example` explains
     each one.
-    | Variable                                                                      | Value                                                                  |
-    |-------------------------------------------------------------------------------|------------------------------------------------------------------------|
-    | MBAP_PASSWORD_HASH                                                            | the line from step 1                                                   |
-    | MBAP_API_TOKEN                                                                | 32+ random characters; opens only `POST /api/cron/tick`                |
-    | HOST, TRUST_PROXY, PORT                                                       | `127.0.0.1`, `1` (Cloudflare supplies the real client address), `8787` |
-    | PUBLIC_URL                                                                    | https://desk.yourdomain (no trailing slash)                            |
-    | MBAP_DATA_DIR                                                                 | /var/lib/mbap                                                          |
-    | OWNER_NAME, REPORT_TO                                                         | your name, your email                                                  |
-    | OWNER_WHATSAPP, OWNER_PHONE                                                   | your number with country code, for example +9665...                    |
-    | OPENROUTER_API_KEY (or ANTHROPIC_API_KEY with LLM_PROVIDER=anthropic)         | from 2.1                                                               |
-    | MS_TENANT_ID, MS_CLIENT_ID, MS_CLIENT_SECRET, MAIL_SENDER, QUOTE_MAILBOX      | from 2.2 (MAIL_SENDER and QUOTE_MAILBOX: quotes@)                      |
-    | WHATSAPP_TOKEN, WHATSAPP_PHONE_ID, WHATSAPP_APP_SECRET, WHATSAPP_VERIFY_TOKEN | from 2.3                                                               |
-    | TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_NUMBER                          | from 2.4                                                               |
-    | TURNSTILE_SECRET, RFQ_ALLOWED_ORIGIN, RFQ_FORM_KEY                            | from 2.5; your website's address; a random key your form also sends    |
-    | INSTINCT_API_KEY, INSTINCT_MAILBOX                                            | from 2.7; instinct@ mailbox                                            |
+    | Variable                                                                      | Value                                                                                                                                                                                                                                        |
+    |-------------------------------------------------------------------------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+    | MBAP_PASSWORD_HASH                                                            | the line from step 1                                                                                                                                                                                                                         |
+    | MBAP_API_TOKEN                                                                | 32+ random characters; opens only `POST /api/cron/tick`                                                                                                                                                                                      |
+    | HOST, TRUST_PROXY, PORT                                                       | `127.0.0.1`, `1` (Cloudflare supplies the real client address), `8787`                                                                                                                                                                       |
+    | PUBLIC_URL                                                                    | https://mbapenergy.com (no trailing slash)                                                                                                                                                                                                   |
+    | MBAP_DATA_DIR                                                                 | /var/lib/mbap                                                                                                                                                                                                                                |
+    | OWNER_NAME, REPORT_TO                                                         | your name, your email                                                                                                                                                                                                                        |
+    | OWNER_WHATSAPP, OWNER_PHONE                                                   | your number with country code, for example +9665...                                                                                                                                                                                          |
+    | OPENROUTER_API_KEY (or ANTHROPIC_API_KEY with LLM_PROVIDER=anthropic)         | from 2.1                                                                                                                                                                                                                                     |
+    | MS_TENANT_ID, MS_CLIENT_ID, MS_CLIENT_SECRET, MAIL_SENDER, QUOTE_MAILBOX      | from 2.2 (MAIL_SENDER and QUOTE_MAILBOX: quotes@)                                                                                                                                                                                            |
+    | WHATSAPP_TOKEN, WHATSAPP_PHONE_ID, WHATSAPP_APP_SECRET, WHATSAPP_VERIFY_TOKEN | from 2.3                                                                                                                                                                                                                                     |
+    | TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_NUMBER                          | from 2.4                                                                                                                                                                                                                                     |
+    | TURNSTILE_SECRET, TURNSTILE_SITEKEY                                           | from 2.5                                                                                                                                                                                                                                     |
+    | RFQ_ALLOWED_ORIGIN, RFQ_FORM_KEY                                              | **leave both unset**: the form is served by this same server, so no cross-site permission and no shared key are needed (a key in a public web page would not be a secret). The honeypot, Turnstile and the 5 per hour limit protect the form |
+    | INSTINCT_API_KEY, INSTINCT_MAILBOX                                            | from 2.7; instinct@ mailbox                                                                                                                                                                                                                  |
 
 3.  Start: `sudo systemctl enable --now mbap-env mbap`, then
     `journalctl -u mbap -f`. Expected: "MBAP control panel on :8787" and
@@ -606,10 +625,11 @@ it, they must first prove they are you.
 
 ## 5. First sign-in and panel settings
 
-1.  Open https://desk.yourdomain. Cloudflare Access first asks for your
-    email and a code; then the panel asks for the password. A wrong
-    password shows "wrong password"; ten wrong tries lock that address
-    for 15 minutes.
+1.  Open https://mbapenergy.com/tellus1 (also reachable from "Log in" in
+    the footer of the website). Cloudflare Access first asks for your
+    email and a code; then the panel asks for the password. You then see
+    "tellus". A wrong password shows "wrong password"; ten wrong tries
+    lock that address for 15 minutes.
 2.  Top bar: the line "Not connected" must list nothing except what you
     have not set up yet.
 3.  Press **Sign out**, then reload: you are asked for the password
@@ -637,16 +657,17 @@ it, they must first prove they are you.
 ## 6. Connect the webhooks
 
 1.  **Meta:** WhatsApp, Configuration, Webhook: Callback URL
-    `https://desk.yourdomain/webhooks/whatsapp`, verify token = your
+    `https://mbapenergy.com/webhooks/whatsapp`, verify token = your
     `WHATSAPP_VERIFY_TOKEN`. Click Verify: it must succeed. Subscribe to
     the `messages` field.
 2.  **Twilio:** the number's Messaging configuration, "A message comes
-    in": Webhook, POST, `https://desk.yourdomain/webhooks/twilio`.
-3.  **Website form:** the form posts to
-    `https://desk.yourdomain/api/rfq` with fields email, airport,
-    quantity, unit, uplift_date, aircraft, company, name, phone,
-    message, the Turnstile response, the key (`x-rfq-key`) and a hidden
-    empty field named "website".
+    in": Webhook, POST, `https://mbapenergy.com/webhooks/twilio`.
+3.  **Website form:** nothing to connect. The quote page
+    (`https://mbapenergy.com/quote`) posts to `/api/rfq` on the same
+    server with the operator, plane type, location, dates, contact,
+    optional quantity, itinerary, the Turnstile response and a hidden
+    empty field named "website". If sending fails, the visitor's email
+    app opens with the same details.
 4.  **No external cron needed:** the server runs its own tick every 30
     seconds. Optional extra: a monitor (for example a free uptime
     service) that checks that the sign-in page answers, and alerts you
@@ -702,9 +723,10 @@ the box.
 
 ### 7.4 Website form
 
-1.  Submit the form with valid data: success answer; acknowledgement
-    goes to the email given; message on /api/v1/inbound with the text
-    "Request received through the website form".
+1.  On `https://mbapenergy.com/quote`, submit the form with valid data:
+    the page says "Thank you"; acknowledgement goes to the email given;
+    message on /api/v1/inbound with the text "Request received through
+    the website form".
 2.  Submit with the hidden "website" field filled: rejected.
 3.  Submit with a bad Turnstile token: rejected.
 4.  Submit 6 times from one address within an hour: the 6th is refused.
@@ -737,9 +759,11 @@ the box.
   the copy: it reports the break
 - Run `curl -m 5 http://PUBLIC-IP:8787` and `nmap -Pn PUBLIC-IP` from
   your laptop: nothing answers on any port, SSH included
-- Open the panel address in a private window: you hit the Cloudflare
-  Access email-code screen before any panel page; a different email
-  address is refused
+- Open `https://mbapenergy.com/tellus1` in a private window: you hit the
+  Cloudflare Access email-code screen before any panel page; a different
+  email address is refused. Open `https://mbapenergy.com` and the quote
+  page: they load for anyone, and a mistyped address shows "Page not
+  found"
 - Reboot the server (EC2, Instance state, Reboot): within a few minutes
   the panel returns on its own, with your data, and you typed nothing
 - Remove the server role's right to read secrets for a moment (detach
@@ -797,12 +821,12 @@ the box.
 Use curl first yourself, then ask Instinct to repeat each step. `KEY` is
 the Instinct key.
 
-    curl -H "Authorization: Bearer $KEY" "https://desk.yourdomain/api/v1/inbound?since=2026-01-01T00:00:00Z"
-    curl -H "Authorization: Bearer $KEY" "https://desk.yourdomain/api/v1/quotes"
-    curl -H "Authorization: Bearer $KEY" "https://desk.yourdomain/api/v1/messages"
+    curl -H "Authorization: Bearer $KEY" "https://mbapenergy.com/api/v1/inbound?since=2026-01-01T00:00:00Z"
+    curl -H "Authorization: Bearer $KEY" "https://mbapenergy.com/api/v1/quotes"
+    curl -H "Authorization: Bearer $KEY" "https://mbapenergy.com/api/v1/messages"
     curl -X POST -H "Authorization: Bearer $KEY" -H "content-type: application/json" \
       -d '{"type":"request_quote","externalRef":"T-1","contact":{"email":"t@client.example"},"airport":"HKJK","litres":12000,"upliftDate":"2026-12-20"}' \
-      https://desk.yourdomain/api/v1/events
+      https://mbapenergy.com/api/v1/events
 
 - No key or a wrong key: 401. Key switched off (empty): 404
 - `since=nonsense`: 400

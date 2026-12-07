@@ -1,7 +1,7 @@
 import { audit } from "./core/audit.js";
 import { passwordMode, verifyPassword, startSession, readSession, endSession, sessionCookie, clearCookie, csrfOk } from "./core/panelAuth.js";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { readFileSync } from "node:fs";
+import { readFileSync, existsSync, statSync } from "node:fs";
 import { timingSafeEqual } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
@@ -66,14 +66,31 @@ function authed(req: IncomingMessage, path = ""): boolean {
   return req.method === "GET" || req.method === "HEAD" || csrfOk(String(req.headers["x-mbap-csrf"] ?? ""), s.csrf);
 }
 
+const SITE = join(here, "..", "site"), MIME: Record<string, string> = { ".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".svg": "image/svg+xml", ".woff2": "font/woff2", ".ico": "image/x-icon", ".txt": "text/plain; charset=utf-8" };
+/** The public site allows what its pages use: Google Fonts, and Cloudflare Turnstile on the quote form. Everything else stays 'self'. */
+const SITE_CSP = "default-src 'self'; script-src 'self' 'unsafe-inline' https://challenges.cloudflare.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; frame-src https://challenges.cloudflare.com; frame-ancestors 'none'; base-uri 'none'; form-action 'self' mailto:";
+function sitePage(path: string): { headers: Record<string, string>; body: Buffer | string } | null {
+  let rel: string; try { rel = decodeURIComponent(path); } catch { return null; }
+  if (rel.includes("\0") || rel.includes("..") || rel.includes("\\")) return null;
+  if (rel === "/") rel = "/index.html"; else if (!/\.[a-z0-9]+$/i.test(rel)) rel += ".html"; // /quote -> quote.html
+  const file = join(SITE, rel); if (!file.startsWith(SITE + "/") || /\.md$/i.test(file) || !existsSync(file) || !statSync(file).isFile()) return null;
+  const ext = file.slice(file.lastIndexOf(".")).toLowerCase(), type = MIME[ext]; if (!type) return null;
+  let body: Buffer | string = readFileSync(file);
+  if (ext === ".html" && body.toString().includes("<!--TURNSTILE-->")) { const k = (process.env.TURNSTILE_SITEKEY ?? "").replace(/[^\w-]/g, ""); body = body.toString().replace("<!--TURNSTILE-->", k ? `<div class="cf-turnstile" data-sitekey="${k}"></div><script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>` : ""); }
+  return { headers: { "content-type": type, "content-security-policy": SITE_CSP, "cache-control": ext === ".html" ? "no-cache" : "public, max-age=86400" }, body };
+}
+
 createServer(async (req, res) => {
   for (const [k, v] of Object.entries(SEC_HEADERS)) res.setHeader(k, v);
   try {
     const url = new URL(req.url ?? "/", "http://x");
     const path = url.pathname;
-    if (req.method === "GET" && (path === "/" || path === "/index.html")) {
-      res.writeHead(200, { "content-type": "text/html; charset=utf-8" }); return res.end(readFileSync(join(here, "..", "ui", "index.html")));
+    // The agent's control panel ("tellus"): its own address. It still needs the password (and Cloudflare Access in front of it).
+    if (req.method === "GET" && (path === "/tellus1" || path === "/tellus1/")) {
+      res.writeHead(200, { "content-type": "text/html; charset=utf-8", "x-robots-tag": "noindex, nofollow" }); return res.end(readFileSync(join(here, "..", "ui", "index.html")));
     }
+    // The public website (site/): static files, no secrets in them.
+    if ((req.method === "GET" || req.method === "HEAD") && !path.startsWith("/api/") && !path.startsWith("/webhooks/")) { const f = sitePage(path); if (f) { res.writeHead(200, f.headers); return res.end(req.method === "HEAD" ? undefined : f.body); } }
     // Meta WhatsApp webhook: public URL, but every POST must carry a valid HMAC signature.
     if (path === "/webhooks/whatsapp") {
       if (req.method === "GET") { const c = verifyHandshake(url.searchParams); res.writeHead(c ? 200 : 403, { "content-type": "text/plain" }); return res.end(c ?? "forbidden"); }
@@ -112,6 +129,7 @@ createServer(async (req, res) => {
     }
     if (path === "/api/session" && req.method === "GET") { const s = readSession(req.headers.cookie); return passwordMode() && s ? json(res, 200, { ok: true, csrf: s.csrf }) : json(res, 401, { error: "signed out", passwordMode: passwordMode() }); }
     if (path === "/api/logout" && req.method === "POST") { const s = readSession(req.headers.cookie); if (s && csrfOk(String(req.headers["x-mbap-csrf"] ?? ""), s.csrf)) { endSession(req.headers.cookie); audit({ type: "panel_logout", ip: ipOf(req) }); } res.setHeader("set-cookie", clearCookie(isHttps(req))); return json(res, 200, { ok: true }); }
+    if (!path.startsWith("/api/")) { res.writeHead(404, { "content-type": "text/html; charset=utf-8" }); return res.end("<!doctype html><meta charset=utf-8><title>Not found</title><p style=\"font:16px Verdana,sans-serif;padding:40px\">Page not found. <a href=\"/\">Back to m.b.a.p.</a></p>"); } // a mistyped address on the public site is not a failed panel login
     { const ip = ipOf(req); if (lockedOut(ip)) { audit({ type: "panel_locked_out", ip }); return json(res, 429, { error: "too many failed attempts: try again in 15 minutes" }); } if (!authed(req, path)) { noteFail(ip); audit({ type: "panel_login_failed", ip, path }); } }
     if (!authed(req, path)) return json(res, 401, { error: passwordMode() || process.env.MBAP_API_TOKEN ? "unauthorized" : "set MBAP_PASSWORD_HASH (npm run set-password) to enable the panel" });
 

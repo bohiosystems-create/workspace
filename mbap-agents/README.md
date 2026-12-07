@@ -10,6 +10,10 @@ Dubai, AI-operated Jet A-1 marketer for charter, cargo, NGO and mining clients i
 
 Everything else (prospecting, supplier search and negotiation, finance and P&L, marketing, travel, IT costs, customer care, price-list mailing) is Instinct's job and is not in this repository.
 
+## Website and the agent's panel
+
+`site/` is the public website (static HTML, CSS and fonts; the design for mbapenergy.com), served by this same server at `/`. The quote page `/quote` posts to `/api/rfq` (the same intake as before: honeypot, Turnstile if `TURNSTILE_SECRET` and `TURNSTILE_SITEKEY` are set, 5 requests per address per hour); if that fails the visitor's mail app opens. The footer has a small "Log in" link to **`/tellus1`**, the agent's control panel (tellus), which has its own password and sits behind Cloudflare Access. Unknown addresses answer "Page not found" and never count as failed panel logins. Edit the site in `site/`; `site/README.md` describes its design.
+
 ## Run
 
 `npm install`, `cp .env.example .env`, `npm run set-password`, then `npm run serve`. `npm test` runs the whole suite against mocks. See `CHECKLIST.md` for the step-by-step setup and test.
