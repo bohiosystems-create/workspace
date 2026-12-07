@@ -1,12 +1,13 @@
-# m.b.a.p.: detailed set-up and test checklist (Hetzner)
+# m.b.a.p.: detailed set-up and test checklist (AWS, UAE region)
 
-For the set-up where Instinct is the sales agent, the server is a
-Hetzner Cloud VM, and Cloudflare Tunnel and Access sit in front of it.
-Do the sections in order. Tick a box only after you saw the result
-yourself. Everything has been tested against mocks only, so every live
-step is the first real test: take it slowly in week one. Secrets (keys,
-tokens, passwords) go into the server through a secure link or directly
-on the server, never into chat or email.
+For the set-up where Instinct is the sales agent, the server is one AWS
+EC2 machine in the UAE region (me-central-1) with no open ports, managed
+through AWS Systems Manager, and Cloudflare Tunnel and Access sit in
+front of it. Do the sections in order. Tick a box only after you saw the
+result yourself. Everything has been tested against mocks only, so every
+live step is the first real test: take it slowly in week one. Secrets
+(keys, tokens, passwords) go into the server through a secure link or
+directly on the server, never into chat or email.
 
 ## 0. What runs where
 
@@ -55,8 +56,10 @@ sets a price: m.b.a.p. code does.</td>
 
 ## 1. Before you start: have these ready
 
-- A credit card for: model account, Twilio, Meta (if it asks), the
-  server (the domain is already paid at Porkbun)
+- A credit card for: model account, Twilio, Meta (if it asks), AWS (the
+  domain is already paid at Porkbun)
+- A hardware security key (YubiKey or similar, two if you can) or an
+  authenticator app, for the AWS root login
 - Your WhatsApp number and mobile number (these become OWNER_WHATSAPP
   and OWNER_PHONE)
 - Admin access to your Microsoft 365 tenant (Entra and Exchange)
@@ -276,129 +279,221 @@ panel and webhooks need this domain.
 
 - Key generated and stored; handed over securely
 
-## 3. Build the server (Hetzner Cloud)
+## 3. Build the server (AWS, UAE)
 
-### 3.1 Account
+Why this shape: the disk is encrypted with a key held in AWS KMS, so a
+reboot or a hardware failure recovers on its own without you typing a
+passphrase; there is no SSH and no open port at all (you get a shell
+through Systems Manager, with your AWS login and MFA); secrets live in
+Parameter Store, not in a file; backups are encrypted snapshots kept in
+the UAE. Console menu names move a little; the steps stay the same.
 
-1.  Sign up at hetzner.com (Cloud). Use a company email and 2FA. New
-    accounts are often asked for ID or a payment check before they can
-    order, so do this several days ahead.
-2.  Create a Project named "mbap". Everything below lives in it.
-3.  Security, SSH keys: on your laptop run `ssh-keygen -t ed25519`, then
-    paste the content of the **.pub** file as a new key. Keep the
-    private key and its passphrase in the password manager.
+### 3.1 Account and its security (do this first, a few days ahead)
 
-### 3.2 Create the server
+1.  Create the AWS account at aws.amazon.com with a company address that
+    is not your personal mailbox (for example `aws-root@yourdomain`,
+    forwarding to you). Account type: business, with the company's
+    details. AWS may verify the card and phone.
+2.  **Root user:** Security credentials, assign MFA: the security key
+    (register both if you have two) or an authenticator app. Store the
+    root password and recovery details offline. After this section you
+    never sign in as root again.
+3.  **Turn on the UAE region:** account menu (top right), Account, AWS
+    Regions, Middle East (UAE) `me-central-1`, Enable. It takes a few
+    minutes. Then choose it in the region selector (top right) for every
+    step below.
+4.  **Your everyday login:** IAM Identity Center, Enable (choose the UAE
+    region if offered). Users, Add user (you), with MFA required
+    (Settings, Authentication, MFA: every sign-in). Permission sets,
+    create `AdministratorAccess` (predefined), assign it to your user on
+    this account. Bookmark the "AWS access portal" URL it shows and use
+    that from now on.
+5.  **Billing safety:** Billing and Cost Management, Budgets, Create
+    budget, monthly cost budget USD 40 with email alerts at 50, 80 and
+    100 percent. Cost Anomaly Detection: create a monitor with email
+    alerts. Billing preferences: turn on PDF invoices by email.
+6.  **Record of every change:** CloudTrail, Create trail `mbap-trail`,
+    management events, new S3 bucket, log file validation ON. (Event
+    history keeps 90 days for free anyway; the trail keeps them longer
+    for cents a month.)
+7.  Optional, a few USD a month: GuardDuty, Enable (watches for stolen
+    credentials and odd traffic; 30-day free trial).
 
-1.  Add Server. Location: **Falkenstein or Helsinki** (Hetzner has no
-    Gulf region: your data will sit in Europe; see section 13).
-2.  Image: **Ubuntu 24.04**. Type: shared vCPU, **2 vCPU and 4 GB
-    memory** (the CX22 class, or the nearest current equivalent: names
-    change).
-3.  Networking: public IPv4 and IPv6 on. Do not add a floating IP.
-4.  SSH key: select yours. No password login.
-5.  **Backups: ON** (about 20 percent extra; seven daily copies kept by
-    Hetzner).
-6.  Name it `mbap-1` and create it. Copy its IPv4 address.
+- Root has MFA and is not used day to day
+- UAE region enabled
+- You sign in through the access portal with MFA
+- Budget USD 40 with alerts; anomaly detection on; CloudTrail trail on
 
-### 3.3 Hetzner firewall
+### 3.2 Encryption key and the server's permissions
 
-1.  Firewalls, Create: **Inbound** rule only: TCP 22 from **your own IP
-    address** (if your IP changes, edit the rule). Nothing else inbound:
-    not 80, not 443, not 8787. The tunnel is outbound-only, so no web
-    port is needed. Outbound: allow all.
-2.  Apply the firewall to `mbap-1`.
+1.  KMS, Customer managed keys, Create key: symmetric, encrypt and
+    decrypt, alias `mbap`. Key administrators and users: your Identity
+    Center role. Automatic yearly rotation: ON.
 
-- Server running; firewall applied with only port 22 from your IP
-- From another network, `ssh` is refused; from yours it works
+2.  EC2, Settings (left menu, under "Account attributes", "Data
+    protection and security"), **EBS encryption: always encrypt new
+    volumes**, default key `alias/mbap`.
+
+3.  IAM, Roles, Create role: trusted entity "AWS service", use case EC2.
+    Attach the AWS policy `AmazonSSMManagedInstanceCore`. Name it
+    `mbap-server`.
+
+4.  Same role, Add permissions, Create inline policy (JSON), name
+    `mbap-secrets`. Replace `ACCOUNT` with your 12-digit account number
+    and `KEY-ID` with the key's ID from step 1:
+
+        {"Version":"2012-10-17","Statement":[
+         {"Effect":"Allow","Action":["ssm:GetParametersByPath","ssm:GetParameters"],
+          "Resource":"arn:aws:ssm:me-central-1:ACCOUNT:parameter/mbap/*"},
+         {"Effect":"Allow","Action":"kms:Decrypt",
+          "Resource":"arn:aws:kms:me-central-1:ACCOUNT:key/KEY-ID"}]}
+
+    The server can read its own secrets and nothing else in the account.
+
+- Key `alias/mbap` created, rotation on
+- EBS encryption by default on, with that key
+- Role `mbap-server` has the two policies
+
+### 3.3 Create the server
+
+1.  EC2, Security Groups, Create: name `mbap-sg`, default VPC, **no
+    inbound rules at all**, outbound: all (it must reach Cloudflare,
+    Microsoft, Meta, Twilio, OpenRouter and Instinct).
+2.  EC2, Launch instance: name `mbap-1`.
+    - Image: **Ubuntu Server 24.04 LTS, 64-bit (Arm)**.
+    - Type: **t4g.small** (2 vCPU, 2 GB).
+    - Key pair: **Proceed without a key pair** (there is no SSH).
+    - Network: default VPC, auto-assign public IP **enabled** (outbound
+      only: nothing can come in, the security group has no inbound
+      rule), security group `mbap-sg`.
+    - Storage: 20 GB **gp3**, Encrypted with `alias/mbap`, delete on
+      termination: **No**.
+    - Advanced details: IAM instance profile `mbap-server`; Metadata
+      version **V2 only (token required)**; Termination protection
+      **Enable**; Stop protection **Enable**.
+3.  Launch. After about two minutes: Systems Manager, Fleet Manager
+    shows `mbap-1` as Online. (The SSM agent is already in the Ubuntu
+    image.)
+4.  Automatic recovery: EC2, the instance, Actions, Instance settings,
+    Change auto-recovery behavior: **Default (on)**. CloudWatch, Alarms,
+    Create alarm on `StatusCheckFailed_System` for `mbap-1`, action
+    "Recover this instance" and an email notification (new SNS topic to
+    your address; confirm the email).
+
+- Instance online in Fleet Manager
+- Security group has zero inbound rules
+- Disk encrypted with `alias/mbap`; IMDSv2 only; termination and stop
+  protection on
+- Recovery alarm created and its email confirmed
 
 ### 3.4 First login and basic hardening
 
-1.  `ssh root@SERVER-IP`, then create the service user and give it your
-    key:
+1.  EC2, the instance, Connect, **Session Manager**, Connect. A shell
+    opens in the browser as `ssm-user` (it has sudo). This is the only
+    way in.
 
-        adduser --disabled-password --gecos "" mbap
-        mkdir -p /home/mbap/.ssh && cp /root/.ssh/authorized_keys /home/mbap/.ssh/ && chown -R mbap:mbap /home/mbap/.ssh
-        adduser --disabled-password --gecos "" admin && usermod -aG sudo admin
-        mkdir -p /home/admin/.ssh && cp /root/.ssh/authorized_keys /home/admin/.ssh/ && chown -R admin:admin /home/admin/.ssh
-        echo "admin ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/admin
+2.  Systems Manager, Session Manager, Preferences, Edit: KMS encryption
+    ON with `alias/mbap`; idle timeout 20 minutes. (Optional: send
+    session logs to CloudWatch Logs.)
 
-2.  Turn off root and password login: in
-    `/etc/ssh/sshd_config.d/hardening.conf` put `PermitRootLogin no` and
-    `PasswordAuthentication no`, then `systemctl restart ssh`. **Before
-    closing this window**, open a second terminal and check
-    `ssh admin@SERVER-IP` works.
+3.  In the session:
 
-3.  Automatic security updates:
-    `apt update && apt install -y unattended-upgrades fail2ban`, then
-    `dpkg-reconfigure -plow unattended-upgrades`.
+        sudo adduser --system --group --home /opt/mbap mbap
+        sudo systemctl disable --now ssh.socket ssh.service     (no SSH at all)
+        sudo apt update && sudo apt -y upgrade && sudo apt install -y unattended-upgrades
+        sudo dpkg-reconfigure -plow unattended-upgrades          (answer Yes)
+        sudo timedatectl set-timezone UTC
 
-4.  Time: `timedatectl set-timezone UTC` (the app converts to the
-    airport's and your local time itself).
+- Session Manager works; sessions encrypted
+- SSH disabled; automatic security updates on
 
 ### 3.5 Software
 
-    sudo apt install -y git poppler-utils curl cryptsetup rclone
+    sudo apt install -y git poppler-utils curl jq
     curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash - && sudo apt install -y nodejs
-    node -v          (must say v22)        pdftotext -v          (must print a version)
+    sudo snap install aws-cli --classic
+    node -v          (must say v22)        pdftotext -v        aws --version
 
-### 3.6 Encrypted data volume
+### 3.6 Where the data lives
 
-Hetzner does not encrypt a server's own disk for you. Keep all business
-data on a separate encrypted volume so a stolen snapshot or backup of
-the server alone shows nothing.
+    sudo mkdir -p /var/lib/mbap && sudo chown mbap:mbap /var/lib/mbap && sudo chmod 700 /var/lib/mbap
 
-1.  In Hetzner: Volumes, Create, 10 GB, same location, attach to
-    `mbap-1`, choose "manual mount". Note its device path (for example
-    `/dev/sdb`).
-
-2.  On the server (replace the device):
-
-        sudo cryptsetup luksFormat /dev/sdb          (choose a long passphrase; store it in the password manager)
-        sudo cryptsetup open /dev/sdb mbapdata
-        sudo mkfs.ext4 /dev/mapper/mbapdata
-        sudo mkdir -p /var/lib/mbap && sudo mount /dev/mapper/mbapdata /var/lib/mbap
-        sudo chown mbap:mbap /var/lib/mbap && sudo chmod 700 /var/lib/mbap
-
-3.  After every reboot the volume is locked until you open and mount it
-    again (the two `cryptsetup open` and `mount` lines, then
-    `sudo systemctl start mbap`). This is deliberate. Write the three
-    lines in the runbook, and accept that a reboot needs you.
-
-- Volume encrypted and mounted at /var/lib/mbap
-- Passphrase in the password manager (lose it and the data is gone)
+The whole disk is already encrypted by AWS with your key (3.2), so there
+is no separate volume and no passphrase: after a reboot or a recovery
+the server starts on its own. Someone with a copy of the disk or a
+snapshot sees nothing without access to the key, and every use of the
+key is logged in CloudTrail.
 
 ### 3.7 The code
 
-1.  As user `mbap`:
-    `sudo mkdir -p /opt/mbap && sudo chown mbap /opt/mbap`, then
-    `git clone` the repository into `/opt/mbap` and
-    `cd /opt/mbap/mbap-agents && npm ci`.
-2.  Run the tests once on the server: `npm test`. Every line must end
-    with "ok".
+1.  `sudo -u mbap git clone <repository> /opt/mbap/mbap-agents` (for a
+    private repository use a read-only deploy key or token, created for
+    this server only), then
+    `cd /opt/mbap/mbap-agents && sudo -u mbap npm ci`.
+2.  Run the tests once on the server: `sudo -u mbap npm test`. Every
+    line must end with "ok".
 
-### 3.8 Service
+### 3.8 Secrets and the service
 
-Create `/etc/systemd/system/mbap.service`:
+1.  Secrets go into **Parameter Store**, not a file: section 4 lists
+    them. Each one is a parameter named `/mbap/NAME`, type SecureString,
+    KMS key `alias/mbap`, entered in the console (never in chat, email
+    or the shell history).
 
-    [Unit]
-    Description=mbap
-    After=network.target
-    ConditionPathIsMountPoint=/var/lib/mbap
-    [Service]
-    User=mbap
-    WorkingDirectory=/opt/mbap/mbap-agents
-    EnvironmentFile=/etc/mbap.env
-    ExecStart=/usr/bin/npm run serve
-    Restart=always
-    RestartSec=5
-    NoNewPrivileges=true
-    ProtectSystem=full
-    [Install]
-    WantedBy=multi-user.target
+2.  Create `/usr/local/bin/mbap-env` (it reads the parameters at
+    start-up into memory-only storage that disappears on reboot):
 
-Do not start it yet: section 4 creates `/etc/mbap.env`. Run it as **one
-instance only**: sessions and the audit chain live in this one process.
+        #!/bin/sh
+        set -eu
+        umask 077; mkdir -p /run/mbap; rm -f /run/mbap/mbap.env
+        /snap/bin/aws ssm get-parameters-by-path --region me-central-1 --path /mbap/ --with-decryption \
+          --query 'Parameters[*].[Name,Value]' --output json > /run/mbap/raw.json
+        jq -r '.[] | "\(.[0] | sub("^/mbap/";""))=\(.[1])"' /run/mbap/raw.json > /run/mbap/env.tmp
+        rm -f /run/mbap/raw.json
+        grep -q '^MBAP_PASSWORD_HASH=' /run/mbap/env.tmp
+        mv /run/mbap/env.tmp /run/mbap/mbap.env
+
+    then `sudo chmod 700 /usr/local/bin/mbap-env`. If AWS refuses or a
+    secret is missing, the script stops, and the app does not start
+    without its secrets. Secret values must not contain double quotes or
+    line breaks.
+
+3.  Create `/etc/systemd/system/mbap-env.service`:
+
+        [Unit]
+        Description=mbap secrets from Parameter Store
+        After=network-online.target
+        Wants=network-online.target
+        [Service]
+        Type=oneshot
+        RemainAfterExit=yes
+        ExecStart=/usr/local/bin/mbap-env
+        Restart=on-failure
+        RestartSec=10
+
+4.  Create `/etc/systemd/system/mbap.service`:
+
+        [Unit]
+        Description=mbap
+        Requires=mbap-env.service
+        After=mbap-env.service
+        [Service]
+        User=mbap
+        WorkingDirectory=/opt/mbap/mbap-agents
+        EnvironmentFile=/run/mbap/mbap.env
+        ExecStart=/usr/bin/npm run serve
+        Restart=always
+        RestartSec=5
+        NoNewPrivileges=true
+        ProtectSystem=full
+        ReadWritePaths=/var/lib/mbap
+        [Install]
+        WantedBy=multi-user.target
+
+    Do not start it yet: section 4 fills Parameter Store. Run it as
+    **one instance only**: sessions and the audit chain live in this one
+    process. After changing a secret:
+    `sudo systemctl restart mbap-env mbap`.
 
 ### 3.9 Cloudflare Tunnel (the only way in)
 
@@ -443,24 +538,27 @@ it, they must first prove they are you.
 
 ### 3.11 Backups
 
-1.  Hetzner backups (switched on in 3.2) copy the server disk. They do
-    not contain the encrypted data in readable form, but treat them as a
-    second copy only.
-2.  Off-site copy, a different company: create a Backblaze B2 bucket
-    (private) and an application key limited to that bucket. On the
-    server configure `rclone` with an encrypted remote (type `crypt` on
-    top of the bucket) so Backblaze only holds encrypted files.
-3.  Nightly job (`/etc/cron.d/mbap-backup`):
-    `0 2 * * * mbap rclone copy /var/lib/mbap mbapbackup:daily/$(date +\%F)`.
-    Keep 30 days (a bucket lifecycle rule).
-4.  Once a month, restore the latest copy on a spare machine (section
+1.  AWS Backup, Backup vaults, Create: `mbap-vault`, encryption key
+    `alias/mbap`.
+2.  Backup plans, Create: rule "daily" at 02:00 UTC, keep 35 days; rule
+    "monthly" on the 1st, keep 12 months; vault `mbap-vault`. Assign
+    resources: the instance `mbap-1` (by ID). The snapshots are
+    encrypted and stay in the UAE region.
+3.  Optional: in the same rules, "copy to another region" (for example
+    Bahrain, `me-south-1`, after enabling it) protects against losing
+    the UAE region; it also means a copy of client data leaves the UAE.
+    Decide against what you have told clients.
+4.  Optional, stronger: Vault lock (compliance mode, minimum 7 days) so
+    not even an admin login can delete recent backups. Once locked it
+    cannot be undone: try governance mode first.
+5.  Once a month, restore the latest backup to a test instance (section
     8).
 
-- Node 22 and pdftotext present
+- Node 22, pdftotext and the AWS CLI present
 - npm test: all ok on the server
-- Backup job ran once and an encrypted file is in the bucket
-- Port 8787 and every other port is NOT reachable from outside (test
-  from your laptop: `nmap SERVER-IP` shows only what you allowed)
+- The first daily backup shows "Completed" in AWS Backup
+- Nothing answers from outside: the instance has no inbound rule (from
+  your laptop, `nmap -Pn PUBLIC-IP` shows every port filtered)
 
 ## 4. Configuration
 
@@ -472,8 +570,11 @@ it, they must first prove they are you.
     Copy the line it prints (`MBAP_PASSWORD_HASH=...`). The password
     itself is stored nowhere: keep it in the password manager.
 
-2.  Create `/etc/mbap.env` (as admin with sudo) (`sudo chmod 600`, owner
-    root) from `.env.example` and fill in:
+2.  Systems Manager, Parameter Store, Create parameter, once per line
+    below: name `/mbap/` plus the variable (for example
+    `/mbap/OPENROUTER_API_KEY`), tier Standard, type **SecureString**,
+    KMS key `alias/mbap`, the value pasted in. `.env.example` explains
+    each one.
     | Variable                                                                      | Value                                                                  |
     |-------------------------------------------------------------------------------|------------------------------------------------------------------------|
     | MBAP_PASSWORD_HASH                                                            | the line from step 1                                                   |
@@ -490,17 +591,17 @@ it, they must first prove they are you.
     | TURNSTILE_SECRET, RFQ_ALLOWED_ORIGIN, RFQ_FORM_KEY                            | from 2.5; your website's address; a random key your form also sends    |
     | INSTINCT_API_KEY, INSTINCT_MAILBOX                                            | from 2.7; instinct@ mailbox                                            |
 
-3.  Start (the encrypted volume must be mounted):
-    `sudo systemctl enable --now mbap`, then `journalctl -u mbap -f`.
-    Expected: "MBAP control panel on :8787" and **no** warning about a
-    missing password.
+3.  Start: `sudo systemctl enable --now mbap-env mbap`, then
+    `journalctl -u mbap -f`. Expected: "MBAP control panel on :8787" and
+    **no** warning about a missing password.
 
-4.  Leave MAIL_DRY_RUN=1 in the file for the first test pass in section
-    7 (emails are written to a file, not sent). Remove it before section
-    8.
+4.  Add the parameter `/mbap/MAIL_DRY_RUN` = `1` for the first test pass
+    in section 7 (emails are written to a file, not sent). Delete it and
+    run `sudo systemctl restart mbap-env mbap` before section 8.
 
 - Hash line pasted; password in the manager
-- /etc/mbap.env is readable by root only
+- Every secret is a SecureString under /mbap/ with key alias/mbap; no
+  secret file on the disk except /run/mbap (memory only)
 - Service running; log shows the panel started
 
 ## 5. First sign-in and panel settings
@@ -634,16 +735,22 @@ the box.
   have them)
 - Edit one line of a copy of `audit.jsonl` and run the weekly check on
   the copy: it reports the break
-- Run `curl http://SERVER-IP:8787` and `nmap SERVER-IP` from your
-  laptop: nothing answers except port 22, and only from your IP
+- Run `curl -m 5 http://PUBLIC-IP:8787` and `nmap -Pn PUBLIC-IP` from
+  your laptop: nothing answers on any port, SSH included
 - Open the panel address in a private window: you hit the Cloudflare
   Access email-code screen before any panel page; a different email
   address is refused
-- Reboot the server: the volume is locked, the service stays down; open,
-  mount and start it as in 3.6, and the panel returns with your data
-- Restore last night's Backblaze copy on a spare machine (decrypt with
-  the rclone crypt keys) and start the service there: it comes up with
-  your data
+- Reboot the server (EC2, Instance state, Reboot): within a few minutes
+  the panel returns on its own, with your data, and you typed nothing
+- Remove the server role's right to read secrets for a moment (detach
+  `mbap-secrets`), then `sudo systemctl restart mbap-env mbap`:
+  `mbap-env` fails and `mbap` does not start. Re-attach it and restart:
+  it works
+- AWS Backup, restore last night's recovery point as a new instance
+  (same role and security group, **with no Instinct key and no webhooks
+  pointing at it**): Session Manager in, `ls /var/lib/mbap` shows your
+  data. Then terminate the test instance
+- Sign in to AWS without MFA: refused. Billing shows the USD 40 budget
 - Rotate the Instinct key once: the old key answers 401, the new one
   works
 
@@ -745,12 +852,14 @@ reading the dates in the panel and the next-run time in the log.
 
 ## 13. Open items to settle (nothing here blocks the tests above)
 
-- **Data location:** Hetzner has no Gulf region, so client data sits in
-  Germany or Finland; Cloudflare also sees traffic in transit. Check
-  this against anything you have promised clients.
-- **A reboot needs you** (the encrypted volume). If you prefer automatic
-  recovery, the alternative is an unencrypted volume with encrypted
-  backups only: less safe, simpler.
+- **Data location:** stored data (disk, backups, secrets) stays in the
+  AWS UAE region unless you turn on the cross-region copy. Cloudflare
+  still sees traffic in transit, and the AI models run wherever
+  OpenRouter sends them, so client text leaves the UAE for those calls.
+  Check this against anything you have promised clients.
+- **Two people:** only you can sign in to AWS. Decide who else gets a
+  login (with MFA) in case you are unreachable, and keep the root
+  recovery details where that person can reach them in an emergency.
 - **Domain renewal**: bought at Porkbun with auto-renew. Put the renewal
   date in your calendar a month ahead and check the card is still valid.
 - The API does not yet carry supplier prices, payments, metered litres
@@ -767,27 +876,29 @@ reading the dates in the panel and the next-run time in the log.
 
 ## 14. Budget and spend caps (10 RFQs a day, USD per month)
 
-| Line                                                                                      | Low     | Likely  | High     | Cap to set                       |
-|-------------------------------------------------------------------------------------------|---------|---------|----------|----------------------------------|
-| Hetzner server + backups                                                                  | 6       | 7       | 9        | fixed                            |
-| Domain at Porkbun (budgeted at up to USD 50 a year: use the renewal price you were shown) | 4       | 4       | 4        | fixed                            |
-| Cloudflare, Tunnel, Access, Turnstile                                                     | 0       | 0       | 0        | free plans                       |
-| Model tokens                                                                              | 5       | 12      | 25       | USD 40 limit on the key          |
-| OpenRouter fee (about 5.5%)                                                               | 0.3     | 0.7     | 1.4      | inside the key limit             |
-| Microsoft 365                                                                             | 0       | 6       | 12       | fixed                            |
-| WhatsApp (Meta)                                                                           | 3       | 8       | 15       | spend limit if offered           |
-| Twilio                                                                                    | 8       | 15      | 30       | usage limit USD 40, alert at 50% |
-| ElevenLabs (optional)                                                                     | 0       | 0       | 5        | skip or cap                      |
-| Instinct                                                                                  | 20      | 20      | 20       | fixed                            |
-| Backblaze (backups)                                                                       | 0       | 1       | 2        | fixed                            |
-| **Subtotal**                                                                              | 46      | 74      | 123      |                                  |
-| **Buffer 15%**                                                                            | 7       | 11      | 18       |                                  |
-| **Total**                                                                                 | **~53** | **~85** | **~141** |                                  |
+| Line                                                                                      | Low     | Likely   | High     | Cap to set                       |
+|-------------------------------------------------------------------------------------------|---------|----------|----------|----------------------------------|
+| AWS: t4g.small, 20 GB disk, backups, KMS key, public IPv4, CloudTrail                     | 20      | 24       | 30       | AWS budget USD 40 with alerts    |
+| Domain at Porkbun (budgeted at up to USD 50 a year: use the renewal price you were shown) | 4       | 4        | 4        | fixed                            |
+| Cloudflare, Tunnel, Access, Turnstile                                                     | 0       | 0        | 0        | free plans                       |
+| Model tokens                                                                              | 5       | 12       | 25       | USD 40 limit on the key          |
+| OpenRouter fee (about 5.5%)                                                               | 0.3     | 0.7      | 1.4      | inside the key limit             |
+| Microsoft 365                                                                             | 0       | 6        | 12       | fixed                            |
+| WhatsApp (Meta)                                                                           | 3       | 8        | 15       | spend limit if offered           |
+| Twilio                                                                                    | 8       | 15       | 30       | usage limit USD 40, alert at 50% |
+| ElevenLabs (optional)                                                                     | 0       | 0        | 5        | skip or cap                      |
+| Instinct                                                                                  | 20      | 20       | 20       | fixed                            |
+| **Subtotal**                                                                              | 60      | 90       | 142      |                                  |
+| **Buffer 15%**                                                                            | 9       | 14       | 21       |                                  |
+| **Total**                                                                                 | **~69** | **~104** | **~163** |                                  |
 
 Prices are from memory and not checked live; VAT (5% in the UAE) and any
-extra Instinct charges are not included. Plan on about USD 85 a month
-and look into it if a month passes 140.
+extra Instinct charges are not included. Plan on about USD 105 a month
+and look into it if a month passes 160. Check the AWS line with the AWS
+Pricing Calculator for me-central-1 (UAE prices are higher than US
+prices); GuardDuty, if switched on, adds a few dollars.
 
+- AWS budget USD 40 with alerts at 50, 80 and 100 percent
 - Limit set on the model key
 - Twilio usage limit and 50% alert set
 - Meta spend limit set (if the account offers one)
