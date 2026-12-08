@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runAgent } from "./agent.js";
 import { audit } from "./audit.js";
-import { bookings, logPaid, type Booking } from "./bookings.js";
+import { bookings, noteProof, type Booking } from "./bookings.js";
 import { getQuote } from "./quoting.js";
 import { tellOwner } from "./ownerNotify.js";
 import { FAST_MODEL } from "./models.js";
@@ -14,7 +14,7 @@ import type { Session } from "./types.js";
 /**
  * Payment proof arrives from a client by email or WhatsApp in any format (bank statement, transfer confirmation, card receipt from the airport).
  * The text is read (PDF by pdftotext, text and CSV directly; a picture or anything unreadable goes to the owner), a tool-less model pulls out the amount and any quote
- * or invoice reference as data, and CODE decides: it matches the booking, requires the amount to match the invoice, and only then logs the payment.
+ * or invoice reference as data, and CODE decides: it matches the booking and requires the amount to match the invoice. Even then it is only "proof received, NOT verified": the owner checks the bank and confirms the payment.
  */
 export const PROOF_WORDS = /\b(payment|paid|transfer(red)?|swift|remittance|receipt|statement|wire|settled|proof of payment|card)\b/i;
 export async function attachmentText(name: string, contentType: string, bytes: Buffer): Promise<string | null> {
@@ -35,9 +35,10 @@ export async function handlePaymentProof(i: { text: string; sender: string; sour
   const ref = x?.reference ? refOf(x.reference) : refOf(i.text); let b: Booking | undefined = ref ? open.find((y) => y.quoteId === ref) : undefined;
   if (!b && x?.amountUsd) { const m = open.filter((y) => Math.abs(x.amountUsd! - (y.finalInvoiceUsd ?? y.estInvoiceUsd)) / (y.finalInvoiceUsd ?? y.estInvoiceUsd) <= 0.02); if (m.length === 1) b = m[0]; }
   if (!x || !x.amountUsd || !b) { await tellOwner("Payment proof needs you", `A payment proof came from ${i.sender} by ${i.source}${i.filename ? ` (${i.filename})` : ""} and I could not match it to one open booking${x?.amountUsd ? ` (amount ${x.amountUsd} ${x.currency ?? ""})` : ""}. Nothing was logged. Open bookings: ${open.map((y) => `${y.quoteId} ${y.client} USD ${y.finalInvoiceUsd ?? y.estInvoiceUsd}`).join("; ") || "none"}.`, `proof:${i.sender}`); return "held for the owner"; }
-  const r = logPaid(b.quoteId, x.amountUsd, `${i.source}: ${i.filename ?? "message"} from ${i.sender}${x.date ? ` dated ${x.date}` : ""}${x.reference ? `, ref ${x.reference}` : ""}`.slice(0, 190), now);
+  const r = noteProof(b.quoteId, x.amountUsd, `${i.source}: ${i.filename ?? "message"} from ${i.sender}${x.date ? ` dated ${x.date}` : ""}${x.reference ? `, ref ${x.reference}` : ""}`.slice(0, 190), now);
   if (!r.ok) { await tellOwner(`Payment proof held: ${b.quoteId}`, `${i.sender}: ${r.text}.`, `proof:${b.quoteId}`); return r.text; }
-  audit({ type: "payment_proof_logged", quote: b.quoteId, amount: x.amountUsd }); await tellOwner(`Payment logged: ${b.quoteId}`, `${r.text} Proof: ${i.source} from ${i.sender}.`, `proof:${b.quoteId}:ok`); return r.text;
+  // a proof is a document, and documents can be forged: it is never treated as money received. The owner checks the bank and confirms.
+  await tellOwner(`Payment proof received (NOT verified): ${b.quoteId}`, `${r.text}\n\nProof: ${i.source} from ${i.sender}.\n\nCheck that USD ${x.amountUsd.toLocaleString("en-US")} has actually arrived in the m.b.a.p. bank account before you treat this as paid or release anything on credit. Once it has, tell tellus: "payment received for ${b.quoteId}, USD ${x.amountUsd}, checked in the bank".`, `proof:${b.quoteId}:received`); return r.text;
 }
 
 /** The unpaid booking of this client, if any (matched on the contact of the quote). */

@@ -8,16 +8,17 @@ process.env.MBAP_DATA_DIR = mkdtempSync(join(tmpdir(), "mbap-mailsort-"));
 for (const k of ["OPENROUTER_API_KEY", "ANTHROPIC_API_KEY", "MAIL_DRY_RUN", "INSTINCT_MAILBOX", "AGENT_MAILBOXES", "TURNSTILE_SECRET", "TURNSTILE_SITEKEY"]) delete process.env[k];
 Object.assign(process.env, { MS_TENANT_ID: "t", MS_CLIENT_ID: "c", MS_CLIENT_SECRET: "s", MAIL_SENDER: "rfq@mbapenergy.com", QUOTE_MAILBOX: "rfq@mbapenergy.com", REPORT_TO: "mb@jeddahsicon.com", OWNER_MAILBOX: "mb@jeddahsicon.com" });
 
-let inbox: any[] = []; const sent: any[] = [], marked: string[] = [];
+let inbox: any[] = []; const sent: any[] = [], marked: string[] = []; const hdrs: Record<string, { name: string; value: string }[]> = {}; // per message id; default: from inside the organisation
 (globalThis as any).fetch = async (url: string, init: any = {}) => {
   const u = String(url), ok = (j: any) => new Response(JSON.stringify(j), { status: 200 });
   if (u.includes("login.microsoftonline")) return ok({ access_token: "x", expires_in: 3600 });
+  if (u.includes("internetMessageHeaders")) { const id = decodeURIComponent(u.split("/messages/")[1].split("?")[0]); return ok({ internetMessageHeaders: hdrs[id] ?? [{ name: "X-MS-Exchange-Organization-AuthAs", value: "Internal" }] }); }
   if (u.includes("/mailFolders/inbox/messages")) { const v = inbox; inbox = []; return ok({ value: v }); }
   if (u.endsWith("/sendMail")) { sent.push(JSON.parse(init.body)); return new Response(null, { status: 202 }); }
   if (init.method === "PATCH") { marked.push(decodeURIComponent(u.split("/messages/")[1])); return ok({}); }
   return new Response(null, { status: 202 });
 };
-const { pollInbox, senderKind } = await import("../src/core/inbound.js");
+const { pollInbox, senderKind, ownerMailGenuine } = await import("../src/core/inbound.js");
 const { inboundSince, looksInternal, queueInbound, WITHHELD } = await import("../src/core/instinctRelay.js");
 const { configWarnings } = await import("../src/core/configCheck.js");
 
@@ -84,3 +85,16 @@ console.log("mailsort ok");
   delete process.env.PRELAUNCH;
 }
 console.log("mailsort prelaunch ok");
+
+{ // someone writing with the owner's address is not the owner: Microsoft's own verdict decides
+  const H = (...p: [string, string][]) => p.map(([name, value]) => ({ name, value }));
+  assert.deepEqual(ownerMailGenuine(H(["X-MS-Exchange-Organization-AuthAs", "Internal"])), { ok: true, how: "internal" });
+  assert.equal(ownerMailGenuine(H(["Authentication-Results", "spf=pass smtp.mailfrom=jeddahsicon.com; dkim=pass; dmarc=pass action=none header.from=jeddahsicon.com;compauth=pass reason=100"])).ok, true);
+  assert.equal(ownerMailGenuine(H(["Authentication-Results", "spf=fail; dkim=none; dmarc=fail action=quarantine header.from=jeddahsicon.com;compauth=fail reason=000"], ["Authentication-Results", "dmarc=pass"])).ok, false, "a pass the sender wrote below Microsoft's verdict does not count");
+  assert.equal(ownerMailGenuine([]).ok, false, "no verdict, no trust"); assert.equal(ownerMailGenuine(H(["X-MS-Exchange-Organization-AuthAs", "Anonymous"])).ok, false);
+  const n = sent.length; hdrs["spoof-1"] = H(["Authentication-Results", "spf=fail; dmarc=fail action=reject header.from=jeddahsicon.com;compauth=fail reason=000"]);
+  inbox = [{ id: "spoof-1", subject: "Re: Quote waiting: Q-0001 HKJK", from: { emailAddress: { address: "mb@jeddahsicon.com" } }, body: { content: "approve 3FA9C1" } }]; await pollInbox();
+  const reply = sent.slice(n).find((m) => m.message.toRecipients[0].emailAddress.address === "mb@jeddahsicon.com"); assert.ok(reply, "the real owner is told"); assert.match(reply.message.body.content, /could not confirm it really came from you/);
+  assert.ok(marked.includes("spoof-1"), "handled once");
+}
+console.log("mailsort owner-auth ok");

@@ -83,6 +83,19 @@ export const selfAddresses = (): Set<string> => new Set([...pollTargets(), proce
 export const ownerAddresses = (): Set<string> => new Set([ownerMailbox(), ...(process.env.REPORT_TO ?? "").split(",")].map((x) => (x ?? "").trim().toLowerCase()).filter(Boolean));
 /** Who sent it decides where it goes, not which mailbox it landed in. */
 export function senderKind(addr: string): "self" | "owner" | "other" { const a = addr.trim().toLowerCase(); return selfAddresses().has(a) ? "self" : ownerAddresses().has(a) ? "owner" : "other"; }
+/**
+ * Did this mail really come from the owner, or does it only carry his address? Microsoft's own headers decide:
+ * mail from inside the same Microsoft 365 organisation is marked "AuthAs: Internal" (outside senders cannot set that header: Microsoft removes it),
+ * and mail from outside carries Microsoft's verdict at the top of Authentication-Results (dmarc=pass or compauth=pass). Anything else is treated as a fake.
+ */
+export function ownerMailGenuine(headers: { name: string; value: string }[]): { ok: boolean; how: string } {
+  const h = (n: string) => headers.filter((x) => x.name.toLowerCase() === n);
+  if (h("x-ms-exchange-organization-authas").some((x) => /^\s*internal\s*$/i.test(x.value))) return { ok: true, how: "internal" };
+  const top = h("authentication-results")[0]?.value ?? ""; // the first one is Microsoft's; any a sender added sit below it
+  if (/\bdmarc=pass\b/i.test(top) || /\bcompauth=pass\b/i.test(top)) return { ok: true, how: /\bdmarc=pass\b/i.test(top) ? "dmarc" : "compauth" };
+  return { ok: false, how: top ? top.match(/\b(dmarc|compauth)=\w+/gi)?.join(" ") ?? "no verdict" : "no authentication header" };
+}
+export const OWNER_MAIL_UNVERIFIED = "Not done: this email carries your address, but Microsoft could not confirm it really came from you, so nothing was changed. If you sent it, use the Quotes tab in tellus instead. If you did not, someone tried to pass as you: nothing happened.";
 export const OWNER_MAIL_HELP = "Not understood, so nothing was done and nothing was passed on.\n\nThis mailbox only takes your answer to a \"Quote waiting\" email: reply to that email with \"approve CODE\" or \"decline CODE reason\" (the code is in the email). For anything else, use WhatsApp or the panel.";
 
 /** Poll the shared sender plus every agent mailbox. */
@@ -105,8 +118,10 @@ async function pollMailbox(mailbox: string): Promise<number> {
     if (who === "self") { audit({ type: "mail_from_self_ignored", mailbox }); await markRead(m.id); handled++; continue; } // our own mail read back: never a client
     if (who === "owner") { // the owner: approve / decline with the code, or a "not understood" reply. Never Instinct, never a quote request.
       if (dedupe("em:" + m.id)) continue;
-      const r = (await emailApproval(addr, m.subject ?? "", stripQuoted(m.body.content))) ?? OWNER_MAIL_HELP;
-      audit({ type: r === OWNER_MAIL_HELP ? "owner_mail_not_understood" : "owner_mail_command", mailbox });
+      let hd: { name: string; value: string }[] = []; try { const hr = await fetch(`https://graph.microsoft.com/v1.0/users/${box}/messages/${m.id}?$select=internetMessageHeaders`, { headers: auth }); if (hr.ok) hd = ((await hr.json()) as { internetMessageHeaders?: { name: string; value: string }[] }).internetMessageHeaders ?? []; } catch { /* no headers: not confirmed */ }
+      const g = ownerMailGenuine(hd); audit({ type: "owner_mail_auth", ok: g.ok, how: g.how, mailbox });
+      const r = g.ok ? (await emailApproval(addr, m.subject ?? "", stripQuoted(m.body.content))) ?? OWNER_MAIL_HELP : OWNER_MAIL_UNVERIFIED;
+      audit({ type: !g.ok ? "owner_mail_unverified" : r === OWNER_MAIL_HELP ? "owner_mail_not_understood" : "owner_mail_command", mailbox });
       try { await sendMail({ to: addr, subject: /^re:/i.test(m.subject ?? "") ? m.subject ?? "" : `Re: ${m.subject ?? ""}`, body: r, kind: "report", ref: "owner-mail", from: mailbox }); } catch (e) { audit({ type: "owner_mail_reply_failed", error: String(e).slice(0, 120) }); }
       await markRead(m.id); handled++; continue;
     }

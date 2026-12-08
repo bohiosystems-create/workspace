@@ -1,4 +1,5 @@
 import { betaZodTool } from "@anthropic-ai/sdk/helpers/beta/zod";
+import * as BK from "../core/bookings.js";
 import { z } from "zod";
 import { ctx, NOT_FOR_CUSTOMERS } from "../core/context.js";
 import * as PM from "../core/pricingModel.js";
@@ -13,9 +14,9 @@ export const salesYtdTool = betaZodTool({
   inputSchema: z.object({}), run: async () => (kind() === "external" ? NOT_FOR_CUSTOMERS : JSON.stringify({ ...PM.salesYtd(), actualVsBudget: volumeStatus(), summary: volumeText() })),
 });
 export const logPaymentProofTool = betaZodTool({
-  name: "log_payment_proof", description: "Log that a sale was PAID, only when a bank statement line or the airport's card receipt (email or WhatsApp, any format) shows it. Never on a client's word. Needs the quote id, what the proof is, and the amount received in USD. Only then does revenue and litres sold count.",
+  name: "log_payment_proof", description: "OWNER ONLY. Log that a sale was PAID, only after the owner has checked that the money is in the m.b.a.p. bank account (or the airport card receipt is confirmed). A proof sent by a client is NOT enough on its own: documents can be forged. Never on a client's word. Needs the quote id, what the proof is, and the amount received in USD. Only then does revenue and litres sold count.",
   inputSchema: z.object({ quoteId: z.string(), proof: z.string().describe("what the proof is and where it came from"), amountUsd: z.number() }),
-  run: async (i: any) => { if (kind() === "external") return NOT_FOR_CUSTOMERS; const r = PM.recordPaymentProof(i.quoteId, i.proof, i.amountUsd); audit({ type: "payment_proof", quoteId: i.quoteId, amountUsd: i.amountUsd }); return r; },
+  run: async (i: any) => { if (kind() !== "internal") return "REFUSED: only the owner confirms a payment, after checking the bank."; const r = BK.bookingFor(i.quoteId) ? BK.logPaid(i.quoteId, i.amountUsd, i.proof).text : PM.recordPaymentProof(i.quoteId, i.proof, i.amountUsd); audit({ type: "payment_proof", quoteId: i.quoteId, amountUsd: i.amountUsd }); return r; },
 });
 export const setLitresSoldTool = betaZodTool({
   name: "set_litres_sold", description: "OWNER ONLY. Override the litres sold in a quarter of trading (1 to 12), which drives the floor in force and the fee lift. Pass null litres to go back to the litres from proven payments.",
