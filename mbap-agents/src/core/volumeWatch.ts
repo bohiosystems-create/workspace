@@ -22,7 +22,7 @@ export async function volumeAlert(now = new Date()): Promise<string | null> {
   saveJson("volume-watch", { day: today, pct: v.shortfallPct } as W);
   const text = `CFO: litres sold are behind the daily budget.\n${volumeText(now)}\nUnder the pricing rules the floor rises and a fee lift is added to quotes (never above the cap). Decide whether to act on volume or cost.`;
   const n = (process.env.OWNER_WHATSAPP ?? "").split(",").map((x) => x.trim()).filter(Boolean)[0], to = ownerMailbox() ?? (process.env.REPORT_TO ?? "").split(",")[0].trim();
-  if (n && waConfigured()) await sendWhatsAppText(n, text).catch(() => undefined);
-  if (to) await sendMail({ to, subject: `Litres behind budget: ${v.shortfallPct}% year to date`, body: text, kind: "report", ref: `volume:${today}` }).catch(() => undefined);
+  if (n && waConfigured()) await sendWhatsAppText(n, text, { audience: "owner" }).catch(() => undefined);
+  if (to) await sendMail({ to, subject: `Litres behind budget: ${v.shortfallPct}% year to date`, body: text, kind: "report", ref: `volume:${today}`, gate: { audience: "owner" } }).catch(() => undefined);
   audit({ type: "volume_alert", pct: v.shortfallPct, gap: v.gapLitres }); return text;
 }

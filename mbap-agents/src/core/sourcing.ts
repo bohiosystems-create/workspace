@@ -1,3 +1,4 @@
+import { utcDay } from "./clock.js";
 import { agents } from "../agents/index.js";
 import { runAgent } from "./agent.js";
 import { audit } from "./audit.js";
@@ -13,7 +14,7 @@ import { getSupplier, saveSupplier, setSupplierStatus, recordQuote } from "./pro
 import { cfg, closeQuote, draftQuote, getQuote, isJetA1, notifyAfter, registerSourcing, type Quote } from "./quoting.js";
 import { priceFor, computeDailyPrices } from "./dailyPrice.js";
 import { FAST_MODEL } from "./models.js";
-import { blockSupplierMail } from "./supplierGuard.js";
+import { blockSupplierMail, supplierMailBlocked } from "./supplierGuard.js";
 import { lookalikeOf } from "./fraudGuard.js";
 import type { AgentDef, Session } from "./types.js";
 
@@ -25,13 +26,15 @@ import type { AgentDef, Session } from "./types.js";
  *  4. after approval the supplier is cleared, its price enters the sheet (the lowest of all cleared suppliers is used) and the quotation is drafted again: the normal approval follows,
  *  5. the client hears "still working on it" after an hour; if the owner does not answer for 6 hours the client is told we cannot help this time.
  */
-export const MAX_OUTREACH = 5;
+export const MAX_OUTREACH = 5, QUIET_HOURS = 24, MAX_TEST_OUTREACH = 20;
+/** real enquiries count toward the limit; "would have been sent" test ones do not (they have their own, higher cap) */
+const realSent = (c: Case) => c.outreaches.filter((o) => !o.testOnly).length;
 export interface Outreach { id: string; name: string; email: string; supplierId?: string; sentAt: string; /** test quote or before launch: recorded, NOT sent */ testOnly?: boolean; foundBy?: "instinct" | "owner" | "agent"; sourceUrl?: string; reply?: { at: string; text: string; summary: string; priceUsdPerL?: number; basis: "all_in" | "fuel"; validUntil?: string; paymentTerms?: string; supplyTerms?: string }; approved?: boolean; rejected?: boolean }
-export interface Case { id: string; quoteId: string; airport: string; upliftDate?: string; started: string; status: "searching" | "open" | "priced" | "closed"; outreaches: Outreach[]; extraApproved: boolean; extraAskedAt?: string; ownerSince?: string; ownerChases: number; workingNoteSent?: boolean; closedNote?: string }
+export interface Case { id: string; quoteId: string; airport: string; upliftDate?: string; started: string; status: "searching" | "open" | "priced" | "closed"; outreaches: Outreach[]; extraApproved: boolean; extraAskedAt?: string; ownerSince?: string; ownerChases: number; workingNoteSent?: boolean; /** no offer after QUIET_HOURS: the owner was asked to keep looking or close */ quietAskedAt?: string; /** the owner said keep looking: the quiet clock restarts here */ keptAt?: string; closedNote?: string }
 interface Store { n: number; cases: Case[] }
 const st = () => loadJson<Store>("sourcing", { n: 0, cases: [] }), save = (s: Store) => saveJson("sourcing", s);
 export const cases = (open = false) => st().cases.filter((c) => !open || c.status !== "closed"), getCase = (id: string) => st().cases.find((c) => c.id.toUpperCase() === id.toUpperCase());
-const day = (d: Date) => d.toISOString().slice(0, 10);
+const day = utcDay; // the one clock (clock.ts)
 
 
 /** Called when a quote has no price because nobody supplies that airport. One case per airport and uplift date per quote. */
@@ -50,10 +53,11 @@ export async function sendEnquiry(caseId: string, to: { name: string; email: str
   const s = st(), c = s.cases.find((x) => x.id.toUpperCase() === caseId.toUpperCase()); if (!c || c.status === "closed") return "REFUSED: no open case with that id";
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to.email)) return "REFUSED: that is not an email address";
   { const fake = lookalikeOf(to.email); if (fake) return `REFUSED: ${to.email.split("@")[1]} imitates ${fake}`; } if (c.outreaches.some((o) => o.email.toLowerCase() === to.email.toLowerCase())) return "already asked: that address got an enquiry";
-  if (c.outreaches.length >= MAX_OUTREACH && !c.extraApproved) { if (!c.extraAskedAt) { c.extraAskedAt = now.toISOString(); c.ownerSince ??= now.toISOString(); save(s); await tellOwner(`More outreach needs your approval: ${c.id}`, `${c.id} (${c.airport}): ${MAX_OUTREACH} suppliers have been asked and I found more (${to.name}). Reply "approve more ${c.id}" to allow further enquiries.`, `sourcing:${c.id}:more`); } return `REFUSED: ${MAX_OUTREACH} enquiries are the limit; the owner was asked to approve more`; }
+  if (c.outreaches.filter((o) => o.testOnly).length >= MAX_TEST_OUTREACH && blockSupplierMail(c.quoteId, "sourcing_enquiry_cap", to.email)) return `REFUSED: ${MAX_TEST_OUTREACH} test enquiries are recorded for this case already`;
+  if (realSent(c) >= MAX_OUTREACH && !c.extraApproved && !supplierMailBlocked(c.quoteId)) { if (!c.extraAskedAt) { c.extraAskedAt = now.toISOString(); c.ownerSince ??= now.toISOString(); save(s); await tellOwner(`More outreach needs your approval: ${c.id}`, `${c.id} (${c.airport}): ${MAX_OUTREACH} suppliers have been asked and I found more (${to.name}). Reply "approve more ${c.id}" to allow further enquiries.`, `sourcing:${c.id}:more`); } return `REFUSED: ${MAX_OUTREACH} enquiries are the limit; the owner was asked to approve more`; }
   const testOnly = blockSupplierMail(c.quoteId, "sourcing_enquiry", to.email), t = enquiryText(c); // test quote or before launch: recorded as "would have been sent", nothing leaves
   const sup = testOnly ? { ok: false as const } : saveSupplier({ name: to.name, category: "fuel_supply", country: "unknown", airports: [c.airport], email: to.email, sourceUrl: to.sourceUrl, notes: `found for sourcing ${c.id}` }, "system", now);
-  if (!testOnly) await sendMail({ to: to.email, subject: t.subject, body: t.body, kind: "procurement", ref: `${c.id}`, from: mailboxOf("procurement") });
+  if (!testOnly) await sendMail({ to: to.email, subject: t.subject, body: t.body, kind: "procurement", ref: `${c.id}`, from: mailboxOf("procurement"), gate: { audience: "supplier", quoteId: c.quoteId } });
   const o: Outreach = { id: `${c.id}.${c.outreaches.length + 1}`, name: to.name.slice(0, 80), email: to.email.toLowerCase(), supplierId: sup.ok ? (sup as any).id : undefined, sentAt: now.toISOString(), testOnly: testOnly || undefined, foundBy: to.foundBy, sourceUrl: to.sourceUrl?.slice(0, 300) }; c.outreaches.push(o); c.status = "open"; save(s); audit({ type: testOnly ? "sourcing_enquiry_test_only" : "sourcing_enquiry", id: o.id, to: o.email });
   return testOnly ? `TEST: enquiry ${o.id} to ${o.name} (${o.email}) was recorded but NOT sent (test quote, or before launch). This is what would have gone:\n\nSubject: ${t.subject}\n\n${t.body}` : `Enquiry ${o.id} sent to ${o.name}.`;
 }
@@ -80,9 +84,17 @@ export async function decideOutreach(id: string, approve: boolean, now = new Dat
   const q = getQuote(c.quoteId); if (q && (q.status === "pending_owner" || q.status === "needs_info" || q.status === "sent" || q.status === "expired")) { const origin = { channel: q.channel, email: q.contact.email, phone: q.contact.phone, mailbox: q.mailbox, subject: q.threadSubject }; const d = draftQuote({ id: q.id }, origin as any, now); if (d.ok) { out += ` Quote ${d.quote.id} is prepared at ${d.quote.priceUsdPerL ?? "no price yet"}/L.`; void notifyAfter(d.quote, now).catch(() => undefined); } }
   return out;
 }
+/** The owner on a case with no offer: keep looking (another QUIET_HOURS) or close it now (the client is told we cannot help). */
+export async function keepOrClose(caseId: string, keep: boolean, now = new Date()): Promise<string> {
+  const s = st(), c = s.cases.find((x) => x.id.toUpperCase() === caseId.trim().toUpperCase()); if (!c || c.status === "closed") return `REFUSED: no open case ${caseId}`;
+  if (keep) { c.keptAt = now.toISOString(); delete c.quietAskedAt; delete c.ownerSince; c.ownerChases = 0; save(s); audit({ type: "sourcing_kept", id: c.id }); return `${c.id}: still looking. You will be asked again in ${QUIET_HOURS} hours if no offer comes.`; }
+  c.status = "closed"; c.closedNote = "closed by the owner"; save(s); audit({ type: "sourcing_closed_by_owner", id: c.id });
+  await closeQuote(c.quoteId, `sourcing ${c.id}: closed by the owner, no supplier found`, now); return `${c.id} closed. The client is told we cannot help this time.`;
+}
 export async function approveMore(caseId: string): Promise<string> { const s = st(), c = s.cases.find((x) => x.id.toUpperCase() === caseId.toUpperCase()); if (!c) return `no case ${caseId}`; c.extraApproved = true; delete c.ownerSince; save(s); return `${c.id}: further enquiries approved.`; }
 /** Owner WhatsApp: "approve S-0001.2", "reject S-0001.2", "approve more S-0001". */
 export async function sourcingCommand(from: string, text: string): Promise<string | null> {
+  { const k = /^\s*(keep|close)\s+(S-\d{4})\b/i.exec(text); if (k && isOwnerNumber(from)) return keepOrClose(k[2], /^keep$/i.test(k[1])); }
   const m = /^\s*(approve|reject|decline)\s+(more\s+)?(S-\d{4}(?:\.\d+)?)\b/i.exec(text); if (!m || !isOwnerNumber(from)) return null;
   return m[2] ? (/^approve$/i.test(m[1]) ? approveMore(m[3]) : "ok, no more enquiries for that case") : decideOutreach(m[3], /^approve$/i.test(m[1]));
 }
@@ -92,6 +104,13 @@ export async function sweepSourcing(now = new Date()): Promise<string[]> {
   for (const c of cases(true)) {
     const q = getQuote(c.quoteId); if (!q) continue;
     if (!c.workingNoteSent && c.status !== "priced" && now.getTime() - Date.parse(c.started) >= c0.workingNoteMinutes * 60_000) { const s = st(), x = s.cases.find((y) => y.id === c.id)!; x.workingNoteSent = true; save(s); await clientNote(q, `We are still working on your Jet A-1 request (reference ${q.id}). We will come back to you as soon as we have a price.`).catch(() => undefined); out.push(`${c.id}: client told we are still working`); }
+    { const quietFrom = Date.parse(c.keptAt ?? c.started), waiting = c.outreaches.some((o) => o.reply && !o.approved && !o.rejected);
+      if (!c.ownerSince && !c.quietAskedAt && !waiting && c.status !== "priced" && now.getTime() - quietFrom >= QUIET_HOURS * 3_600_000) {
+        const s = st(), x = s.cases.find((y) => y.id === c.id)!; x.quietAskedAt = x.ownerSince = now.toISOString(); save(s); c.ownerSince = x.ownerSince;
+        const asked = realSent(c), tests = c.outreaches.length - asked;
+        await tellOwner(`No supplier offer yet: ${c.id} ${c.airport}`, `${c.id} (${c.airport}, quote ${c.quoteId}) has had no supplier offer for ${QUIET_HOURS} hours. ${asked} enquir${asked === 1 ? "y was" : "ies were"} sent${tests ? ` (${tests} more recorded as test only, not sent)` : ""}.\n\nReply "keep ${c.id}" to keep looking for another ${QUIET_HOURS} hours, or "close ${c.id}" to tell the client we cannot help this time. You can also do this in tellus (Prices, Sourcing). Without an answer it is closed in 6 hours.`, `sourcing:${c.id}:quiet:${c.keptAt ?? ""}`);
+        out.push(`${c.id}: owner asked to keep looking or close`);
+      } }
     if (c.ownerSince) {
       const waited = now.getTime() - Date.parse(c.ownerSince), s = st(), x = s.cases.find((y) => y.id === c.id)!;
       if (waited >= 6 * 3_600_000) { x.status = "closed"; x.closedNote = "owner did not answer for 6 hours"; save(s); await closeQuote(q.id, `sourcing ${c.id}: the owner did not answer for 6 hours`, now); await tellOwner(`Closed ${c.id}`, `${c.id} (${c.airport}) was closed after 6 hours without your answer. The client was told we cannot help this time.`, `sourcing:${c.id}:closed`); out.push(`${c.id}: closed`); continue; }
@@ -102,9 +121,9 @@ export async function sweepSourcing(now = new Date()): Promise<string[]> {
 }
 async function clientNote(q: Quote, text: string) { const { sendClientNote } = await import("./lifecycle.js"); return sendClientNote(q, `Re: your fuel request (${q.id})`, text); }
 /** For Instinct: what to search for. No client, no price, no supplier names it did not find itself. */
-export const sourcingForInstinct = () => cases(true).filter((c) => c.status !== "priced").map((c) => ({ caseId: c.id, airport: c.airport, airportName: getAirport(c.airport)?.name ?? null, city: (getAirport(c.airport) as any)?.city ?? null, country: (getAirport(c.airport) as any)?.country ?? null, upliftDate: c.upliftDate ?? null, enquiries: c.outreaches.length, limit: c.extraApproved ? null : MAX_OUTREACH, alreadyAsked: c.outreaches.map((o) => o.email.split("@")[1]) }));
+export const sourcingForInstinct = () => cases(true).filter((c) => c.status !== "priced").map((c) => ({ caseId: c.id, airport: c.airport, airportName: getAirport(c.airport)?.name ?? null, city: (getAirport(c.airport) as any)?.city ?? null, country: (getAirport(c.airport) as any)?.country ?? null, upliftDate: c.upliftDate ?? null, enquiries: c.outreaches.length, limit: c.extraApproved ? null : MAX_OUTREACH, sentForReal: realSent(c), alreadyAsked: c.outreaches.map((o) => o.email.split("@")[1]) }));
 /** For tellus: every case with its enquiries (sent or test-only) and replies. */
-export const sourcingView = () => cases().slice(-30).reverse().map((c) => ({ id: c.id, airport: c.airport, quoteId: c.quoteId, status: c.status, started: c.started, outreaches: c.outreaches.map((o) => ({ id: o.id, name: o.name, email: o.email, testOnly: !!o.testOnly, foundBy: o.foundBy, sourceUrl: o.sourceUrl, sentAt: o.sentAt, replied: !!o.reply, priceUsdPerL: o.reply?.priceUsdPerL, approved: !!o.approved, rejected: !!o.rejected })) }));
+export const sourcingView = () => cases().slice(-30).reverse().map((c) => ({ id: c.id, airport: c.airport, quoteId: c.quoteId, status: c.status, started: c.started, quietAsked: !!c.quietAskedAt, closedNote: c.closedNote, outreaches: c.outreaches.map((o) => ({ id: o.id, name: o.name, email: o.email, testOnly: !!o.testOnly, foundBy: o.foundBy, sourceUrl: o.sourceUrl, sentAt: o.sentAt, replied: !!o.reply, priceUsdPerL: o.reply?.priceUsdPerL, approved: !!o.approved, rejected: !!o.rejected })) }));
 /** Offers from sourcing replies that wait for the owner (approve = the supplier is cleared at that price). */
 export const pendingOffers = () => cases(true).flatMap((c) => c.outreaches.filter((o) => o.reply && !o.approved && !o.rejected).map((o) => ({ id: o.id, caseId: c.id, airport: c.airport, supplier: o.name, email: o.email, priceUsdPerL: o.reply!.priceUsdPerL ?? null, basis: o.reply!.basis, validUntil: o.reply!.validUntil ?? null, paymentTerms: o.reply!.paymentTerms ?? null, summary: o.reply!.summary, at: o.reply!.at })));
 /** The outreach a sender's address belongs to, in an open case. */

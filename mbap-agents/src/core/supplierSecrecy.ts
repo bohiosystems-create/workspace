@@ -57,8 +57,8 @@ const list = (v?: string) => (v ?? "").split(",").map((x) => x.trim().toLowerCas
 /** The owner may see everything. */
 export function isOwnerRecipient(to: string): boolean {
   const t = to.trim().toLowerCase(); if (!t) return false;
-  if (t.includes("@")) return [getSettings().ownerEmail, process.env.REPORT_TO, process.env.OWNER_MAILBOX].flatMap(list).includes(t);
-  const d = digitsOf(t); return !!d && list(process.env.OWNER_WHATSAPP).map(digitsOf).includes(d);
+  if (t.includes("@")) return [getSettings().ownerEmail, process.env.REPORT_TO, process.env.OWNER_MAILBOX, process.env.OWNER_ALIASES].flatMap(list).includes(t); // the same owner addresses the owner lane accepts (aliases included)
+  const d = digitsOf(t); return !!d && [...list(process.env.OWNER_WHATSAPP), ...list(process.env.OWNER_PHONE)].map(digitsOf).includes(d);
 }
 /** The supplier the message is addressed to: it may read its own details. */
 const isOwn = (i: Ident, to: string) => { const t = to.trim().toLowerCase(), d = domainOf(t), k = phoneKey(t); return i.emails.includes(t) || (!!d && i.domains.includes(d)) || (!t.includes("@") && !!k && i.phones.includes(k)); };
@@ -91,7 +91,7 @@ export function scrubOutbound(text: string, to: string, where: string, quiet = f
   audit({ type: "supplier_identity_withheld", where, to: to.slice(0, 80), removed: r.removed.join(", ") });
   if (!quiet) {
     const owner = [getSettings().ownerEmail, process.env.OWNER_MAILBOX, process.env.REPORT_TO].flatMap(list)[0];
-    if (owner) void import("./mail.js").then((m) => m.sendMail({ to: owner, subject: `Withheld: supplier details removed from a message to ${to.slice(0, 60)}`, body: `House rule: we never say who our suppliers are. A message going out by ${where} to ${to} mentioned a supplier (${r.removed.join(", ")}). That text was replaced with "${NAME_MASK}" or "${DETAIL_MASK}" and the message went out.\n\nWhat went out:\n\n${r.text.slice(0, 3000)}`, kind: "report", ref: "supplier-secrecy" })).catch((e) => audit({ type: "supplier_secrecy_alert_failed", error: String(e).slice(0, 100) }));
+    if (owner) void import("./mail.js").then((m) => m.sendMail({ to: owner, subject: `Withheld: supplier details removed from a message to ${to.slice(0, 60)}`, body: `House rule: we never say who our suppliers are. A message going out by ${where} to ${to} mentioned a supplier (${r.removed.join(", ")}). That text was replaced with "${NAME_MASK}" or "${DETAIL_MASK}" and the message went out.\n\nWhat went out:\n\n${r.text.slice(0, 3000)}`, kind: "report", ref: "supplier-secrecy", gate: { audience: "owner" } })).catch((e) => audit({ type: "supplier_secrecy_alert_failed", error: String(e).slice(0, 100) }));
   }
   return r.text;
 }

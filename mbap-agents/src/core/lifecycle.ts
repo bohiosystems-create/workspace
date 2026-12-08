@@ -11,15 +11,15 @@ import { proposals } from "../data/ceilings.js";
 import { listTasks } from "./procurement.js";
 import { loadJson, saveJson } from "./persist.js";
 import { getSettings } from "./settings.js";
-import { localDay } from "../data/tz.js";
+import { utcDay } from "./clock.js";
 import { nowInTz } from "./scheduler.js";
 
 /** A short note to a client on the channel their request came in on (never a price, never a time promise). */
 export async function sendClientNote(q: Quote, subject: string, body: string): Promise<void> {
   const to = q.contact.email ?? q.contact.phone ?? ""; if (!to || !mayWrite(to)) return;
-  if (q.channel === "sms" && q.contact.phone) return void (await sendSms(q.contact.phone, `${body}\n\n${cfg().template.closing ?? ""}`.trim()));
-  if (q.channel === "whatsapp" || (!q.contact.email && q.contact.phone)) { if (waConfigured() || true) await sendWhatsAppText(q.contact.phone!, body); return; }
-  if (q.channel === "instinct" || !q.contact.email) return; await sendMail({ to: q.contact.email, subject, body: `${body}\n\n${cfg().template.closing ?? ""}`.trim(), kind: "care", ref: q.id, from: q.mailbox ?? mailboxOf("sdr-ae") });
+  if (q.channel === "sms" && q.contact.phone) return void (await sendSms(q.contact.phone, `${body}\n\n${cfg().template.closing ?? ""}`.trim(), { audience: "client", quoteId: q.id }));
+  if (q.channel === "whatsapp" || (!q.contact.email && q.contact.phone)) { await sendWhatsAppText(q.contact.phone!, body, { audience: "client", quoteId: q.id }); return; }
+  if (q.channel === "instinct" || !q.contact.email) return; await sendMail({ to: q.contact.email, subject, body: `${body}\n\n${cfg().template.closing ?? ""}`.trim(), kind: "care", ref: q.id, from: q.mailbox ?? mailboxOf("sdr-ae"), gate: { audience: "client", quoteId: q.id } });
 }
 
 /** The client wrote: the hourly chase stops until we have sent something new. */
@@ -34,7 +34,7 @@ export async function clientChases(now = new Date()): Promise<string[]> {
   const out: string[] = [], { hm, date } = nowInTz(getSettings().timezone, now); if (hm < "08:00" || hm >= "20:00") return out;
   const every = cfg().clientChaseMinutes * 60_000, s = state();
   for (const q of listQuotes("sent", now)) {
-    if (q.confirmed || !q.sent || (q.validUntil && q.validUntil < localDay(q.airport, now))) continue;
+    if (q.confirmed || !q.sent || (q.validUntil && q.validUntil < utcDay(now))) continue;
     const last = Math.max(Date.parse(q.sent.at), lastTouch(q), s[q.id] ? Date.parse(s[q.id].at) : 0); if (now.getTime() - last < every) continue;
     if ((s[q.id]?.n ?? 0) >= 8) continue;
     try { await sendClientNote(q, `Re: your fuel quotation ${q.id}`, `We sent you quotation ${q.id} and have not heard back. Would you like to go ahead? If you need a different quantity, date or price, tell us and we will come back to you.`); s[q.id] = { n: (s[q.id]?.n ?? 0) + 1, at: now.toISOString() }; out.push(q.id); } catch (e) { audit({ type: "client_chase_failed", id: q.id, error: String(e).slice(0, 100) }); }

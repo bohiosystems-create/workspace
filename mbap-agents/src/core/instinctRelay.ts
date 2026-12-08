@@ -27,7 +27,7 @@ export async function relayToClient(m0: Omit<RelayMsg, "id" | "ts">, now = new D
   const who = m0.to.email ?? m0.to.phone ?? "client", m = { ...m0, subject: scrubOutbound(m0.subject, who, "Instinct", true), body: scrubOutbound(m0.body, who, "Instinct") }; // never a supplier's name or details
   const s = st(), msg: RelayMsg = { id: `M-${String(++s.seq).padStart(5, "0")}`, ts: now.toISOString(), ...m }; s.messages.push(msg); save(s); audit({ type: "instinct_message_queued", id: msg.id, kind: m.kind, quote: m.quoteId, job: m.jobId });
   const mb = process.env.INSTINCT_MAILBOX?.trim(); // backup: the same message by email, labelled with who it is for
-  if (mb) { try { await sendMail({ to: mb, subject: `[for ${m.to.email ?? m.to.phone ?? "client"}] ${m.subject}`, body: m.body, kind: "care", ref: m.quoteId ?? m.jobId ?? msg.id }); } catch (e) { audit({ type: "instinct_backup_mail_failed", id: msg.id, error: String(e).slice(0, 100) }); } }
+  if (mb) { try { await sendMail({ to: mb, subject: `[for ${m.to.email ?? m.to.phone ?? "client"}] ${m.subject}`, body: m.body, kind: "care", ref: m.quoteId ?? m.jobId ?? msg.id, gate: { audience: "owner" } }); } catch (e) { audit({ type: "instinct_backup_mail_failed", id: msg.id, error: String(e).slice(0, 100) }); } }
   return "instinct";
 }
 /**
@@ -39,7 +39,7 @@ export const looksInternal = (t: string) => INTERNAL.test(t);
 export const WITHHELD = "[withheld by m.b.a.p.: this message contained internal pricing text and was not passed on. The owner has been told.]";
 export function queueInbound(m: Omit<InboundMsg, "id" | "ts">, now = new Date()): InboundMsg {
   const internal = looksInternal(`${m.subject ?? ""}\n${m.text}`);
-  if (internal) { audit({ type: "inbound_internal_withheld", channel: m.channel, from: m.from.slice(0, 80) }); const to = (process.env.OWNER_MAILBOX || process.env.REPORT_TO || "").split(",")[0].trim(); if (to) void sendMail({ to, subject: "Withheld: internal text arrived as a client message", body: `A ${m.channel} message from ${m.from} contained text from our internal alerts (margin, floor or an approval code). It was NOT passed to Instinct. Check who sent it and why.`, kind: "report", ref: "withheld" }).catch(() => undefined); }
+  if (internal) { audit({ type: "inbound_internal_withheld", channel: m.channel, from: m.from.slice(0, 80) }); const to = (process.env.OWNER_MAILBOX || process.env.REPORT_TO || "").split(",")[0].trim(); if (to) void sendMail({ to, subject: "Withheld: internal text arrived as a client message", body: `A ${m.channel} message from ${m.from} contained text from our internal alerts (margin, floor or an approval code). It was NOT passed to Instinct. Check who sent it and why.`, kind: "report", ref: "withheld", gate: { audience: "owner" } }).catch(() => undefined); }
   const s = st(), msg: InboundMsg = { id: `I-${String((s.iseq = (s.iseq ?? 0) + 1)).padStart(5, "0")}`, ts: now.toISOString(), ...m, subject: internal ? undefined : m.subject, text: internal ? WITHHELD : m.text.slice(0, 4000) };
   s.inbound = [...(s.inbound ?? []), msg].slice(-500); saveJson("instinct", s); audit({ type: "instinct_inbound_queued", id: msg.id, channel: m.channel }); return msg;
 }

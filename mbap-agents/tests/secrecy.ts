@@ -43,15 +43,15 @@ assert.ok(!own.includes("Zambezi"), "never another supplier's");
 
 // ---------------------------------------------------------------- every outbound path
 const outbox = () => existsSync(join(dir, "outbox.jsonl")) ? readFileSync(join(dir, "outbox.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l)) : [];
-await sendMail({ to: "ops@charter.example", subject: "Fuel at HTKJ via Kilimanjaro Aviation Fuels Ltd", body: t, kind: "care", ref: "Q-1" });
+await sendMail({ to: "ops@charter.example", subject: "Fuel at HTKJ via Kilimanjaro Aviation Fuels Ltd", body: t, gate: { audience: "client" }, kind: "care", ref: "Q-1" });
 const toClient = outbox().find((m) => m.to === "ops@charter.example")!; assert.ok(toClient, "mail sent");
 assert.ok(!/Kilimanjaro|kafuels|Zambezi|Nairobi Into-Plane/i.test(toClient.subject + toClient.body), "email to a client is clean");
 await new Promise((res) => setTimeout(res, 50));
 const alert = outbox().find((m) => m.to === "mb@jeddahsicon.com" && /^Withheld: supplier details/.test(m.subject)); assert.ok(alert, "the owner is told");
-await sendMail({ to: "mb@jeddahsicon.com", subject: "Report", body: "Kilimanjaro Aviation Fuels Ltd quoted 0.91", kind: "report", ref: "r" });
+await sendMail({ to: "mb@jeddahsicon.com", subject: "Report", body: "Kilimanjaro Aviation Fuels Ltd quoted 0.91", gate: { audience: "owner" }, kind: "report", ref: "r" });
 assert.ok(outbox().some((m) => m.subject === "Report" && m.body.includes("Kilimanjaro")), "mail to the owner is untouched");
 
-await sendSms("+254799000000", t); await sendWhatsAppText("+254799000000", t); await sendWhatsAppText("+971500000001", t);
+await sendSms("+254799000000", t, { audience: "client" }); await sendWhatsAppText("+254799000000", t, { audience: "client" }); await sendWhatsAppText("+971500000001", t, { audience: "owner" });
 const sms = readFileSync(join(dir, "twilio-outbox.jsonl"), "utf8"), wa = readFileSync(join(dir, "wa-outbox.jsonl"), "utf8").trim().split("\n");
 assert.ok(!/Kilimanjaro|kafuels|Zambezi/.test(sms), "SMS clean"); assert.ok(!/Kilimanjaro|kafuels|Zambezi/.test(wa[0]), "WhatsApp to a client clean"); assert.match(wa[1], /Kilimanjaro/, "WhatsApp to the owner untouched");
 

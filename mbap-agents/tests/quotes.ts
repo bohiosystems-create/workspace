@@ -28,9 +28,9 @@ const near = (a: number | null | undefined, b: number, t = 1e-6) => assert.ok(ty
 
 // ---------------------------------------------------------------- the CFO's daily price sheet (three airports)
 S.marketing.airports = [{ icao: "HKJK", city: "Nairobi" }, { icao: "FAOR", city: "Johannesburg" }, { icao: "FZAA", city: "Kinshasa" }];
-const A = P.saveSupplier({ name: "Savanna Fuels", category: "fuel_supply", country: "Kenya", email: "prices@savanna.example" }, "internal", NOW) as any;
-const B = P.saveSupplier({ name: "Depot Co", category: "depot_into_plane", country: "Kenya", email: "ops@depot.example" }, "internal", NOW) as any;
-const C = P.saveSupplier({ name: "Unknown Traders", category: "fuel_supply", country: "UAE", email: "x@unknown.example" }, "internal", NOW) as any;
+const A = P.saveSupplier({ name: "Savanna Fuels", airports: ["HKJK", "FAOR", "FZAA"], category: "fuel_supply", country: "Kenya", email: "prices@savanna.example" }, "internal", NOW) as any;
+const B = P.saveSupplier({ name: "Depot Co", airports: ["HKJK", "FAOR", "FZAA"], category: "depot_into_plane", country: "Kenya", email: "ops@depot.example" }, "internal", NOW) as any;
+const C = P.saveSupplier({ name: "Unknown Traders", airports: ["HKJK", "FAOR", "FZAA"], category: "fuel_supply", country: "UAE", email: "x@unknown.example" }, "internal", NOW) as any;
 assert.match(P.setSupplierStatus(A.id, "incumbent", "internal"), /is now incumbent/); P.setSupplierStatus(B.id, "approved", "internal");
 const q = async (supplierId: string, item: any, airport: string | undefined, value: number, date = "2026-12-15") => P.recordQuote({ supplierId, item, airport, value, unit: "USD/L", receivedDate: date, source: "email" }, "internal", NOW) as Promise<any>;
 await q(A.id, "fuel", "HKJK", 1.1); await q(B.id, "depot", undefined, 0.035); await q(C.id, "fuel", "HKJK", 0.9); // a prospect's cheap price is ignored: never cleared
@@ -125,9 +125,9 @@ assert.equal(getSettings().procurement.autoSend, false); S.pricing.requestAutoSe
 assert.deepEqual(P.awaitingPrices(D1).map((x) => x.name), ["Savanna Fuels", "Depot Co"]);
 // replies are read and recorded, then the CFO sheet is recomputed by code; a big move goes to a human
 let ran = 0; const collect = (async () => { ran++; await P.recordQuote({ supplierId: A.id, item: "fuel", airport: "HKJK", value: 1.15, unit: "USD/L", receivedDate: "2026-12-16", source: "email" }, "internal", D1); await P.recordQuote({ supplierId: B.id, item: "depot", value: 0.035, unit: "USD/L", receivedDate: "2026-12-16", source: "email" }, "internal", D1); return { text: "recorded 2" }; }) as any;
-await collect(); { const sh = DP.computeDailyPrices(D1); await DP.raiseFlags(sh, D1); assert.ok(sh.flags.some((f) => /HKJK: cost moved \+4.41%/.test(f))); assert.match(P.listTasks("open").at(-1)!.title, /Fuel cost move/); }
+await collect(); { const sh = DP.computeDailyPrices(D1); await DP.raiseFlags(sh, D1); assert.ok(sh.flags.some((f) => /HKJK: cost moved \+4.41%/.test(f))); assert.ok(P.listTasks("open").some((t) => /Fuel cost move/.test(t.title)), "the cost move is raised as soon as the price is recorded"); }
 const h = DP.priceFor("HKJK", D1)!; assert.deepEqual([h.costUsdPerL, h.sellUsdPerL, h.floorUsdPerL, h.stale, h.changePct], [1.185, 1.2, 1.199, false, 4.41]); assert.deepEqual(DP.priceFor("FAOR", D1)!.changePct, 0);
-assert.deepEqual([DP.priceFor("HKJK", plus(3))!.stale, DP.priceFor("HKJK", plus(3))!.note], [true, "last sheet is from 2026-12-16"], "an old sheet is never passed off as today's");
+assert.deepEqual([DP.priceFor("HKJK", plus(3))!.stale, DP.priceFor("HKJK", plus(3))!.note], [true, undefined], "a new day: the row is worked out again from the live prices (stale: the supplier price is not from today)");
 const k2 = Q.draftQuote({ airport: "HKJK", litres: 7000 }, { channel: "email", email: "later@buyer.example", subject: "x" }, D1) as any; assert.equal(k2.quote.priceUsdPerL, 1.2, "quotes follow today's sheet");
 
 // ---------------------------------------------------------------- who has what
@@ -237,8 +237,8 @@ const k2 = Q.draftQuote({ airport: "HKJK", litres: 7000 }, { channel: "email", e
   assert.equal(await Q.notifyAfter(Q.getQuote(av.id)!, NOW), "declined"); assert.equal(outbox().length, nb4 + 1, "told once");
   for (const ok of ["Jet A-1", "jet a1", "JET A1", "Jet fuel", undefined]) assert.equal(draft({ airport: "HKJK", litres: 900, product: ok as any, company: "J Air" }, { ...AV, email: `j${String(ok).length}@x.example` }).quote.status, "pending_owner", String(ok));
   for (const no of ["Avgas", "Jet A", "diesel", "Mogas 91"]) assert.equal(draft({ airport: "HKJK", litres: 900, product: no, company: "N Air" }, { ...AV, email: `n${no.length}@x.example` }).quote.status, "declined", no);
-  const { sendMail } = await import("../src/core/mail.js"); const n5 = outbox().length; await sendMail({ to: "someone@x.example", subject: "s", body: "b", kind: "procurement", ref: "r" }); assert.deepEqual(outbox()[n5].bcc, ["owner@mbap.example"]);
-  await sendMail({ to: "OWNER@mbap.example", subject: "s", body: "b", kind: "care", ref: "r" }); assert.equal(outbox().at(-1).bcc, undefined, "not copied to himself"); await sendMail({ to: "owner@mbap.example", subject: "r", body: "b", kind: "report", ref: "r" }); await sendMail({ to: "x@y.example", subject: "r", body: "b", kind: "report", ref: "r" }); assert.equal(outbox().at(-1).bcc, undefined, "reports are his own"); S.ownerEmail = "";
+  const { sendMail } = await import("../src/core/mail.js"); const n5 = outbox().length; await sendMail({ to: "someone@x.example", subject: "s", body: "b", gate: { audience: "client" }, kind: "procurement", ref: "r" }); assert.deepEqual(outbox()[n5].bcc, ["owner@mbap.example"]);
+  await sendMail({ to: "OWNER@mbap.example", subject: "s", body: "b", gate: { audience: "client" }, kind: "care", ref: "r" }); assert.equal(outbox().at(-1).bcc, undefined, "not copied to himself"); await sendMail({ to: "owner@mbap.example", subject: "r", body: "b", gate: { audience: "client" }, kind: "report", ref: "r" }); await sendMail({ to: "x@y.example", subject: "r", body: "b", gate: { audience: "client" }, kind: "report", ref: "r" }); assert.equal(outbox().at(-1).bcc, undefined, "reports are his own"); S.ownerEmail = "";
 }
 {
   // the owner hears at once when litres sold fall behind the daily budget, then once a day while it lasts

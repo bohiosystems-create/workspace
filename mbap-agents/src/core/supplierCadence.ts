@@ -1,3 +1,4 @@
+import { addDays, dubaiDay, dubaiHour } from "./clock.js";
 import { audit } from "./audit.js";
 import { loadJson, saveJson } from "./persist.js";
 import { getSettings } from "./settings.js";
@@ -16,8 +17,8 @@ export interface Cadence { every: Every; weekday?: number; dayOfMonth?: number; 
 type Store = { cadence: Record<string, Cadence>; chased: Record<string, string> };
 const st = () => loadJson<Store>("supplier-cadence", { cadence: {}, chased: {} }), save = (s: Store) => saveJson("supplier-cadence", s);
 const WD = ["", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
-export const dubaiDate = (d: Date) => new Date(d.getTime() + 4 * 36e5).toISOString().slice(0, 10);
-const addDays = (iso: string, n: number) => new Date(Date.parse(iso + "T00:00:00Z") + n * 864e5).toISOString().slice(0, 10);
+/** price schedules run on Dubai days (a schedule, so Dubai time: clock.ts) */
+export const dubaiDate = dubaiDay;
 const isoWeekday = (iso: string) => ((new Date(iso + "T00:00:00Z").getUTCDay() + 6) % 7) + 1;
 
 export function cadenceProblem(c: any): string | null {
@@ -37,7 +38,8 @@ const isDue = (c: Cadence, iso: string) => c.every === "daily" || (c.every === "
 /** The latest due day strictly before today (Dubai), within the last 40 days. */
 export function lastDueBefore(c: Cadence, today: string): string | null { for (let i = 1; i <= 40; i++) { const d = addDays(today, -i); if (isDue(c, d)) return d; } return null; }
 export function nextDueFrom(c: Cadence, today: string): string | null { for (let i = 0; i <= 40; i++) { const d = addDays(today, i); if (isDue(c, d)) return d; } return null; }
-const lastPriceDate = (supplierId: string) => listQuotes({}).filter((q) => q.supplierId === supplierId).map((q) => q.receivedDate).sort().at(-1);
+/** the Dubai day the supplier's latest price arrived (its UTC timestamp converted: a price at 02:00 Dubai counts for that Dubai day) */
+const lastPriceDate = (supplierId: string) => listQuotes({}).filter((q) => q.supplierId === supplierId).map((q) => (q.receivedAt ? dubaiDay(new Date(q.receivedAt)) : q.receivedDate)).sort().at(-1);
 
 export interface SupplierPriceStatus { id: string; name: string; email?: string; status: string; airports: string[]; cadence?: Cadence; schedule: string; lastPrice?: string; nextDue?: string; lateSince?: string; chasedFor?: string }
 export function supplierStatusList(now = new Date()): SupplierPriceStatus[] {
@@ -49,7 +51,7 @@ const chaseText = (name: string, due: string) => ({ subject: `Jet A-1 prices due
 /** Scheduler: after 08:00 Dubai, one chase per late due day. */
 export async function chaseLatePrices(now = new Date()): Promise<string[]> {
   const out: string[] = []; if (!getSettings().pricing.chaseLate) return out;
-  if (new Date(now.getTime() + 4 * 36e5).getUTCHours() < 8) return out;
+  if (dubaiHour(now) < 8) return out;
   for (const x of supplierStatusList(now)) {
     if (!x.lateSince || x.chasedFor === x.lateSince || !x.email || !(x.status === "approved" || x.status === "incumbent")) continue;
     const s = st(); s.chased[x.id] = x.lateSince; save(s); const t = chaseText(x.name, x.lateSince);

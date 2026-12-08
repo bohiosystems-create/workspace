@@ -1,3 +1,4 @@
+import { isHeld } from "./outgate.js";
 import { agents } from "../agents/index.js";
 import { route, runAgent } from "./agent.js";
 import { audit } from "./audit.js";
@@ -21,7 +22,7 @@ import { sourcingCommand } from "./sourcing.js";
 import { attachmentText, handlePaymentProof, openBookingFor, PROOF_WORDS } from "./proof.js";
 import { handleQuoteText, isQuoteText } from "./quoteText.js";
 import { loadJson, saveJson } from "./persist.js";
-import { lookalikeOf, brokerSigns, releaseWords, bankChangeWords } from "./fraudGuard.js";
+import { lookalikeOf, brokerSigns, releaseWords, bankChangeWords, isOurDomain, moneyWords } from "./fraudGuard.js";
 import { supplierByEmail, handleSupplierMail } from "./supplierInbox.js";
 import { tellOwner } from "./ownerNotify.js";
 import { isLogisticsParty } from "./logistics.js";
@@ -38,11 +39,13 @@ const PRELAUNCH_GAP = 24 * 3600_000;
 async function prelaunchReply(to: string, subject: string, from: string): Promise<boolean> {
   const st = loadJson<Record<string, number>>("prelaunch-replies", {}), now = Date.now(), key = to.toLowerCase();
   if (st[key] && now - st[key] < PRELAUNCH_GAP) { audit({ type: "prelaunch_reply_skipped", reason: "already replied today" }); return false; }
-  await sendMail({ to, from, subject: /^re:/i.test(subject) ? subject : `Re: ${subject || "your message"}`, body: PRELAUNCH_TEXT, kind: "report", ref: "prelaunch" });
+  await sendMail({ to, from, subject: /^re:/i.test(subject) ? subject : `Re: ${subject || "your message"}`, body: PRELAUNCH_TEXT, kind: "report", ref: "prelaunch", gate: { audience: "client", prelaunchThanks: true } });
   st[key] = now; for (const k of Object.keys(st)) if (now - st[k] > 30 * PRELAUNCH_GAP) delete st[k]; saveJson("prelaunch-replies", st);
   audit({ type: "prelaunch_reply_sent" }); return true;
 }
 
+/** a message the outgoing gate held back was already recorded: nothing more to do */
+const heldOk = (e: unknown) => { if (!isHeld(e)) throw e; return ""; };
 const OPT_OUT = /^\s*(stop|unsubscribe|cancel|opt[\s-]?out|remove me)\b/i;
 const seen = new Set<string>();
 const dedupe = (id: string) => { if (seen.has(id)) return true; seen.add(id); if (seen.size > 2000) seen.delete(seen.values().next().value as string); return false; };
@@ -51,9 +54,9 @@ const dedupe = (id: string) => { if (seen.has(id)) return true; seen.add(id); if
 export async function handleSms(from: string, text: string, msgId: string, run: typeof runAgent = runAgent) { if (dedupe("sms:" + msgId)) return; if (OPT_OUT.test(text) || isQuoteText(text) || openQuotesFor({ phone: from.replace(/\D/g, "") }).length) await handleQuoteText({ channel: "sms", from, id: msgId, text }, run); }
 export async function handleWhatsApp(from: string, text: string, msgId: string, opts: { phoneId?: string; mediaId?: string; file?: { name: string; mime: string }; run?: typeof runAgent } = {}) {
   if (dedupe(msgId)) return;
-  const cmd = (await acceptCommand(from, text)) ?? (await ownerCommand(from, text)) ?? (await ownerLogisticsCommand(from, text)) ?? (await ceilingCommand(from, text)) ?? (await sourcingCommand(from, text)) ?? (await lifecycleCommand(from, text)); if (cmd !== null) { for (const part of chunk(cmd)) await sendWhatsAppText(from, part, opts.phoneId); return; } // "approve Q-0003": code, instantly
+  const cmd = (await acceptCommand(from, text)) ?? (await ownerCommand(from, text)) ?? (await ownerLogisticsCommand(from, text)) ?? (await ceilingCommand(from, text)) ?? (await sourcingCommand(from, text)) ?? (await lifecycleCommand(from, text)); if (cmd !== null) { for (const part of chunk(cmd)) await sendWhatsAppText(from, part, { audience: isOwnerNumber(from) ? "owner" : "client" }, opts.phoneId).catch(heldOk); return; } // "approve Q-0003": code, instantly
   const run = opts.run ?? runAgent, phoneId = opts.phoneId, owner = isOwnerNumber(from);
-  const reply = async (t: string) => { for (const part of chunk(t)) await sendWhatsAppText(from, part, phoneId); };
+  const reply = async (t: string, ownerDesk = false) => { for (const part of chunk(t)) await sendWhatsAppText(from, part, { audience: owner ? "owner" : "client", ownerDesk }, phoneId).catch(heldOk); };
   if (opts.file && opts.mediaId && !owner) { // a picture or document from a client: proof of payment if they owe us money
     const b = openBookingFor({ phone: digits(from) }); if (!b) return void queueInbound({ channel: "whatsapp", from: digits(from), text: `${text}\n[file: ${opts.file.name}]`, openQuotes: openQuotesFor({ phone: digits(from) }).map((q) => q.id) });
     let t = text; try { const f = await fetchMedia(opts.mediaId); t += "\n" + ((await attachmentText(opts.file.name, f.mime || opts.file.mime, f.data)) ?? `[${opts.file.name}: could not be read automatically]`); } catch { t += `\n[${opts.file.name}: could not be downloaded]`; }
@@ -68,9 +71,10 @@ export async function handleWhatsApp(from: string, text: string, msgId: string, 
     if (!message) return void (await reply("I could not hear anything in that voice note."));
   }
   if (owner) { // the owner, recognised by number: the owner desk, with the owner's powers (same as the control panel)
+    if (!getSettings().agents[agents[0].id]?.enabled) return void (await reply("The owner desk is switched off in tellus Settings, so nothing was done. Turn it on, or use the exact commands (for example \"approve CODE\")."));
     const session = getSession(`wa-owner:${digits(from)}`, { kind: "internal" });
     const out = await run(agents[0], session, message);
-    return void (await reply(out.text.trim() || "(no reply)"));
+    return void (await reply(out.text.trim() || "(no reply)", true));
   }
   // everyone else is a client or a stranger: no agent here. Opt-outs are honoured by code; a request is acknowledged at once and everything is handed to Instinct.
   if (OPT_OUT.test(message)) { suppress("wa:" + digits(from), "stop on WhatsApp"); audit({ type: "opt_out", channel: "whatsapp", from }); return void (await reply("Understood: we will stop messaging you. Thank you for your time.")); }
@@ -146,12 +150,15 @@ async function pollMailbox(mailbox: string): Promise<number> {
       const g = ownerMailGenuine(await headersOf(m.id)); audit({ type: "owner_mail_auth", ok: g.ok, how: g.how, mailbox });
       const r = g.ok ? await ownerMailReply(addr, m.subject ?? "", stripQuoted(m.body.content)) : OWNER_MAIL_UNVERIFIED;
       audit({ type: !g.ok ? "owner_mail_unverified" : r === OWNER_MAIL_HELP ? "owner_mail_not_understood" : "owner_mail_command", mailbox });
-      try { await sendMail({ to: addr, subject: /^re:/i.test(m.subject ?? "") ? m.subject ?? "" : `Re: ${m.subject ?? ""}`, body: r, kind: "report", ref: "owner-mail", from: mailbox }); } catch (e) { audit({ type: "owner_mail_reply_failed", error: String(e).slice(0, 120) }); }
+      try { await sendMail({ to: addr, subject: /^re:/i.test(m.subject ?? "") ? m.subject ?? "" : `Re: ${m.subject ?? ""}`, body: r, kind: "report", ref: "owner-mail", from: mailbox, gate: { audience: "owner" } }); } catch (e) { audit({ type: "owner_mail_reply_failed", error: String(e).slice(0, 120) }); }
       await markRead(m.id); handled++; continue;
     }
     if (addr && !ROBOT.test(addr)) { // fraud checks before anything else reads it
-      const fake = lookalikeOf(addr);
-      if (fake) { // someone imitating us or a company we deal with: withheld, never answered, never passed on
+      const fake = lookalikeOf(addr), money = !!fake && (isOurDomain(fake) || moneyWords(`${m.subject ?? ""}\n${m.body.content}`));
+      if (fake && !money) { // one letter off a supplier's domain but no talk of money: probably a genuine company with a similar name. It goes on as normal; the owner is warned.
+        if (!dedupe("lk:" + m.id)) { audit({ type: "lookalike_sender_passed", domain: addr.split("@")[1], imitates: fake, mailbox }); await tellOwner(`Check this sender: ${addr.split("@")[1]} looks like ${fake}`, `An email from ${addr} was handled as normal, but its domain is very close to ${fake}, a company we deal with. It does not mention payments or bank details, so it was not withheld.\n\nSubject: ${(m.subject ?? "").slice(0, 200)}\n\nIf it later asks for money or gives bank details, treat it as fraud and call ${fake} on a number you already have.`, `lookalike-ok:${m.id}`).catch(() => undefined); }
+      }
+      if (fake && money) { // someone imitating us or a company we deal with: withheld, never answered, never passed on
         if (!dedupe("em:" + m.id)) { audit({ type: "lookalike_sender", domain: addr.split("@")[1], imitates: fake, mailbox }); await tellOwner(`Lookalike sender withheld: ${addr.split("@")[1]}`, `An email from ${addr} was withheld: its domain imitates ${fake}. It was not answered and not passed on.\n\nSubject: ${(m.subject ?? "").slice(0, 200)}\n\nThis is how invoice and bank-detail fraud starts. Do not reply to it or pay anything it asks for. If you think it is genuine, call the company on a number you already have.`, `lookalike:${m.id}`).catch(() => undefined); }
         await markRead(m.id); handled++; continue;
       }

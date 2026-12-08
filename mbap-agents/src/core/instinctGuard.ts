@@ -1,3 +1,4 @@
+import { dubaiDay } from "./clock.js";
 import { randomBytes } from "node:crypto";
 import { audit } from "./audit.js";
 import { loadJson, saveJson } from "./persist.js";
@@ -32,7 +33,7 @@ export async function noteApiFail(ip: string, path: string, now = new Date()): P
 // ---- (b) daily activity report ----------------------------------------------------------------------------------
 interface Day { reads: Record<string, number>; ips: Record<string, number>; events: string[]; badKeys: number; blocked: string[] }
 type Store = { days: Record<string, Day>; sentFor?: string };
-const dubaiDay = (d: Date) => new Date(d.getTime() + 4 * 3_600_000).toISOString().slice(0, 10);
+// daily report bookkeeping runs on the Dubai day (a schedule): clock.ts
 const load = (): Store => loadJson<Store>("instinct-activity", { days: {} });
 function bump(now: Date, f: (d: Day) => void) {
   const s = load(), k = dubaiDay(now); const d = (s.days[k] ??= { reads: {}, ips: {}, events: [], badKeys: 0, blocked: [] }); f(d); d.events = d.events.slice(-300);

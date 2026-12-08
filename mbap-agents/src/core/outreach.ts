@@ -1,3 +1,5 @@
+import { checkGate, type Gate } from "./outgate.js";
+import { scrubOutbound } from "./supplierSecrecy.js";
 import { randomBytes } from "node:crypto";
 import { audit } from "./audit.js";
 import { loadJson, saveJson } from "./persist.js";
@@ -64,11 +66,13 @@ export function checkSendable(a: { to: string; subject: string; body: string; ki
   return null;
 }
 
+/** A reply in the client's own thread: through the outgoing gate, and scrubbed of supplier names like every other mail. */
+export async function gatedReply(mailbox: string, messageId: string, to: string, body: string, gate: Gate) { checkGate(gate, to, "email", "thread reply"); await replyToMessage(mailbox, messageId, scrubOutbound(body, to, "email")); }
 async function deliverEmail(d: { agent: AgentId; to: string; subject: string; body: string; kind: DraftKind; ref?: string; replyTo?: Draft["replyTo"] }) {
   const body = d.kind === "reply" ? d.body : d.body + FOOTER();
   const owner = ownerMailbox(), own = mailboxOf(d.agent); // each agent writes from its own mailbox when it has one
-  if ((d as Draft).replyTo) { const r = (d as Draft).replyTo!; await replyToMessage(r.mailbox, r.messageId, body); const s = st(); s.sent.push({ ts: new Date().toISOString(), agent: d.agent, to: norm(d.to), kind: "reply" }); save(s); return `reply-${Date.now().toString(36)}`; }
-  const id = await sendMail({ to: d.to, subject: d.subject, body, kind: d.kind === "reply" ? "onbehalf" : "outreach", ref: d.ref ?? d.agent, from: own, bcc: owner ? [owner] : undefined });
+  if ((d as Draft).replyTo) { const r = (d as Draft).replyTo!; await gatedReply(r.mailbox, r.messageId, d.to, body, { audience: "client" }); const s = st(); s.sent.push({ ts: new Date().toISOString(), agent: d.agent, to: norm(d.to), kind: "reply" }); save(s); return `reply-${Date.now().toString(36)}`; }
+  const id = await sendMail({ to: d.to, subject: d.subject, body, kind: d.kind === "reply" ? "onbehalf" : "outreach", ref: d.ref ?? d.agent, from: own, bcc: owner ? [owner] : undefined, gate: { audience: "client" } });
   const s = st(); s.sent.push({ ts: new Date().toISOString(), agent: d.agent, to: norm(d.to), kind: d.kind }); save(s);
   return id;
 }

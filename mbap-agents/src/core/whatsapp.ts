@@ -4,6 +4,7 @@ import { audit } from "./audit.js";
 import { DATA_DIR } from "./persist.js";
 import { recordUsage } from "./usage.js";
 import { scrubOutbound } from "./supplierSecrecy.js";
+import { checkGate, type Gate } from "./outgate.js";
 
 /**
  * WhatsApp Business Cloud API adapter (Meta). Env: WHATSAPP_TOKEN, WHATSAPP_PHONE_ID, WHATSAPP_APP_SECRET (webhook signature),
@@ -29,8 +30,9 @@ async function post(payload: Record<string, unknown>, label: string, phoneId?: s
   audit({ type: "whatsapp_sent", via: "meta", id, to: payload.to, label }); return id;
 }
 
-export const sendWhatsAppText = (to: string, body: string, phoneId?: string) => post({ to: digits(to), type: "text", text: { body: scrubOutbound(body, to, "WhatsApp").slice(0, 4000) } }, "text", phoneId);
-export function sendWhatsAppTemplate(to: string, params: string[]) {
+export const sendWhatsAppText = async (to: string, body: string, gate: Gate, phoneId?: string): Promise<string> => (checkGate(gate, to, "whatsapp", "text"), post({ to: digits(to), type: "text", text: { body: scrubOutbound(body, to, "WhatsApp").slice(0, 4000) } }, "text", phoneId));
+export async function sendWhatsAppTemplate(to: string, params: string[], gate: Gate): Promise<string> {
+  checkGate(gate, to, "whatsapp", "template");
   const name = process.env.WHATSAPP_FEEDBACK_TEMPLATE;
   if (!name) throw new Error("WHATSAPP_FEEDBACK_TEMPLATE is not set: create and get a feedback-request template approved in Meta Business Manager first");
   return post({ to: digits(to), type: "template", template: { name, language: { code: process.env.WHATSAPP_TEMPLATE_LANG ?? "en" }, components: [{ type: "body", parameters: params.map((text) => ({ type: "text", text })) }] } }, "template");
@@ -70,7 +72,8 @@ export async function fetchMedia(mediaId: string): Promise<{ data: Buffer; mime:
 }
 
 /** Send a file (an Excel P&L) as a WhatsApp document: upload the media, then message it. */
-export async function sendWhatsAppDocument(to: string, bytes: Buffer, filename: string, caption: string, phoneId?: string): Promise<string> {
+export async function sendWhatsAppDocument(to: string, bytes: Buffer, filename: string, caption: string, gate: Gate, phoneId?: string): Promise<string> {
+  checkGate(gate, to, "whatsapp", `document ${filename}`);
   const from = phoneId ?? process.env.WHATSAPP_PHONE_ID, id = `WA-${Date.now().toString(36)}`;
   recordUsage({ type: "whatsapp_text", qty: 1 });
   if (!waConfigured()) {

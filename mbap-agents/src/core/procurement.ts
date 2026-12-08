@@ -1,3 +1,4 @@
+import { utcDay } from "./clock.js";
 import { ceilingFor } from "../data/ceilings.js";
 import { audit } from "./audit.js";
 import { loadJson, saveJson } from "./persist.js";
@@ -26,7 +27,7 @@ export const CATEGORIES = ["fuel_supply", "depot_into_plane", "logistics", "othe
 export type SupplierStatus = "incumbent" | "approved" | "prospect" | "blocked";
 export interface Supplier { id: string; name: string; category: (typeof CATEGORIES)[number]; country: string; airports: string[]; contactName?: string; email?: string; phone?: string; status: SupplierStatus; sourceUrl?: string; notes: string; created: string; lastContacted?: string }
 export interface Contract { id: string; supplierId: string; item: Item; airport?: string; usdPerLitre: number; startDate: string; endDate?: string; status: "active" | "ended"; notes?: string; fromQuote?: string }
-export interface Quote { id: string; supplierId: string; item: Item; airport?: string; usdPerLitre: number; original: { value: number; unit: string }; terms?: string; validUntil?: string; receivedDate: string; source: "email" | "web" | "call" | "tender"; sourceUrl?: string; status: "open" | "superseded" | "awarded" | "rejected" | "pending_approval" | "declined"; /** the line of the supplier's mail the figure came from */ evidence?: string; decided?: { at: string; approve: boolean } }
+export interface Quote { id: string; supplierId: string; item: Item; airport?: string; usdPerLitre: number; original: { value: number; unit: string }; terms?: string; validUntil?: string; receivedDate: string; /** UTC timestamp of when it was recorded */ receivedAt?: string; source: "email" | "web" | "call" | "tender"; sourceUrl?: string; status: "open" | "superseded" | "awarded" | "rejected" | "pending_approval" | "declined"; /** the line of the supplier's mail the figure came from */ evidence?: string; decided?: { at: string; approve: boolean } }
 export interface Round { ts: string; direction: "out" | "in"; summary: string; usdPerLitre?: number }
 export interface Negotiation { id: string; supplierId: string; item: Item; airport?: string; opened: string; status: "open" | "awaiting_supplier" | "awaiting_human" | "stalled" | "agreed" | "closed_no_deal"; /** confidential: never put in a message */ targetUsdPerLitre?: number; rounds: Round[] }
 export interface Task { id: string; kind: "award" | "price_increase" | "new_supplier" | "contract_expiry" | "decision" | "help"; title: string; details: string; urgency: "normal" | "high" | "urgent"; supplierId?: string; quoteId?: string; contractId?: string; savingsUsdYear?: number; termEnd?: string; status: "open" | "approved" | "rejected"; created: string; resolved?: string; note?: string; used?: boolean }
@@ -38,7 +39,7 @@ const empty = (): Store => ({ n: {}, suppliers: [], contracts: [], quotes: [], n
 const st = (): Store => ({ ...empty(), ...loadJson<Store>("procurement", empty()) });
 const save = (s: Store) => saveJson("procurement", s);
 const nid = (s: Store, p: string) => `${p}-${String((s.n[p] = (s.n[p] ?? 0) + 1)).padStart(4, "0")}`;
-const day = (d: Date) => d.toISOString().slice(0, 10);
+const day = utcDay; // the one clock (clock.ts)
 const daysBetween = (a: string, b: string) => Math.floor((Date.parse(b) - Date.parse(a)) / 864e5);
 const norm = (x: string) => x.trim().toLowerCase().replace(/\s+/g, " ");
 const RANGE: Record<Item, [number, number]> = { fuel: [0.3, 3], depot: [0.003, 0.5], logistics: [0.003, 0.5], all_in: [0.3, 3], other: [0.0005, 3] };
@@ -62,13 +63,15 @@ export function saveSupplier(i: { name: string; category: Supplier["category"]; 
     hit.airports = [...new Set([...hit.airports, ...(i.airports ?? []).map((a) => a.toUpperCase())])]; hit.sourceUrl = i.sourceUrl ?? hit.sourceUrl; if (i.notes) hit.notes = (hit.notes ? hit.notes + " | " : "") + i.notes.slice(0, 300);
     save(s); return { ok: true, id: hit.id, created: false, note };
   }
-  const sup: Supplier = { id: nid(s, "S"), name: i.name.trim(), category: i.category, country: i.country.trim(), airports: (i.airports ?? []).map((a) => a.toUpperCase()), contactName: i.contactName, email: i.email?.toLowerCase(), phone: i.phone, status: "prospect", sourceUrl: i.sourceUrl, notes: (i.notes ?? "").slice(0, 400), created: day(now) };
+  const aps = (i.airports ?? []).map((a) => a.trim().toUpperCase()).filter((a) => /^[A-Z]{4}$/.test(a));
+  if (!aps.length) return { ok: false, error: "list the airports (ICAO codes, e.g. HKJK) this supplier serves: its prices count only there" };
+  const sup: Supplier = { id: nid(s, "S"), name: i.name.trim(), category: i.category, country: i.country.trim(), airports: aps, contactName: i.contactName, email: i.email?.toLowerCase(), phone: i.phone, status: "prospect", sourceUrl: i.sourceUrl, notes: (i.notes ?? "").slice(0, 400), created: day(now) };
   s.suppliers.push(sup); save(s); audit({ type: "supplier_saved", id: sup.id, name: sup.name }); return { ok: true, id: sup.id, created: true };
 }
 export function setSupplierStatus(id: string, status: SupplierStatus, actor: Session["actor"]["kind"]): string {
   if (actor !== "internal") return "REFUSED: only the owner can clear, block or change the status of a supplier.";
   const s = st(), x = s.suppliers.find((y) => y.id === id); if (!x) return "REFUSED: unknown supplier.";
-  x.status = status; save(s); audit({ type: "supplier_status", id, status }); return `${x.name} (${id}) is now ${status}.`;
+  const was = x.status; x.status = status; save(s); audit({ type: "supplier_status", id, status }); if (was !== status) void refreshSheet(); return `${x.name} (${id}) is now ${status}.`;
 }
 
 // ---------------------------------------------------------------- contracts and current price
@@ -80,18 +83,41 @@ export function addContract(i: { supplierId: string; item: Item; airport?: strin
   if (i.endDate && i.endDate < i.startDate) return "REFUSED: the end date is before the start date.";
   for (const c of s.contracts) if (c.status === "active" && c.supplierId === i.supplierId && sameScope(c, i)) { c.status = "ended"; c.endDate = c.endDate && c.endDate < day(now) ? c.endDate : day(now); }
   const c: Contract = { id: nid(s, "C"), supplierId: i.supplierId, item: i.item, airport: i.airport?.toUpperCase(), usdPerLitre: i.usdPerLitre, startDate: i.startDate, endDate: i.endDate, status: "active", notes: i.notes };
-  s.contracts.push(c); if (sup.status === "approved" || sup.status === "prospect") sup.status = "incumbent"; save(s); audit({ type: "contract_added", id: c.id, supplierId: c.supplierId });
+  s.contracts.push(c); if (sup.status === "approved" || sup.status === "prospect") sup.status = "incumbent"; save(s); audit({ type: "contract_added", id: c.id, supplierId: c.supplierId }); void refreshSheet(now);
   return `Recorded contract ${c.id}: ${sup.name}, ${c.item}${c.airport ? " @ " + c.airport : ""}, ${c.usdPerLitre} USD/L.`;
 }
-/** What MBAP pays now for an item: the active contract (airport-specific first), otherwise the company pricing model. */
-export function currentPrice(item: Item, airport?: string): { usdPerLitre: number; source: string; supplierId?: string; contractId?: string } | null {
-  const act = listContracts().filter((c) => c.item === item), a = airport?.toUpperCase();
+/** What the CONTRACT (or, without one, the company model) says an item costs. Only for contract comparisons (price gaps, award savings): what is actually used is costInUse. */
+export function contractPrice(item: Item, airport?: string, now = new Date()): { usdPerLitre: number; source: string; supplierId?: string; contractId?: string } | null {
+  const today = day(now), act = listContracts().filter((c) => c.item === item && c.startDate <= today && (!c.endDate || c.endDate >= today)), a = airport?.toUpperCase();
   const c = (a ? act.find((x) => x.airport === a) : undefined) ?? act.find((x) => !x.airport);
   if (c) return { usdPerLitre: c.usdPerLitre, source: `contract ${c.id}`, supplierId: c.supplierId, contractId: c.id };
   if (item === "fuel") return { usdPerLitre: PRICING.partner.price, source: "company pricing model (partner price, no contract recorded)" };
   if (item === "depot") return { usdPerLitre: PRICING.depotIntoPlane, source: "company pricing model (depot and into-plane, no contract recorded)" };
   return null;
 }
+export interface CostInUse { usd: number; basis: string; date: string | null; quoteId?: string; supplierId?: string; contractId?: string }
+/**
+ * THE price lookup: what one item costs MBAP at an airport right now. The price sheet, quotes, the approval cards and the price-increase checks all use this.
+ * Order: the lowest live, approved price from a cleared supplier at that airport (a price sent without an airport counts only at the airports on that
+ * supplier's record), else the contract in force today, else the company model. Prices waiting for approval, expired or from a blocked supplier never count.
+ */
+export function costInUse(item: Item, icao?: string, now = new Date()): CostInUse | null {
+  const s = st(), a = icao?.toUpperCase();
+  if (a) {
+    const ok = new Set(s.suppliers.filter((x) => x.status === "incumbent" || x.status === "approved").map((x) => x.id)), sup = new Map(s.suppliers.map((x) => [x.id, x]));
+    const qs = s.quotes.filter((q) => q.item === item && q.status === "open" && ok.has(q.supplierId) && quoteIsLive(q, now) && (q.airport === a || (!q.airport && !!sup.get(q.supplierId)?.airports.includes(a))));
+    const here = qs.filter((q) => q.airport === a), pool = here.length ? here : qs, best = [...pool].sort((x, y) => x.usdPerLitre - y.usdPerLitre)[0];
+    if (best) return { usd: best.usdPerLitre, basis: `${item}: quote ${best.id} (${best.receivedDate})`, date: best.receivedDate, quoteId: best.id, supplierId: best.supplierId };
+  }
+  const c = contractPrice(item, a, now); if (!c) return null;
+  return { usd: c.usdPerLitre, basis: `${item}: ${c.source}`, date: c.contractId ? day(now) : null, supplierId: c.supplierId, contractId: c.contractId };
+}
+/** costInUse in the older shape. */
+export function currentPrice(item: Item, airport?: string, now = new Date()): { usdPerLitre: number; source: string; supplierId?: string; contractId?: string } | null {
+  const c = costInUse(item, airport, now); return c ? { usdPerLitre: c.usd, source: c.basis.replace(/^\w+: /, ""), supplierId: c.supplierId, contractId: c.contractId } : null;
+}
+/** After any change to what prices are used (approval, owner-entered price, supplier cleared or blocked, contract): the price sheet is recomputed at once, so quotes never run on yesterday's figures. */
+async function refreshSheet(now = new Date()) { try { const D = await import("./dailyPrice.js"); await D.raiseFlags(D.computeDailyPrices(now), now); } catch (e) { audit({ type: "price_sheet_refresh_failed", error: String(e).slice(0, 100) }); } }
 
 // ---------------------------------------------------------------- quotes
 export const listQuotes = (f: { supplierId?: string; item?: Item; status?: Quote["status"] } = {}) => st().quotes.filter((q) => (!f.supplierId || q.supplierId === f.supplierId) && (!f.item || q.item === f.item) && (!f.status || q.status === f.status));
@@ -111,16 +137,17 @@ export async function recordQuote(i: QuoteInput, actor: Session["actor"]["kind"]
   if (!(price >= lo && price <= hi)) return { ok: false, error: `${price} USD/L is outside the plausible range for ${i.item} (${lo} to ${hi}): check the unit and the figure with the supplier` };
   const dup = s.quotes.find((q) => q.supplierId === i.supplierId && sameScope(q, i) && q.usdPerLitre === price && q.receivedDate === i.receivedDate);
   if (dup) return { ok: true, id: dup.id, usdPerLitre: price, duplicate: true, vsCurrent: null };
-  const cur0 = currentPrice(i.item, i.airport), vs0 = cur0 ? { current: cur0.usdPerLitre, diff: +(price - cur0.usdPerLitre).toFixed(5), pct: +(((price - cur0.usdPerLitre) / cur0.usdPerLitre) * 100).toFixed(2) } : null;
+  const cur0 = currentPrice(i.item, i.airport, now), vs0 = cur0 ? { current: cur0.usdPerLitre, diff: +(price - cur0.usdPerLitre).toFixed(5), pct: +(((price - cur0.usdPerLitre) / cur0.usdPerLitre) * 100).toFixed(2) } : null;
   if (i.needsApproval ?? actor !== "internal") { // every new supplier price waits for the owner: nothing is priced from it until he approves it in the Prices tab
     for (const q of s.quotes) if (q.status === "pending_approval" && q.supplierId === i.supplierId && sameScope(q, i)) q.status = "superseded"; // only the newest waits
-    const q: Quote = { id: nid(s, "Q"), supplierId: i.supplierId, item: i.item, airport: i.airport?.toUpperCase(), usdPerLitre: price, original: { value: i.value, unit: i.unit }, terms: i.terms?.slice(0, 300), validUntil: i.validUntil, receivedDate: i.receivedDate, source: i.source, sourceUrl: i.sourceUrl, status: "pending_approval", evidence: i.evidence?.slice(0, 300) };
+    const q: Quote = { id: nid(s, "Q"), supplierId: i.supplierId, item: i.item, airport: i.airport?.toUpperCase(), usdPerLitre: price, original: { value: i.value, unit: i.unit }, terms: i.terms?.slice(0, 300), validUntil: i.validUntil, receivedDate: i.receivedDate, receivedAt: now.toISOString(), source: i.source, sourceUrl: i.sourceUrl, status: "pending_approval", evidence: i.evidence?.slice(0, 300) };
     s.quotes.push(q); save(s); audit({ type: "quote_pending_approval", id: q.id, supplierId: q.supplierId, usdPerLitre: price }); return { ok: true, id: q.id, usdPerLitre: price, vsCurrent: vs0, pending: true };
   }
   for (const q of s.quotes) if (q.status === "open" && q.supplierId === i.supplierId && sameScope(q, i)) q.status = "superseded";
-  const q: Quote = { id: nid(s, "Q"), supplierId: i.supplierId, item: i.item, airport: i.airport?.toUpperCase(), usdPerLitre: price, original: { value: i.value, unit: i.unit }, terms: i.terms?.slice(0, 300), validUntil: i.validUntil, receivedDate: i.receivedDate, source: i.source, sourceUrl: i.sourceUrl, status: "open" };
+  const q: Quote = { id: nid(s, "Q"), supplierId: i.supplierId, item: i.item, airport: i.airport?.toUpperCase(), usdPerLitre: price, original: { value: i.value, unit: i.unit }, terms: i.terms?.slice(0, 300), validUntil: i.validUntil, receivedDate: i.receivedDate, receivedAt: now.toISOString(), source: i.source, sourceUrl: i.sourceUrl, status: "open" };
   s.quotes.push(q); save(s); audit({ type: "quote_recorded", id: q.id, supplierId: q.supplierId, usdPerLitre: price });
-  const cur = currentPrice(i.item, i.airport), vs = cur ? { current: cur.usdPerLitre, diff: +(price - cur.usdPerLitre).toFixed(5), pct: +(((price - cur.usdPerLitre) / cur.usdPerLitre) * 100).toFixed(2) } : null;
+  await refreshSheet(now);
+  const cur = cur0, vs = vs0; // compared with what was in use BEFORE this price
   let escalated: string | undefined;
   if (vs && cur?.supplierId === i.supplierId && vs.pct > 0.5) { // the incumbent is asking for MORE: a human decides, always
     const t = await addTask({ kind: "price_increase", title: `${sup.name} quotes ${price} USD/L for ${i.item}, up from ${cur.usdPerLitre}`, details: `Incumbent ${sup.name} (${sup.id}) quoted ${price} USD/L on ${i.receivedDate} against the current ${cur.usdPerLitre} USD/L (${vs.pct}% more). Quote ${q.id}. Decide whether to push back, accept, or tender the business.`, urgency: "high", supplierId: sup.id, quoteId: q.id }, now);
@@ -130,7 +157,7 @@ export async function recordQuote(i: QuoteInput, actor: Session["actor"]["kind"]
 }
 
 /** Supplier prices waiting for the owner, newest first, with the current price they would replace. */
-export function pendingPrices() { const s = st(); return s.quotes.filter((q) => q.status === "pending_approval").map((q) => { const cur = currentPrice(q.item, q.airport); return { ...q, supplier: s.suppliers.find((x) => x.id === q.supplierId)?.name ?? q.supplierId, current: cur?.usdPerLitre ?? null, pct: cur ? +(((q.usdPerLitre - cur.usdPerLitre) / cur.usdPerLitre) * 100).toFixed(2) : null }; }).reverse(); }
+export function pendingPrices() { const s = st(); return s.quotes.filter((q) => q.status === "pending_approval").map((q) => { const cur = currentPrice(q.item, q.airport); return { ...q, usedNowBasis: cur?.source ?? null, supplier: s.suppliers.find((x) => x.id === q.supplierId)?.name ?? q.supplierId, current: cur?.usdPerLitre ?? null, pct: cur ? +(((q.usdPerLitre - cur.usdPerLitre) / cur.usdPerLitre) * 100).toFixed(2) : null }; }).reverse(); }
 /** The owner approves or declines one supplier price. Approved: it replaces that supplier's earlier price for the same item and airport and enters the price sheet. */
 export async function decidePrice(id: string, approve: boolean, actor: Session["actor"]["kind"], now = new Date()): Promise<string> {
   if (actor !== "internal") return "REFUSED: only the owner approves supplier prices.";
@@ -139,10 +166,11 @@ export async function decidePrice(id: string, approve: boolean, actor: Session["
   if (approve && q.validUntil && q.validUntil < day(now)) return `REFUSED: ${q.id} expired on ${q.validUntil}. Decline it and ask ${sup?.name ?? "the supplier"} for a current price.`;
   if (approve) { const newer = s.quotes.find((x) => x.status === "open" && x.supplierId === q.supplierId && sameScope(x, q) && x.receivedDate > q.receivedDate); if (newer) return `REFUSED: a newer price from ${sup?.name ?? "this supplier"} (${newer.id}, ${newer.receivedDate}, ${newer.usdPerLitre} USD/L) is already in use. Decline ${q.id}.`; }
   if (!approve) { q.status = "declined"; q.decided = { at: now.toISOString(), approve: false }; save(s); audit({ type: "supplier_price_declined", id: q.id }); return `${q.id} declined: ${sup?.name ?? q.supplierId} ${q.airport ?? ""} ${q.usdPerLitre} USD/L is not used.`; }
-  const cur = currentPrice(q.item, q.airport);
+  const cur = currentPrice(q.item, q.airport, now);
   for (const x of s.quotes) if (x.status === "open" && x.supplierId === q.supplierId && sameScope(x, q)) x.status = "superseded";
   q.status = "open"; q.decided = { at: now.toISOString(), approve: true }; save(s); audit({ type: "supplier_price_approved", id: q.id, usdPerLitre: q.usdPerLitre });
   if (cur && cur.supplierId === q.supplierId && q.usdPerLitre > cur.usdPerLitre * 1.005) await addTask({ kind: "price_increase", title: `${sup?.name} raised ${q.item} to ${q.usdPerLitre} USD/L from ${cur.usdPerLitre}`, details: `You approved ${q.id}. Decide whether to push back or tender the business.`, urgency: "normal", supplierId: q.supplierId, quoteId: q.id } as any, now);
+  await refreshSheet(now);
   return `${q.id} approved: ${sup?.name ?? q.supplierId} ${q.airport ?? ""} ${q.item} ${q.usdPerLitre} USD/L is now used.`;
 }
 
@@ -159,7 +187,7 @@ export function priceGaps(now = new Date()): { monthlyLitres: number; gaps: Gap[
   for (const q of live) keys.set(`${q.item}|${q.airport ?? ""}`, { item: q.item, airport: q.airport });
   const gaps: Gap[] = [];
   for (const k of keys.values()) {
-    const cur = currentPrice(k.item, k.airport), qs = live.filter((q) => sameScope(q, k)).sort((a, b) => a.usdPerLitre - b.usdPerLitre), b = qs[0];
+    const cur = contractPrice(k.item, k.airport, now), qs = live.filter((q) => sameScope(q, k)).sort((a, b) => a.usdPerLitre - b.usdPerLitre), b = qs[0];
     const gap = cur && b ? +(cur.usdPerLitre - b.usdPerLitre).toFixed(5) : null;
     gaps.push({ ...k, current: cur?.usdPerLitre ?? null, currentSource: cur?.source ?? null, best: b ? { quoteId: b.id, supplierId: b.supplierId, supplier: s.suppliers.find((x) => x.id === b.supplierId)?.name ?? b.supplierId, usdPerLitre: b.usdPerLitre, validUntil: b.validUntil } : null, gapUsdPerLitre: gap, savingsUsdYear: gap !== null && gap > 0 && litres ? Math.round(gap * litres * 12) : gap !== null && gap <= 0 ? 0 : null, liveQuotes: qs.length });
   }
@@ -195,7 +223,7 @@ export async function addTask(i: Omit<Task, "id" | "status" | "created">, now = 
   const t: Task = { ...i, id: nid(s, "T"), status: "open", created: day(now) }; s.tasks.push(t); save(s); audit({ type: "procurement_task", id: t.id, kind: t.kind, urgency: t.urgency });
   const to = getSettings().ownerEmail;
   if (to && (t.urgency === "high" || t.urgency === "urgent")) {
-    try { await sendMail({ to, subject: `MBAP procurement needs you: ${t.title}`.slice(0, 160), body: `${t.details}\n\nDecide in the control panel (Procurement tab) or tell the Procurement agent your decision.`, kind: "procurement", ref: t.id, from: mailboxOf("procurement") }); } catch (e) { audit({ type: "procurement_notify_failed", id: t.id, error: String(e).slice(0, 120) }); }
+    try { await sendMail({ to, subject: `MBAP procurement needs you: ${t.title}`.slice(0, 160), body: `${t.details}\n\nDecide in the control panel (Procurement tab) or tell the Procurement agent your decision.`, kind: "procurement", ref: t.id, from: mailboxOf("procurement"), gate: { audience: "owner" } }); } catch (e) { audit({ type: "procurement_notify_failed", id: t.id, error: String(e).slice(0, 120) }); }
   }
   return { id: t.id, isNew: true };
 }
@@ -205,7 +233,7 @@ export function recommendAward(i: { quoteId: string; rationale: string; contract
   if (!quoteIsLive(q, now)) return "REFUSED: that quote is no longer live (expired, superseded or already decided): ask the supplier to re-confirm it first.";
   const sup = s.suppliers.find((x) => x.id === q.supplierId)!;
   if (sup.status !== "approved" && sup.status !== "incumbent") return `REFUSED: ${sup.name} is ${sup.status}: the owner must clear this supplier first (involve_human, kind new_supplier).`;
-  const cur = currentPrice(q.item, q.airport), litres = monthlyLitres(now), save$ = cur && litres ? Math.round((cur.usdPerLitre - q.usdPerLitre) * litres * 12) : undefined;
+  const cur = contractPrice(q.item, q.airport, now), litres = monthlyLitres(now), save$ = cur && litres ? Math.round((cur.usdPerLitre - q.usdPerLitre) * litres * 12) : undefined;
   const big = save$ !== undefined && Math.abs(save$) >= getSettings().procurement.escalateSavingsUsdYear;
   return addTask({ kind: "award", title: `Award ${q.item}${q.airport ? " @ " + q.airport : ""} to ${sup.name} at ${q.usdPerLitre} USD/L`, details: `Quote ${q.id} from ${sup.name} (${sup.id}): ${q.usdPerLitre} USD/L${q.terms ? ", terms: " + q.terms : ""}${q.validUntil ? ", valid until " + q.validUntil : ""}. Current: ${cur ? cur.usdPerLitre + " USD/L (" + cur.source + ")" : "none recorded"}. ${save$ !== undefined ? `Estimated saving ${save$} USD a year on ${litres} L a month.` : "Savings cannot be sized (no recent invoices or no current price)."}\nAgent's rationale: ${i.rationale.slice(0, 600)}\nApproving records the new contract price; nothing is signed or ordered by the agent.`, urgency: big ? "high" : "normal", supplierId: sup.id, quoteId: q.id, savingsUsdYear: save$, termEnd: i.contractEnd }, now);
 }
@@ -267,7 +295,7 @@ const FOOT = "\n\n--\nMBAP Procurement, Dubai";
 async function deliver(m: Msg, s: Store, now: Date) {
   const sup = s.suppliers.find((x) => x.id === m.supplierId)!, owner = getSettings().ownerEmail || undefined;
   if (blockSupplierMail(m.quoteId, `procurement_${m.kind}`, sup.email ?? "")) { m.status = "rejected"; m.resolved = now.toISOString(); return; }
-  await sendMail({ to: sup.email!, subject: m.subject, body: m.body + FOOT, kind: "procurement", ref: m.id, from: mailboxOf("procurement") ?? owner, bcc: owner ? [owner] : undefined });
+  await sendMail({ to: sup.email!, subject: m.subject, body: m.body + FOOT, kind: "procurement", ref: m.id, from: mailboxOf("procurement") ?? owner, bcc: owner ? [owner] : undefined, gate: { audience: "supplier", quoteId: m.quoteId } });
   m.status = "sent"; m.resolved = now.toISOString(); sup.lastContacted = day(now);
   if (m.kind === "acceptance") { const t = s.tasks.find((x) => x.kind === "award" && x.status === "approved" && x.supplierId === m.supplierId && x.quoteId === m.quoteId); if (t) t.used = true; }
   const n = s.negotiations.find((x) => x.id === m.negotiationId); if (n) { n.rounds.push({ ts: now.toISOString(), direction: "out", summary: `${m.kind}: ${m.subject}`.slice(0, 200) }); if (n.status !== "agreed") n.status = "awaiting_supplier"; }
@@ -322,7 +350,7 @@ export async function flagExpiries(now = new Date()): Promise<number> {
 export const procurementSummary = (now = new Date()) => { const s = st(); return { suppliers: s.suppliers, contracts: s.contracts.filter((c) => c.status === "active"), quotes: s.quotes.filter((q) => quoteIsLive(q, now)), negotiations: s.negotiations.filter((n) => !["agreed", "closed_no_deal"].includes(n.status)), tasks: s.tasks.filter((t) => t.status === "open"), messages: s.messages.filter((m) => m.status === "pending"), gaps: priceGaps(now) }; };
 
 // ---------------------------------------------------------------- the daily price request (templated by code: it commits MBAP to nothing and says nothing about costs)
-const dayName = (d: Date) => d.toISOString().slice(0, 10);
+const dayName = utcDay;
 /** Suppliers are asked to confirm any government price or ceiling at the airports we serve: the owner approves what the agent may then apply. */
 const ceilAsk = (icaos: string[]) => { const c = icaos.map((i) => ceilingFor(i)).filter(Boolean); return c.length ? `\n\nGovernment-regulated price: for ${c.map((x) => `${x!.place} (${x!.icao})`).join(", ")}, please confirm whether a regulated Jet A-1 price or ceiling currently applies, the figure and currency, and the date it took effect. If it changed recently, please send the order or notice.` : `\n\nGovernment-regulated price: if a government price or ceiling applies to Jet A-1 at any of these airports, please tell us the figure, the currency and the date it took effect.`; };
 export function priceRequestText(supplierId: string, now = new Date()): { subject: string; body: string } | null {

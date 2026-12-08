@@ -14,6 +14,7 @@ const { invoices } = await import("../src/data/store.js");
 const { suppress } = await import("../src/core/outreach.js");
 
 const NOW = new Date("2026-12-15T10:00:00Z"), D = process.env.MBAP_DATA_DIR!, cfg = getSettings().procurement;
+getSettings().marketing.airports = []; // this file tests procurement alone: no price sheet (the sheet and its alerts are tested in quotes.ts)
 const plus = (d: number) => new Date(NOW.getTime() + d * 864e5);
 const iso = (d: Date) => d.toISOString().slice(0, 10);
 const outbox = () => { try { return readFileSync(join(D, "outbox.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l)); } catch { return []; } };
@@ -27,8 +28,8 @@ assert.deepEqual([cfg.enabled, cfg.autoSend, cfg.dailyCap, cfg.challengeEveryDay
 
 // ---------------------------------------------------------------- suppliers: found online = prospect, never contactable; contacts of cleared ones are the owner's
 const A = P.saveSupplier({ name: "Gulf Aviation Fuels", category: "fuel_supply", country: "UAE", airports: ["omdb"], contactName: "Sam", email: "Sales@GulfAvFuels.example", sourceUrl: "https://gulfavfuels.example" }, "system", NOW) as any;
-const B = P.saveSupplier({ name: "Savanna Energy", category: "fuel_supply", country: "Kenya", email: "trade@savanna.example" }, "system", NOW) as any;
-const C = P.saveSupplier({ name: "Desert Depot Services", category: "depot_into_plane", country: "UAE", email: "ops@desertdepot.example" }, "system", NOW) as any;
+const B = P.saveSupplier({ name: "Savanna Energy", airports: ["HKJK", "FAOR", "FZAA", "OMDB"], category: "fuel_supply", country: "Kenya", email: "trade@savanna.example" }, "system", NOW) as any;
+const C = P.saveSupplier({ name: "Desert Depot Services", airports: ["HKJK", "FAOR", "FZAA", "OMDB"], category: "depot_into_plane", country: "UAE", email: "ops@desertdepot.example" }, "system", NOW) as any;
 assert.deepEqual([A.id, A.created, B.id, C.id], ["S-0001", true, "S-0002", "S-0003"]);
 assert.deepEqual(P.listSuppliers().map((s) => [s.status, s.email]), [["prospect", "sales@gulfavfuels.example"], ["prospect", "trade@savanna.example"], ["prospect", "ops@desertdepot.example"]]); assert.deepEqual(P.getSupplier("S-0001")!.airports, ["OMDB"]);
 assert.equal((P.saveSupplier({ name: "  gulf aviation  fuels", category: "fuel_supply", country: "uae", notes: "also does Fujairah" }, "system", NOW) as any).created, false, "same company is merged, not duplicated"); assert.equal(P.listSuppliers().length, 3);
@@ -90,7 +91,7 @@ inv("I1", "2026-10-08", 120_000); inv("I2", "2026-11-05", 100_000); inv("I3", "2
 // ---------------------------------------------------------------- messages to suppliers: code decides what may be written
 const msg = (o: any, kind: "internal" | "system" | "external" = "system", now = NOW) => P.submitSupplierMessage({ supplierId: "S-0002", kind: "rfq", subject: "Request for quote: Jet A-1", body: "Please send your best delivered price in USD per litre for 100,000 litres a month of Jet A-1 at HKJK and OMDB, 30 day payment, for 12 months.", item: "fuel", ...o }, kind, now);
 assert.match(await msg({}, "external"), /REFUSED: only the owner or the scheduled procurement job/);
-P.setSupplierStatus("S-0004", "approved", "internal"); const D4 = P.saveSupplier({ name: "Steppe Fuel Trading", category: "fuel_supply", country: "Kazakhstan", email: "info@steppefuel.example", sourceUrl: "https://steppefuel.example" }, "system", NOW) as any; assert.equal(D4.id, "S-0004");
+P.setSupplierStatus("S-0004", "approved", "internal"); const D4 = P.saveSupplier({ name: "Steppe Fuel Trading", airports: ["UAAA"], category: "fuel_supply", country: "Kazakhstan", email: "info@steppefuel.example", sourceUrl: "https://steppefuel.example" }, "system", NOW) as any; assert.equal(D4.id, "S-0004");
 assert.match(await msg({ supplierId: "S-0004" }), /REFUSED: Steppe Fuel Trading has not been cleared by the owner/, "a prospect found online is never contacted");
 P.setSupplierStatus("S-0004", "blocked", "internal"); assert.match(await msg({ supplierId: "S-0004" }), /is blocked/); P.setSupplierStatus("S-0004", "prospect", "internal");
 assert.match(await msg({ supplierId: "S-0099" }), /unknown supplier/);
@@ -124,7 +125,7 @@ cfg.dailyCap = 2; const cap = plus(100);
 assert.match(await msg({ ...ch, supplierId: "S-0001", subject: "Challenge A" }, "system", cap), /^Draft M-0008/); assert.match(await msg({ supplierId: "S-0003", item: "depot", kind: "rfq", subject: "Depot rfq", body: "Please quote your into-plane fee per litre at OMDB for 100,000 litres a month, 12 months, 30 day payment terms." }, "system", cap), /^Draft M-0009/);
 assert.match(await msg({ supplierId: "S-0002", kind: "clarification", subject: "Third message today" }, "system", cap), /today's cap of 2 supplier messages is reached/); cfg.dailyCap = 10; await P.resolveMessage("M-0008", false, cap); await P.resolveMessage("M-0009", false, cap);
 // suppressed addresses
-const Z = P.saveSupplier({ name: "Zeta Trading", category: "fuel_supply", country: "Egypt", email: "zeta@zeta.example" }, "system", NOW) as any; P.setSupplierStatus(Z.id, "approved", "internal"); suppress("zeta@zeta.example", "asked to stop"); assert.match(await msg({ supplierId: Z.id, kind: "clarification", subject: "Clarification" }, "system", plus(300)), /asked not to be contacted/);
+const Z = P.saveSupplier({ name: "Zeta Trading", airports: ["HKJK", "FAOR", "FZAA", "OMDB"], category: "fuel_supply", country: "Egypt", email: "zeta@zeta.example" }, "system", NOW) as any; P.setSupplierStatus(Z.id, "approved", "internal"); suppress("zeta@zeta.example", "asked to stop"); assert.match(await msg({ supplierId: Z.id, kind: "clarification", subject: "Clarification" }, "system", plus(300)), /asked not to be contacted/);
 // autoSend: goes straight out, but only to cleared suppliers and under the same rules
 cfg.autoSend = true; const n0 = outbox().length; assert.match(await msg({ supplierId: "S-0003", item: "depot", subject: "Depot quote", body: "Please quote your into-plane fee per litre at OMDB for 100,000 litres a month, 12 months, 30 day payment terms." }, "system", plus(200)), /^Sent rfq M-/);
 assert.equal(outbox().length, n0 + 1); assert.equal(outbox().at(-1).to, "ops@desertdepot.example"); assert.match(await msg({ supplierId: "S-0004" }, "system", plus(200)), /REFUSED/); assert.equal(outbox().length, n0 + 1, "a prospect is still refused with autoSend on");
@@ -146,7 +147,7 @@ assert.match(await acc(), /an acceptance can only follow an award the owner appr
 assert.match(P.resolveTask(aw.id, true, "ok", "system", NOW), /REFUSED: only the owner decides/); assert.match(P.resolveTask(aw.id, true, "ok", "external", NOW), /REFUSED/);
 assert.match(await acc({ supplierId: "S-0001" }), /an acceptance can only follow an award/); // wrong supplier
 const done = P.resolveTask(aw.id, true, "go ahead", "internal", NOW); assert.match(done, /Contract C-\d+ recorded at 1.05 USD\/L/);
-assert.deepEqual([P.currentPrice("fuel")!.usdPerLitre, P.currentPrice("fuel")!.supplierId], [1.05, "S-0002"]); assert.equal(P.listContracts(false).filter((c) => c.status === "ended" && c.item === "fuel" && !c.airport).length >= 1, true, "the old general fuel contract ended");
+assert.deepEqual([P.currentPrice("fuel", undefined, NOW)!.usdPerLitre, P.currentPrice("fuel", undefined, NOW)!.supplierId], [1.05, "S-0002"]); assert.equal(P.listContracts(false).filter((c) => c.status === "ended" && c.item === "fuel" && !c.airport).length >= 1, true, "the old general fuel contract ended");
 assert.deepEqual([P.getSupplier("S-0002")!.status, P.listQuotes({ supplierId: "S-0002", item: "fuel" }).find((x) => x.id === best.id)!.status, P.listNegotiations(false).find((n) => n.id === "N-0001")!.status, P.listContracts().find((c) => c.fromQuote === best.id)!.endDate], ["incumbent", "awarded", "agreed", "2027-12-15"]);
 assert.match(P.resolveTask(aw.id, false, "", "internal", NOW), /already approved/);
 assert.match(P.setNegotiationStatus("N-0001", "stalled"), /already agreed/, "only an approved award can agree a negotiation");
@@ -163,7 +164,7 @@ await P.recordQuote({ supplierId: "S-0003", item: "depot", value: 0.019, unit: "
 const t3 = P.listTasks("open").find((x) => x.quoteId === q3.id)!; assert.match(P.resolveTask(t3.id, true, "", "internal", plus(1)), /REFUSED: quote .* is superseded/); assert.equal(P.currentPrice("depot")!.usdPerLitre, 0.03); assert.equal(P.listTasks("open").some((x) => x.id === t3.id), true, "the decision stays open");
 
 // ---------------------------------------------------------------- new suppliers wait for the owner's clearance
-const sup5 = P.saveSupplier({ name: "Shady Traders", category: "fuel_supply", country: "X", email: "a@shady.example" }, "system") as any; await P.addTask({ kind: "new_supplier", title: "Clear Shady", details: "d", urgency: "normal", supplierId: sup5.id }); assert.match(P.resolveTask(P.listTasks("open").find((x) => x.supplierId === sup5.id)!.id, false, "sanctions risk", "internal", NOW), /is now blocked/);
+const sup5 = P.saveSupplier({ name: "Shady Traders", airports: ["HKJK", "FAOR", "FZAA", "OMDB"], category: "fuel_supply", country: "X", email: "a@shady.example" }, "system") as any; await P.addTask({ kind: "new_supplier", title: "Clear Shady", details: "d", urgency: "normal", supplierId: sup5.id }); assert.match(P.resolveTask(P.listTasks("open").find((x) => x.supplierId === sup5.id)!.id, false, "sanctions risk", "internal", NOW), /is now blocked/);
 
 // ---------------------------------------------------------------- contracts about to end are flagged by code, once
 assert.deepEqual(P.contractsEnding(90, NOW), [], "the awarded fuel contract runs to 2027, the depot one to 2027: nothing ends soon");

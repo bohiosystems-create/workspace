@@ -5,7 +5,7 @@ import { llmConfigured, FAST_MODEL } from "./models.js";
 import { listSuppliers, recordQuote, ITEMS, type Item, type Supplier } from "./procurement.js";
 import { logReply, outreachFor } from "./sourcing.js";
 import { tellOwner } from "./ownerNotify.js";
-import { dubaiDate } from "./supplierCadence.js";
+import { dubaiDay as dubaiDate, dubaiHour, utcDay } from "./clock.js";
 import { bankChangeWords } from "./fraudGuard.js";
 import type { AgentDef, Session } from "./types.js";
 
@@ -48,7 +48,7 @@ export async function handleSupplierMail(sup: Supplier, subject: string, body: s
     if (!/^[A-Z]{4}$/.test(icao) || (sup.airports.length && !sup.airports.includes(icao))) { lines.push(`skipped ${raw}: airport ${icao || "?"} is not one ${sup.name} serves on file`); continue; }
     const value = Number(raw.replace(/,/g, "")); const unit = ["USD/L", "USD/gal", "USD/bbl", "USD/MT"].includes(p?.unit) ? p.unit : "USD/L";
     const validUntil = /^\d{4}-\d{2}-\d{2}$/.test(String(p?.validUntil ?? "")) ? p.validUntil : undefined;
-    const r = await recordQuote({ supplierId: sup.id, item, airport: icao, value, unit, receivedDate: now.toISOString().slice(0, 10) /* UTC, same as recordQuote */, validUntil, source: "email", needsApproval: true, evidence: lineOf(raw) }, "system", now);
+    const r = await recordQuote({ supplierId: sup.id, item, airport: icao, value, unit, receivedDate: utcDay(now), validUntil, source: "email", needsApproval: true, evidence: lineOf(raw) }, "system", now);
     lines.push(r.ok ? `${icao} ${item}: ${r.usdPerLitre} USD/L waiting for your approval${r.vsCurrent ? ` (${r.vsCurrent.pct > 0 ? "+" : ""}${r.vsCurrent.pct}% vs the price used now)` : ""}` : `${icao} ${item} ${raw}: not recorded (${r.error})`);
   }
   if (read?.noChange && !lines.length) lines.push("says prices are unchanged: nothing new recorded; check the price sheet if the old prices have expired");
@@ -61,7 +61,7 @@ export async function handleSupplierMail(sup: Supplier, subject: string, body: s
 
 /** Scheduler: once a day from 09:00 Dubai, if supplier prices or sourcing offers wait for the owner, one reminder. */
 export async function pendingPricesReminder(now = new Date()): Promise<void> {
-  if (new Date(now.getTime() + 4 * 36e5).getUTCHours() < 9) return; const today = dubaiDate(now), st = loadJson<{ day?: string }>("price-reminder", {}); if (st.day === today) return;
+  if (dubaiHour(now) < 9) return; const today = dubaiDate(now), st = loadJson<{ day?: string }>("price-reminder", {}); if (st.day === today) return;
   const { pendingPrices } = await import("./procurement.js"), { pendingOffers } = await import("./sourcing.js"); const p = pendingPrices(), o = pendingOffers(); saveJson("price-reminder", { day: today }); if (!p.length && !o.length) return;
   await tellOwner(`${p.length + o.length} supplier price${p.length + o.length === 1 ? "" : "s"} waiting for you`, `Nothing below is used until you approve it (tellus, Prices tab, or reply in plain words).\n\n${[...p.map((q) => `- ${q.id} ${q.supplier} ${q.airport ?? ""} ${q.item}: ${q.usdPerLitre} USD/L${q.pct !== null ? ` (${q.pct > 0 ? "+" : ""}${q.pct}% vs now)` : " (new)"}`), ...o.map((x) => `- ${x.id} new supplier ${x.supplier} at ${x.airport}: ${x.priceUsdPerL ?? "no price"} USD/L`)].join("\n")}`, `price-reminder:${today}`).catch(() => undefined);
 }

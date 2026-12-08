@@ -1,3 +1,4 @@
+import { scheduleTime } from "./clock.js";
 import { audit } from "./audit.js";
 import { slaNudges } from "./quoting.js";
 import { securityDigestIfDue } from "./securityDigest.js";
@@ -10,10 +11,8 @@ import { clientChases } from "./lifecycle.js";
 import { volumeAlert } from "./volumeWatch.js";
 import { pollInbox } from "./inbound.js";
 
-export function nowInTz(tz: string, d = new Date()) {
-  const p = Object.fromEntries(new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false }).formatToParts(d).map((x) => [x.type, x.value]));
-  return { date: `${p.year}-${p.month}-${p.day}`, hm: `${p.hour === "24" ? "00" : p.hour}:${p.minute}` };
-}
+/** The schedule clock (clock.ts). The tz argument is kept for callers; the Settings time zone decides. */
+export function nowInTz(_tz: string, d = new Date()) { const t = scheduleTime(d); return { date: t.date, hm: t.hm }; }
 
 /**
  * The scheduler: one pass every 30 seconds, all in code, no model calls except what a client message needs.

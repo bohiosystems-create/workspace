@@ -4,10 +4,12 @@ import { DATA_DIR } from "./persist.js";
 import { recordUsage } from "./usage.js";
 import { getSettings } from "./settings.js";
 import { scrubOutbound } from "./supplierSecrecy.js";
+import { checkGate, type Gate } from "./outgate.js";
 
 export interface Mail { to: string; subject: string; body: string; html?: boolean; kind: "invoice" | "collection" | "report" | "outreach" | "onbehalf" | "care" | "procurement" | "logistics"; ref: string;
   /** Mailbox to send from (the owner's, for on-behalf mail). Defaults to MAIL_SENDER. Must be inside the app's Exchange access policy. */
-  from?: string; /** visible copy (set by the caller only) */ cc?: string[]; bcc?: string[]; /** where "Reply" goes (e.g. the client, on our own record copy of a web request) */ replyTo?: string; attachments?: { name: string; contentType: string; bytes: Buffer }[] }
+  from?: string; /** visible copy (set by the caller only) */ cc?: string[]; bcc?: string[]; /** where "Reply" goes (e.g. the client, on our own record copy of a web request) */ replyTo?: string; attachments?: { name: string; contentType: string; bytes: Buffer }[];
+  /** who this is for: checked by the outgoing gate (outgate.ts) before anything is sent */ gate: Gate }
 
 /**
  * Mail adapter. Sends through Microsoft 365 (Microsoft Graph, app-only) when configured:
@@ -41,6 +43,7 @@ function withOwnerCc(m: Mail): Mail {
   return { ...m, bcc: [...(m.bcc ?? []), o] };
 }
 export async function sendMail(m0: Mail): Promise<string> {
+  checkGate(m0.gate, m0.to, "email", `${m0.kind} ${m0.ref}`);
   // house rule: no supplier is ever named to anyone but the owner (a supplier may see its own details)
   const m = withOwnerCc({ ...m0, subject: scrubOutbound(m0.subject, m0.to, "email", true), body: scrubOutbound(m0.body, m0.to, "email") });
   recordUsage({ type: "email_sent", qty: 1 });
@@ -56,7 +59,7 @@ export async function sendMail(m0: Mail): Promise<string> {
     return id;
   }
   mkdirSync(DATA_DIR(), { recursive: true });
-  appendFileSync(`${DATA_DIR()}/outbox.jsonl`, JSON.stringify({ id, ts: new Date().toISOString(), ...m, attachments: m.attachments?.map((a) => ({ name: a.name, bytes: a.bytes.length })) }) + "\n");
+  appendFileSync(`${DATA_DIR()}/outbox.jsonl`, JSON.stringify({ id, ts: new Date().toISOString(), ...m, gate: undefined, attachments: m.attachments?.map((a) => ({ name: a.name, bytes: a.bytes.length })) }) + "\n");
   audit({ type: "email_sent", via: "outbox-stub", id, to: m.to, kind: m.kind, ref: m.ref, subject: m.subject });
   return id;
 }

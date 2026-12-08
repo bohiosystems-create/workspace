@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { loadJson, saveJson } from "./persist.js";
 import { getAirport } from "../data/airports.js";
-import { PRICING } from "../knowledge/pricing.js";
+import { priceFor } from "./dailyPrice.js";
 
 /**
  * Market observations recorded by the Market Researcher: airport fuel prices, benchmarks, commodities, FX.
@@ -73,9 +73,10 @@ export const history = (name: string, airport: string | undefined, days: number,
 export function mbapPosition(now = new Date()) {
   const rows = trends({}, now).filter((t) => (t.kind === "airport_price" || t.kind === "benchmark") && t.currency === "USD").map((t) => {
     const l = toUsdPerLitre(t.latest.value, t.unit); if (l === null) return null;
-    return { series: t.airport ? `${t.name} @ ${t.airport}` : t.name, marketUsdPerLitre: +l.toFixed(4), asOf: t.latest.date, source: t.latest.sourceUrl, vsMbapListPrice: +(PRICING.listPrice - l).toFixed(4), vsMbapBuyCost: +(PRICING.buyCost - l).toFixed(4), note30d: t.change["30d"]?.pct ?? null };
+    const row = t.airport ? priceFor(t.airport, now) : null; // the same figures quotes use (today's price sheet), never a fixed model number
+    return { series: t.airport ? `${t.name} @ ${t.airport}` : t.name, marketUsdPerLitre: +l.toFixed(4), asOf: t.latest.date, source: t.latest.sourceUrl, mbapSellUsdPerLitre: row?.sellUsdPerL ?? null, mbapCostUsdPerLitre: row?.costUsdPerL ?? null, vsMbapSell: row ? +(row.sellUsdPerL - l).toFixed(4) : null, vsMbapCost: row ? +(row.costUsdPerL - l).toFixed(4) : null, note30d: t.change["30d"]?.pct ?? null };
   }).filter(Boolean);
-  return { mbapBuyCostUsdPerLitre: PRICING.buyCost, mbapListPriceUsdPerLitre: PRICING.listPrice, comparisons: rows, reading: "vsMbapListPrice > 0 means MBAP's list is above that market figure. Benchmarks are not into-plane prices: compare like with like." };
+  return { comparisons: rows, reading: "vsMbapSell > 0 means our price on today's sheet is above that market figure. Only airports on the price sheet are compared; benchmarks are not into-plane prices." };
 }
 
 // ---- alerts: big moves since the previous observation

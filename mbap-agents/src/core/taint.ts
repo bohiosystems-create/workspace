@@ -12,7 +12,7 @@ import { audit } from "./audit.js";
 export const UNTRUSTED = new Set(["quote_context", "list_my_quotes", "sourcing_cases", "get_job", "list_jobs", "ceiling_proposals", "recap"]);
 /** Tools that change something: refused in a tainted turn. */
 export const PRIVILEGED = new Set(["decide_quote", "edit_quote", "set_client_price", "draft_quote", "negotiate_quote", "client_said_no", "review_quote", "set_away_mode", "end_away_mode",
-  "set_price_ceiling", "decide_price_ceiling", "propose_price_ceiling", "record_density", "decide_supplier_offer", "send_supply_enquiry", "log_enquiry_reply", "release_job_messages",
+  "set_price_ceiling", "decide_price_ceiling", "propose_price_ceiling", "record_density", "decide_supplier_offer", "keep_or_close_sourcing", "send_supply_enquiry", "log_enquiry_reply", "release_job_messages",
   "confirm_sale", "log_payment_proof", "decide_instinct_acceptance", "supplier_price_schedule", "supplier_prices", "manage_supplier", "set_litres_sold", "set_aircraft_tank", "record_metered_volume", "set_quote_template", "set_client_email_style", "override_daily_price", "compute_daily_prices"]);
 /** Tools that only show m.b.a.p.'s own data (prices, tables, settings) or raise a flag to a human. */
 export const CLEAN = new Set(["lookup_airport", "todays_price", "daily_prices", "aircraft_tank", "sales_ytd", "away_status", "price_ceilings", "airport_density", "escalate_to_human", "request_approval"]);

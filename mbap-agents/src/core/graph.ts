@@ -24,6 +24,7 @@ export async function getMessage(mailbox: string, id: string) {
   return { id: m.id, from: m.from?.emailAddress?.address ?? "", to: (m.toRecipients ?? []).map((r: any) => r.emailAddress?.address), cc: (m.ccRecipients ?? []).map((r: any) => r.emailAddress?.address), subject: m.subject ?? "", received: m.receivedDateTime, attachments: !!m.hasAttachments, body: String(m.body?.content ?? "").slice(0, 8000) };
 }
 /** Reply to the sender only (never reply-all), keeping the thread. */
+/** Reply in the thread. Only through gatedReply (outreach.ts): the recipient is checked by the outgoing gate and the text is scrubbed like any mail. */
 export const replyToMessage = (mailbox: string, id: string, comment: string) => g("POST", `/users/${u(mailbox)}/messages/${u(id)}/reply`, { comment });
 
 export interface Busy { status: string; start: string; end: string }

@@ -327,7 +327,12 @@ async function loadPrices() {
   const src = $("srcBox"); src.textContent = ""; if (!pend.sourcing.length) src.append(el("div", "note", "No sourcing cases."));
   for (const c of pend.sourcing) { const it = el("details", "item"); it.append(el("summary", "k", `${c.id}  ${c.airport}  for ${c.quoteId}  ${c.status}  (${c.outreaches.length} enquir${c.outreaches.length === 1 ? "y" : "ies"})`));
     for (const o of c.outreaches) it.append(el("div", "", `${o.id}  ${o.name}  ${o.email}  ${o.testOnly ? "NOT SENT (test): would have been sent" : "sent " + o.sentAt.slice(0, 10)}${o.replied ? `  replied${o.priceUsdPerL ? " " + o.priceUsdPerL + " USD/L" : ""}` : ""}${o.approved ? "  approved" : o.rejected ? "  declined" : ""}${o.foundBy ? "  found by " + o.foundBy : ""}`));
-    if (!c.outreaches.length) it.append(el("div", "note", "No supplier found yet.")); src.append(it); }
+    if (!c.outreaches.length) it.append(el("div", "note", "No supplier found yet."));
+    if (c.closedNote) it.append(el("div", "note", "Closed: " + c.closedNote));
+    if (c.status !== "closed") { const r = el("div", "row"), k = el("button", "", "Keep looking"), x = el("button", "", "Close: tell the client we cannot help");
+      if (c.quietAsked) it.append(el("div", "late", "No supplier offer for 24 hours: keep looking or close."));
+      k.onclick = () => act("/api/sourcing/decide", { id: c.id, keep: true }, c.id + ": still looking"); x.onclick = () => { if (confirm("Close " + c.id + " and tell the client we cannot help?")) act("/api/sourcing/decide", { id: c.id, keep: false }, c.id + " closed"); }; r.append(k, x); it.append(r); }
+    src.append(it); }
   const sb = $("supBox"); sb.textContent = ""; const sp = await get("/api/suppliers/prices"); if (!sp.suppliers.length) sb.append(el("div", "note", "No suppliers yet."));
   for (const x of sp.suppliers) { const row = el("div", "srow"), ev = el("select"), wd = el("select"), dm = el("input"), b = el("button", "", "Save");
     for (const [v, t] of [["", "no schedule"], ["daily", "every day"], ["weekdays", "Mon to Fri"], ["weekly", "weekly"], ["monthly", "monthly"]]) { const o = el("option", "", t); o.value = v; ev.append(o); }

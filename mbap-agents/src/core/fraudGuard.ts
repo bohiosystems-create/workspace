@@ -21,6 +21,10 @@ export function knownDomains(): Set<string> {
 function lev(a: string, b: string): number { const m = a.length, n = b.length; if (Math.abs(m - n) > 2) return 9; let prev = Array.from({ length: n + 1 }, (_, j) => j); for (let i = 1; i <= m; i++) { const cur = [i]; for (let j = 1; j <= n; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); prev = cur; } return prev[n]; }
 const skeleton = (d: string) => d.replace(/rn/g, "m").replace(/vv/g, "w").replace(/[0o]/g, "o").replace(/[1il|]/g, "l").replace(/-/g, "");
 const label = (d: string) => d.split(".").slice(0, -1).join(".") || d;
+/** Is this one of our own domains (or the owner's)? Imitating us is always withheld. */
+export const isOurDomain = (d: string) => ours().includes(d.toLowerCase());
+/** Money talk: what a lookalike sender needs to steal (bank, invoice, payment, transfer). */
+export const moneyWords = (t: string) => BANK.test(t) || /\b(invoice|payment|pay|paid|remit\w*|wire|transfer|iban|swift|bank|account details|proforma|pro-forma|deposit|prepay\w*)\b/i.test(t);
 /** The known domain this sender is imitating, if any (exact matches are fine). */
 export function lookalikeOf(addr: string, known = knownDomains()): string | null {
   const d = domainOf(addr); if (!d || known.has(d) || PUBLIC.test(d)) return null;

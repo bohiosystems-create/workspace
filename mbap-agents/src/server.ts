@@ -18,7 +18,7 @@ import { parseInbound, verifyHandshake, verifySignature, waConfigured } from "./
 import * as QT from "./core/quoting.js";
 import { computeDailyPrices, currentSheet, overrideRow, raiseFlags } from "./core/dailyPrice.js";
 import { awaitingPrices, pendingPrices, decidePrice, pendingMessages, resolveMessage as resolveSupplierMessage, getSupplier, saveSupplier, setSupplierStatus } from "./core/procurement.js";
-import { pendingOffers, sourcingView, decideOutreach, sourcingForInstinct, sendEnquiry } from "./core/sourcing.js";
+import { pendingOffers, sourcingView, decideOutreach, sourcingForInstinct, sendEnquiry, keepOrClose } from "./core/sourcing.js";
 import * as LG from "./core/logistics.js";
 import { apiEnabled, authOk } from "./core/instinctRelay.js";
 import { quotesSince, messagesApi, inboundApi, handleEvent } from "./core/instinctApi.js";
@@ -221,6 +221,7 @@ createServer(async (req, res) => {
     if (req.method === "GET" && path === "/api/prices/pending") return json(res, 200, { prices: pendingPrices(), offers: pendingOffers(), messages: pendingMessages().map((m) => ({ id: m.id, supplier: getSupplier(m.supplierId)?.name ?? m.supplierId, to: m.to, kind: m.kind, subject: m.subject, body: m.body, created: m.created })), sourcing: sourcingView() });
     if (req.method === "POST" && path === "/api/prices/decide") { const b = JSON.parse((await readBody(req, 5_000)).toString() || "{}") as Record<string, any>; const id = String(b.id ?? ""), ok = b.approve === true;
       const r = /^S-\d{4}\.\d+$/i.test(id) ? await decideOutreach(id, ok) : await decidePrice(id, ok, "internal"); if (/^(REFUSED|no enquiry)/.test(r)) return json(res, 400, { error: r }); if (ok && !/^S-/i.test(id)) computeDailyPrices(); return json(res, 200, { result: r }); }
+    if (req.method === "POST" && path === "/api/sourcing/decide") { const b = JSON.parse((await readBody(req, 5_000)).toString() || "{}") as Record<string, any>; const r = await keepOrClose(String(b.id ?? ""), b.keep === true); return /^REFUSED/.test(r) ? json(res, 400, { error: r }) : json(res, 200, { result: r }); }
     if (req.method === "POST" && path === "/api/procurement/resolve") { const b = JSON.parse((await readBody(req, 5_000)).toString() || "{}") as Record<string, any>; try { return json(res, 200, { result: await resolveSupplierMessage(String(b.id ?? ""), b.send === true) }); } catch (e) { return json(res, 400, { error: String((e as Error).message ?? e).slice(0, 200) }); } }
     if (req.method === "POST" && path === "/api/suppliers/save") { const b = JSON.parse((await readBody(req, 5_000)).toString() || "{}") as Record<string, any>, str = (v: unknown, n: number) => (typeof v === "string" && v.trim() ? v.trim().slice(0, n) : undefined);
       const name = str(b.name, 100), country = str(b.country, 60) ?? "unknown", category = ["fuel_supply", "depot_into_plane", "logistics", "other"].includes(b.category) ? b.category : "fuel_supply", airports = String(b.airports ?? "").toUpperCase().split(/[^A-Z]+/).filter((x) => /^[A-Z]{4}$/.test(x));

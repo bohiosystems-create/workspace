@@ -1,7 +1,8 @@
+import { utcDay } from "./clock.js";
 import { audit } from "./audit.js";
 import { loadJson, saveJson } from "./persist.js";
 import { getSettings } from "./settings.js";
-import { addTask, currentPrice, listQuotes, listSuppliers, quoteIsLive, type Item, type Quote as SupQuote } from "./procurement.js";
+import { addTask, costInUse, listQuotes, type Item } from "./procurement.js";
 import { getAirport } from "../data/airports.js";
 import { standardMarkup, floorMarkup } from "./pricingModel.js";
 import type { Session } from "./types.js";
@@ -20,20 +21,12 @@ export interface Row { icao: string; city?: string; costUsdPerL: number; sellUsd
 export interface Sheet { date: string; computedAt: string; rows: Row[]; flags: string[] }
 interface Store { current: Sheet | null; previous: Sheet | null; overrides: Record<string, { sell?: number; floor?: number; note?: string; date: string }> }
 const st = (): Store => loadJson<Store>("daily-prices", { current: null, previous: null, overrides: {} });
-const day = (d: Date) => d.toISOString().slice(0, 10);
+const day = utcDay; // the one clock (clock.ts)
 const r3 = (n: number) => Math.ceil(n * 1000 - 1e-9) / 1000;
 const days = (a: string, b: string) => Math.round((Date.parse(b) - Date.parse(a)) / 864e5);
 
-function cleared(now: Date) { const ids = new Set(listSuppliers().filter((x) => x.status === "incumbent" || x.status === "approved").map((x) => x.id)); return (q: SupQuote) => ids.has(q.supplierId) && quoteIsLive(q, now); }
-/** Cost of one item at an airport, with where it came from. */
-function itemCost(item: Item, icao: string, now: Date): { usd: number; basis: string; date: string | null; quoteId?: string } | null {
-  const ok = cleared(now), sup = new Map(listSuppliers().map((x) => [x.id, x]));
-  const qs = listQuotes({ item }).filter((q) => q.status === "open" && ok(q) && (q.airport === icao || (!q.airport && (!sup.get(q.supplierId)?.airports.length || sup.get(q.supplierId)!.airports.includes(icao)))));
-  const here = qs.filter((q) => q.airport === icao), pool = here.length ? here : qs, best = [...pool].sort((a, b) => a.usdPerLitre - b.usdPerLitre)[0];
-  if (best) return { usd: best.usdPerLitre, basis: `${item}: quote ${best.id} (${best.receivedDate})`, date: best.receivedDate, quoteId: best.id };
-  const c = currentPrice(item, icao); if (!c) return null;
-  return { usd: c.usdPerLitre, basis: `${item}: ${c.source}`, date: c.source.startsWith("contract") ? day(now) : null };
-}
+/** Cost of one item at an airport, with where it came from: the single lookup in procurement.ts (costInUse). */
+const itemCost = (item: Item, icao: string, now: Date) => costInUse(item, icao, now);
 
 export function computeDailyPrices(now = new Date(), opts: { publish?: boolean } = {}): Sheet {
   const s = st(), p = getSettings().pricing, today = day(now), flags: string[] = [];
@@ -49,7 +42,7 @@ export function computeDailyPrices(now = new Date(), opts: { publish?: boolean }
     const ov = s.overrides[a.icao]; let overridden = false;
     if (ov && ov.date >= today) { if (ov.sell && ov.sell > cost) { sell = ov.sell; overridden = true; } if (ov.floor && ov.floor > cost) { floor = ov.floor; overridden = true; } }
     if (floor > sell) sell = floor;
-    const prev = s.current?.rows.find((r) => r.icao === a.icao), change = prev ? +(((cost - prev.costUsdPerL) / prev.costUsdPerL) * 100).toFixed(2) : null;
+    const prev = (s.current && s.current.date !== today ? s.current : s.previous)?.rows.find((r) => r.icao === a.icao), /* moves are measured against the previous day's sheet, however often today's is recomputed */ change = prev ? +(((cost - prev.costUsdPerL) / prev.costUsdPerL) * 100).toFixed(2) : null;
     if (change !== null && Math.abs(change) >= p.spikePct) flags.push(`${a.icao}: cost moved ${change > 0 ? "+" : ""}${change}% since the last sheet`);
     if (!fresh) flags.push(`${a.icao}: fuel price not confirmed today (${fuel.basis})`);
     return [{ icao: a.icao, city: x.city, costUsdPerL: cost, sellUsdPerL: sell, floorUsdPerL: floor, absoluteFloorUsdPerL: absFloor, validThrough, basis: parts.map((x) => x.basis).join("; "), evidenceDate: evidence, stale: !fresh, overridden: overridden || undefined, supplierQuotes: parts.flatMap((x) => (x.quoteId ? [x.quoteId] : [])), changePct: change }];
@@ -60,12 +53,13 @@ export function computeDailyPrices(now = new Date(), opts: { publish?: boolean }
 }
 /** Today's published row for an airport; a row from an earlier day is returned marked stale. */
 export function priceFor(icao: string, now = new Date()): Row | null {
+  { const cur = st().current; if (cur && cur.date < day(now)) { const r = computeDailyPrices(now, { publish: false }).rows.find((x) => x.icao === icao.toUpperCase()); return r ?? null; } } // a new UTC day before the scheduler ran: priced from today's figures, never yesterday's sheet
   const sh = st().current, r = sh?.rows.find((x) => x.icao === icao.toUpperCase()); if (!sh || !r) return null;
   return sh.date === day(now) ? r : { ...r, stale: true, note: `last sheet is from ${sh.date}` };
 }
 export const currentSheet = () => st().current;
 /** Scheduler: a fresh sheet once a day, so quotes never run on yesterday's sheet just because nobody pressed Recalculate. */
-export async function dailySheetIfDue(now = new Date()): Promise<void> { if (st().current?.date !== day(now)) computeDailyPrices(now); }
+export async function dailySheetIfDue(now = new Date()): Promise<void> { if (st().current?.date !== day(now)) await raiseFlags(computeDailyPrices(now), now); }
 /** Owner only: pin a sell price and/or floor for an airport for today. Never to or below cost. */
 export function overrideRow(icao: string, o: { sell?: number; floor?: number; note?: string }, actor: Session["actor"]["kind"], now = new Date()): string {
   if (actor !== "internal") return "REFUSED: only the owner can override the daily prices.";

@@ -64,7 +64,7 @@ export async function handleEvent(b: any, now = new Date()): Promise<R> {
     const ask = b.askUsdPerL !== undefined ? Number(b.askUsdPerL) : undefined, text = str(b.text, 1500);
     if (ask !== undefined) { const r = Q.negotiate(q0.id, ask, origin(q0), now); if (!r.ok) return bad(r.error); const q = Q.getQuote(r.quoteId)!; await Q.notifyAfter(q, now); noteApiEvent(`reply on ${q0.id}: client asks USD ${ask}/L -> ${r.decision} (${q.id})`, now); return { status: 200, body: { quoteId: q.id, decision: r.decision, message: r.message, status: view(q, now).status } }; }
     if (!text) return bad("text or askUsdPerL is required");
-    audit({ type: "instinct_client_reply", quote: q0.id, chars: text.length }); const to = ownerMailbox(); if (to) { try { await sendMail({ to, subject: `Client replied on ${q0.id}`, body: `${q0.contact.company ?? q0.contact.name ?? q0.contact.email ?? q0.contact.phone} replied about ${q0.id} (${q0.airport ?? "?"}):\n\n${text}`, kind: "report", ref: q0.id }); } catch { /* the reply is still recorded in the audit log */ } }
+    audit({ type: "instinct_client_reply", quote: q0.id, chars: text.length }); const to = ownerMailbox(); if (to) { try { await sendMail({ to, subject: `Client replied on ${q0.id}`, body: `${q0.contact.company ?? q0.contact.name ?? q0.contact.email ?? q0.contact.phone} replied about ${q0.id} (${q0.airport ?? "?"}):\n\n${text}`, kind: "report", ref: q0.id, gate: { audience: "owner" } }); } catch { /* the reply is still recorded in the audit log */ } }
     noteApiEvent(`reply on ${q0.id}: ${text.length} characters, passed to you by email`, now); return { status: 200, body: { quoteId: q0.id, recorded: true } };
   }
   if (type === "accept") {

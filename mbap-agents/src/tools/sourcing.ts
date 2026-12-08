@@ -1,7 +1,7 @@
 import { betaZodTool } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
 import { ctx } from "../core/context.js";
-import { cases, logReply, sendEnquiry, decideOutreach, approveMore } from "../core/sourcing.js";
+import { cases, logReply, sendEnquiry, decideOutreach, approveMore, keepOrClose } from "../core/sourcing.js";
 
 const kind = () => ctx()?.session.actor.kind ?? "external";
 const notExternal = () => (kind() === "external" ? "REFUSED: not for customers." : null);
@@ -16,4 +16,5 @@ export const logReplyTool = betaZodTool({
   run: async (i: any) => notExternal() ?? (await logReply(i.caseId, { email: i.email }, i)),
 });
 export const decideOutreachTool = betaZodTool({ name: "decide_supplier_offer", description: "OWNER ONLY. Approve or reject a supplier's offer in a sourcing case (S-0001.2), or approve more outreach (more: true with the case id).", inputSchema: z.object({ id: z.string(), approve: z.boolean(), more: z.boolean().optional() }), run: async (i: any) => (kind() !== "internal" ? "REFUSED: only the owner can approve a supplier." : i.more ? await approveMore(i.id) : await decideOutreach(i.id, i.approve)) });
-export const sourcingTools = [sourcingCasesTool, sendEnquiryTool, logReplyTool, decideOutreachTool];
+export const keepOrCloseSourcingTool = betaZodTool({ name: "keep_or_close_sourcing", description: "OWNER ONLY. A sourcing case (S-0001) with no supplier offer: keep looking for another 24 hours (keep: true), or close it now and tell the client we cannot help (keep: false).", inputSchema: z.object({ caseId: z.string(), keep: z.boolean() }), run: async (i: any) => (kind() !== "internal" ? "REFUSED: only the owner can do this." : await keepOrClose(i.caseId, i.keep)) });
+export const sourcingTools = [keepOrCloseSourcingTool, sourcingCasesTool, sendEnquiryTool, logReplyTool, decideOutreachTool];

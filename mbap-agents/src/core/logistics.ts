@@ -1,5 +1,6 @@
-import { listQuotes, quoteIsLive } from "./procurement.js";
-import { localDay } from "../data/tz.js";
+import { parseUtc } from "./clock.js";
+import { utcDay } from "./clock.js";
+import { costInUse, listQuotes, quoteIsLive } from "./procurement.js";
 import { logBooking, setMetered, bookingFor } from "./bookings.js";
 import { awayActive, getAway } from "./away.js";
 const awayJob = (quoteId: string) => awayActive() && getAway().quotes.includes(quoteId);
@@ -78,11 +79,11 @@ export function missingDetails(d: Details): string[] {
   const m: string[] = []; for (const k of ["aircraftType", "registration", "eta", "etd", "itinerary", "litres", "operatorName"] as const) if (!d[k]) m.push(k);
   if (!d.crewName || !(d.crewPhone || d.crewEmail)) m.push("crew"); return m;
 }
-const when = (v?: string) => (v ? Date.parse(v) : NaN);
+const when = (v?: string) => (v ? parseUtc(v) : NaN); // a time typed without a zone is UTC
 export interface SaleInput { quoteId: string; aircraftType?: string; registration?: string; eta?: string; etd?: string; itinerary?: string; quantity?: number; unit?: "litres" | "usgal"; operatorName?: string; crewName?: string; crewPhone?: string; crewEmail?: string }
 export interface Origin { channel: Quote["channel"]; email?: string; phone?: string }
 export type SaleResult = { ok: true; job: Job; missing: string[]; created: boolean } | { ok: false; error: string };
-const day = (d: Date) => d.toISOString().slice(0, 10);
+const day = utcDay; // the one clock (clock.ts)
 const same = (c: Contact, o: Origin) => !!((o.email && c.email?.toLowerCase() === o.email.toLowerCase()) || (o.phone && c.phone && digits(c.phone) === digits(o.phone)));
 
 /** Record the customer's acceptance with the flight details. Missing details keep the job in "awaiting_details"; the customer is asked for them. */
@@ -91,7 +92,7 @@ export async function confirmSale(i: SaleInput, o: Origin | "panel", now = new D
   if (o !== "panel" && !same(q.contact, o)) return { ok: false, error: "that quote belongs to someone else" };
   const already = st().jobs.some((x) => x.quoteId === q.id && x.status !== "cancelled"); // the sale was confirmed in time: later details and changes are still taken
   if (!already && q.status !== "sent" && !(q.status === "expired" && q.sent)) return { ok: false, error: `quote ${q.id} has not been sent to the customer (it is ${q.status}): only a quotation the owner approved can be confirmed` };
-  if (!already && q.validUntil && q.validUntil < localDay(q.airport, now)) return { ok: false, error: `quote ${q.id} expired on ${q.validUntil}: a new quotation is needed` };
+  if (!already && q.validUntil && q.validUntil < day(now)) return { ok: false, error: `quote ${q.id} expired on ${q.validUntil}: a new quotation is needed` };
   if (!q.airport || !q.litres) return { ok: false, error: "the quote has no airport or quantity" };
   const s = st(); let j = s.jobs.find((x) => x.quoteId === q.id && x.status !== "cancelled"), created = false;
   if (!j) { { const std = q.standardUsdPerL ?? q.priceUsdPerL; if (std !== undefined && q.priceUsdPerL !== undefined) recordSale(q.id, q.litres, discountOf(std, q.priceUsdPerL, q.litres), q.upliftDate, now); if (q.priceUsdPerL !== undefined) logBooking({ quoteId: q.id, client: [q.contact.company, q.contact.name].filter(Boolean).join(", ") || (q.contact.email ?? q.contact.phone ?? "?"), airport: q.airport!, upliftDate: q.upliftDate, priceUsdPerL: q.priceUsdPerL, litres: q.litres }, now); } j = { id: `U-${String(++s.seq).padStart(4, "0")}`, quoteId: q.id, created: now.toISOString(), updated: now.toISOString(), status: "awaiting_details", channel: q.channel, contact: { ...q.contact }, mailbox: q.mailbox, threadSubject: q.threadSubject, airport: q.airport, airportName: q.airportName ?? q.airport, quotedLitres: q.litres, details: {}, infoRequests: 0, events: [] }; s.jobs.push(j); created = true; }
@@ -124,9 +125,9 @@ async function askCustomer(j: Job, missing: string[], now: Date) {
 }
 async function deliverCustomer(j: Job, subject: string, body: string) {
   if (j.channel === "instinct") { await relayToClient({ kind: "info", jobId: j.id, quoteId: j.quoteId, to: { name: j.contact.name, company: j.contact.company, email: j.contact.email, phone: j.contact.phone }, subject, body }); return; }
-  if (j.channel === "sms" && j.contact.phone) { await sendSms(j.contact.phone, `${subject}\n\n${body}`); return; }
-  if (j.channel === "whatsapp" || (!j.contact.email && j.contact.phone)) { if (!waConfigured()) throw new Error("WhatsApp is not configured"); await sendWhatsAppText(j.contact.phone!, `${subject}\n\n${body}`); return; }
-  if (!j.contact.email) throw new Error("no email address"); const from = j.mailbox ?? mailboxOf("sdr-ae"); await sendMail({ to: j.contact.email, subject, body, kind: "care", ref: j.id, ...(from ? { from } : {}) });
+  if (j.channel === "sms" && j.contact.phone) { await sendSms(j.contact.phone, `${subject}\n\n${body}`, { audience: "client", quoteId: j.quoteId }); return; }
+  if (j.channel === "whatsapp" || (!j.contact.email && j.contact.phone)) { await sendWhatsAppText(j.contact.phone!, `${subject}\n\n${body}`, { audience: "client", quoteId: j.quoteId }); return; }
+  if (!j.contact.email) throw new Error("no email address"); const from = j.mailbox ?? mailboxOf("sdr-ae"); await sendMail({ to: j.contact.email, subject, body, kind: "care", ref: j.id, ...(from ? { from } : {}), gate: { audience: "client", quoteId: j.quoteId } });
 }
 
 // ---------------------------------------------------------------- the messages (fixed templates: no price, cost or margin exists in them)
@@ -164,12 +165,12 @@ async function addMessage(s: Store, j: Job, p: Party, kind: MKind, b: { subject:
   if (cfg().autoSend || awayJob(j.quoteId)) { save(s); try { await deliverMsg(s, m, now); } catch (e) { if (!String(e).includes("UNPAID")) throw e; } } // unpaid: it waits for the payment
   return true;
 }
-function alert(s: Store, jobId: string | undefined, text: string, urgent: boolean, now: Date) { s.alerts.push({ ts: now.toISOString(), jobId, text, urgent }); if (s.alerts.length > 100) s.alerts.shift(); audit({ type: "logistics_alert", jobId, urgent }); const to = ownerMailbox(); if (urgent && to) void sendMail({ to, subject: `Logistics: ${jobId ?? ""} needs you`.trim(), body: text, kind: "logistics", ref: jobId ?? "alert" }).catch(() => undefined); }
+function alert(s: Store, jobId: string | undefined, text: string, urgent: boolean, now: Date) { s.alerts.push({ ts: now.toISOString(), jobId, text, urgent }); if (s.alerts.length > 100) s.alerts.shift(); audit({ type: "logistics_alert", jobId, urgent }); const to = ownerMailbox(); if (urgent && to) void sendMail({ to, subject: `Logistics: ${jobId ?? ""} needs you`.trim(), body: text, kind: "logistics", ref: jobId ?? "alert", gate: { audience: "owner" } }).catch(() => undefined); }
 async function deliverMsg(s: Store, m: JMsg, now: Date) {
   const j = s.jobs.find((x) => x.id === m.jobId)!, owner = ownerMailbox();
   if (m.role !== "customer" && blockSupplierMail(j.quoteId, `logistics_${m.kind}`, m.to)) { m.status = "rejected"; m.resolved = now.toISOString(); j.events.push({ ts: now.toISOString(), text: `${m.kind} to ${m.to} NOT sent: test quote or before launch` }); save(s); return; }
   if ((m.kind === "fuel_request" || m.kind === "depot_release") && getSettings().logistics.requirePaid !== false && !bookingFor(j.quoteId)?.paid) { j.events.push({ ts: now.toISOString(), text: `${m.kind} to ${m.to} held: ${j.quoteId} is not logged as paid` }); save(s); audit({ type: "logistics_held_unpaid", job: j.id, kind: m.kind }); throw new Error(`UNPAID: ${j.quoteId} is not logged as paid, so the fuel and depot release stay held. Log the payment once the money is in the bank (not on a client's proof alone), then dispatch again.`); }
-  if (m.role === "customer") await deliverCustomer(j, m.subject, m.body); else await sendMail({ to: m.to, subject: m.subject, body: m.body, kind: "logistics", ref: m.jobId, from: mailboxOf("logistics") ?? owner, bcc: owner ? [owner] : undefined });
+  if (m.role === "customer") await deliverCustomer(j, m.subject, m.body); else await sendMail({ to: m.to, subject: m.subject, body: m.body, kind: "logistics", ref: m.jobId, from: mailboxOf("logistics") ?? owner, bcc: owner ? [owner] : undefined, gate: { audience: "supplier", quoteId: j.quoteId } });
   m.status = "sent"; m.resolved = now.toISOString(); j.events.push({ ts: now.toISOString(), text: `${m.kind} sent to ${m.role === "customer" ? "the customer" : m.to}` }); j.updated = now.toISOString(); save(s); audit({ type: "logistics_message_sent", id: m.id, job: j.id, kind: m.kind });
 }
 export async function resolveMessage(id: string, approve: boolean, actor: Session["actor"]["kind"], now = new Date()): Promise<string> {
@@ -219,7 +220,7 @@ export function dueChases(now = new Date()): { jobId: string; partyId: string; n
   const s = st(), out: ReturnType<typeof dueChases> = [];
   for (const j of s.jobs.filter((x) => x.status === "coordinating" || x.status === "confirmed")) for (const m of s.messages.filter((x) => x.jobId === j.id && x.status === "sent" && x.partyId && ["fuel_request", "depot_release"].includes(x.kind))) {
     const hrs = (now.getTime() - Date.parse(m.resolved ?? m.created)) / 36e5, replied = j.events.some((e) => e.ts > (m.resolved ?? m.created) && e.text.startsWith(`${m.partyId}:`));
-    if (hrs >= cfg().chaseHours && !replied && !out.some((x) => x.jobId === j.id && x.partyId === m.partyId)) out.push({ jobId: j.id, partyId: m.partyId!, name: m.to, hoursSilent: +hrs.toFixed(1), etaHours: j.details.eta ? +((Date.parse(j.details.eta) - now.getTime()) / 36e5).toFixed(1) : null });
+    if (hrs >= cfg().chaseHours && !replied && !out.some((x) => x.jobId === j.id && x.partyId === m.partyId)) out.push({ jobId: j.id, partyId: m.partyId!, name: m.to, hoursSilent: +hrs.toFixed(1), etaHours: j.details.eta ? +((parseUtc(j.details.eta) - now.getTime()) / 36e5).toFixed(1) : null });
   }
   return out;
 }
@@ -229,7 +230,7 @@ export const addEvent = (jobId: string, text: string, now = new Date()) => { con
 /** Code watches the clock: an uplift less than 24 hours away that the refueller has not confirmed is raised with the owner once, urgently. */
 export function riskCheck(now = new Date()): string[] {
   const s = st(), out: string[] = [];
-  for (const j of s.jobs.filter((x) => x.status === "coordinating" && !x.etaAlerted && x.details.eta)) { const h = (Date.parse(j.details.eta!) - now.getTime()) / 36e5; if (h < 24) { j.etaAlerted = true; const pend = s.messages.filter((m) => m.jobId === j.id && m.status === "pending").length; const t = `${j.id} (${j.details.registration} at ${j.airport}) lands in ${Math.max(0, Math.round(h))} hours and the refueller has not confirmed.${pend ? ` ${pend} message(s) are still waiting for your release: dispatch ${j.id}.` : ""}`; alert(s, j.id, t, true, now); out.push(t); } }
+  for (const j of s.jobs.filter((x) => x.status === "coordinating" && !x.etaAlerted && x.details.eta)) { const h = (parseUtc(j.details.eta!) - now.getTime()) / 36e5; if (h < 24) { j.etaAlerted = true; const pend = s.messages.filter((m) => m.jobId === j.id && m.status === "pending").length; const t = `${j.id} (${j.details.registration} at ${j.airport}) lands in ${Math.max(0, Math.round(h))} hours and the refueller has not confirmed.${pend ? ` ${pend} message(s) are still waiting for your release: dispatch ${j.id}.` : ""}`; alert(s, j.id, t, true, now); out.push(t); } }
   if (out.length) save(s); return out;
 }
 /** "dispatch U-0001" from an owner WhatsApp number: code, no model. */
@@ -239,5 +240,6 @@ export async function ownerLogisticsCommand(from: string, text: string, now = ne
 
 /** Terms of supply of the supplier behind today's price at an airport (notice, minimum, documents): the uplift is arranged to fit them. */
 function supplierTerms(icao: string | undefined, now: Date): string | undefined {
-  if (!icao) return undefined; const q = listQuotes({ status: "open" }).filter((x) => x.airport === icao && x.terms && quoteIsLive(x, now)).sort((a, b) => a.usdPerLitre - b.usdPerLitre)[0]; return q?.terms;
+  if (!icao) return undefined; const used = costInUse("all_in", icao, now) ?? costInUse("fuel", icao, now); // the supplier actually priced on the sheet, not the cheapest quote that happens to carry terms
+  return used?.quoteId ? listQuotes({}).find((x) => x.id === used.quoteId)?.terms : undefined;
 }

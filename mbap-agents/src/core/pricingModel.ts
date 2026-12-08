@@ -1,3 +1,4 @@
+import { utcDay } from "./clock.js";
 import { lineTotalUsd, sumUsd } from "./money.js";
 import { loadJson, saveJson } from "./persist.js";
 import { getSettings } from "./settings.js";
@@ -14,7 +15,7 @@ export const PLAN_LITRES_Q = [1.5e6, 3e6, 4.5e6, 6e6, 9e6, 10.5e6, 12e6, 13.5e6,
 /** per year: fixed overhead (no tender fees in the plan), and AI cost + credit insurance per litre (from the model engine) */
 export const FIXED_NET = [186500, 250000, 427250], PER_LITRE = [0.0007128, 0.0008171, 0.000841];
 
-const day = (d: Date) => d.toISOString().slice(0, 10);
+const day = utcDay; // the one clock (clock.ts)
 /** 0..11: the business quarter of a date. Before sales start it is quarter 0. */
 export function quarterOf(date: Date | string): number {
   const d = typeof date === "string" ? new Date(date + "T00:00:00Z") : date, s = new Date(getSettings().pricing.salesStart + "T00:00:00Z");

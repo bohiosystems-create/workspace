@@ -1,3 +1,4 @@
+import { isHeld } from "./outgate.js";
 import { audit } from "./audit.js";
 import { sendMail } from "./mail.js";
 import { mailboxOf } from "./mailboxes.js";
@@ -26,7 +27,7 @@ export async function sendQueued(id: string, now = new Date()): Promise<R> {
   const q = m.quoteId ? Q.getQuote(m.quoteId) : undefined;
   let pdf: { name: string; contentType: string; bytes: Buffer }[] | undefined;
   if (m.kind === "quote" && q) { try { pdf = [{ name: `Quotation-${q.id}.pdf`, contentType: "application/pdf", bytes: await Q.quotePdfFor(q, now) }]; } catch (e) { audit({ type: "instinct_send_pdf_failed", id, error: String(e).slice(0, 100) }); } }
-  let mailId: string; try { mailId = await sendMail({ to, subject: m.subject, body: m.body, kind: "care", ref: m.quoteId ?? m.jobId ?? id, from: senderMailbox() || undefined, attachments: pdf }); } catch (e) { audit({ type: "instinct_send_failed", id, error: String(e).slice(0, 150) }); return { status: 502, body: { error: "the email could not be sent; try again later" } }; }
+  let mailId: string; try { mailId = await sendMail({ to, subject: m.subject, body: m.body, kind: "care", ref: m.quoteId ?? m.jobId ?? id, from: senderMailbox() || undefined, attachments: pdf, gate: { audience: "client", quoteId: m.quoteId } }); } catch (e) { if (isHeld(e)) return { status: 409, body: { error: `not sent: ${(e as Error).message}` } }; audit({ type: "instinct_send_failed", id, error: String(e).slice(0, 150) }); return { status: 502, body: { error: "the email could not be sent; try again later" } }; }
   markRelaySent(id, mailId, now); audit({ type: "instinct_send", id, to, kind: m.kind, quote: m.quoteId }); noteApiEvent(`sent ${id} (${m.kind}) from ${senderMailbox()} to ${to}: ${m.subject}`, now);
   return { status: 200, body: { id, sent: true, from: senderMailbox(), to } };
 }
@@ -56,7 +57,7 @@ export async function clientMessage(b: any, now = new Date()): Promise<R> {
   if ((c[`${today}:*`] ?? 0) >= TOTAL_CAP) { if (!c[`${today}:alerted`]) { c[`${today}:alerted`] = 1; saveJson("instinct-notes", c); audit({ type: "instinct_note_cap_reached", day: today }); await tellOwner("ALERT: Instinct reached the daily limit of client notes", `Instinct has sent ${TOTAL_CAP} notes to clients today, the daily limit. Further notes are refused until tomorrow (UTC). Quotations from /messages still go out.\n\nIf you did not expect this many, check today's notes in your mailbox (you get a hidden copy of each). If they look wrong, the Instinct key may have leaked: change it.`, `instinct-cap:${today}`).catch(() => undefined); } return { status: 429, body: { error: `at most ${TOTAL_CAP} notes per day in total` } }; }
   const ref = q?.id ?? inb!.id, subject = q ? `Re: your fuel request (${q.id})` : `Re: ${inb!.subject?.replace(/^re:\s*/i, "").slice(0, 100) || "your message"}`;
   const body = `${text}\n\n${Q.cfg().template.closing ?? ""}\n\n${Q.BANK_NOTICE}`.replace(/\n{3,}/g, "\n\n").trim();
-  let mailId: string; try { mailId = await sendMail({ to, subject, body, kind: "care", ref, from: senderMailbox() || undefined }); } catch (e) { audit({ type: "instinct_send_failed", ref, error: String(e).slice(0, 150) }); return { status: 502, body: { error: "the email could not be sent; try again later" } }; }
+  let mailId: string; try { mailId = await sendMail({ to, subject, body, kind: "care", ref, from: senderMailbox() || undefined, gate: { audience: "client", quoteId: ref } }); } catch (e) { if (isHeld(e)) return { status: 409, body: { error: `not sent: ${(e as Error).message}` } }; audit({ type: "instinct_send_failed", ref, error: String(e).slice(0, 150) }); return { status: 502, body: { error: "the email could not be sent; try again later" } }; }
   for (const k of Object.keys(c)) if (!k.startsWith(now.toISOString().slice(0, 10))) delete c[k]; c[key] = (c[key] ?? 0) + 1; c[`${today}:*`] = (c[`${today}:*`] ?? 0) + 1; saveJson("instinct-notes", c);
   audit({ type: "instinct_note_sent", to, ref, chars: text.length }); noteApiEvent(`note from ${senderMailbox()} to ${to} about ${ref} (${text.length} characters)`, now);
   return { status: 200, body: { sent: true, from: senderMailbox(), to, mailId } };

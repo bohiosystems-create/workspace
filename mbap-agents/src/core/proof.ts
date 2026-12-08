@@ -1,3 +1,4 @@
+import { xlsxText } from "./xlsx.js";
 import { execFile } from "node:child_process";
 import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -19,6 +20,7 @@ import type { Session } from "./types.js";
 export const PROOF_WORDS = /\b(payment|paid|transfer(red)?|swift|remittance|receipt|statement|wire|settled|proof of payment|card)\b/i;
 export async function attachmentText(name: string, contentType: string, bytes: Buffer): Promise<string | null> {
   if (/^text\//i.test(contentType) || /\.(txt|csv|eml)$/i.test(name)) return bytes.toString("utf8").slice(0, 20000);
+  if (/spreadsheetml/i.test(contentType) || /\.xlsx$/i.test(name)) return xlsxText(bytes); // Excel price lists (.xlsx; the old .xls format is not read)
   if (/pdf/i.test(contentType) || /\.pdf$/i.test(name)) { const d = mkdtempSync(join(tmpdir(), "proof-")), f = join(d, "p.pdf"); try { writeFileSync(f, bytes); return await new Promise<string | null>((res) => execFile("pdftotext", ["-layout", f, "-"], { timeout: 15000, maxBuffer: 2_000_000 }, (e, out) => res(e || !out.trim() ? null : out.slice(0, 20000)))); } finally { rmSync(d, { recursive: true, force: true }); } }
   return null;
 }
