@@ -25,10 +25,10 @@ import type { AgentDef } from "./types.js";
 /**
  * Before operations start (PRELAUNCH=1): anyone who writes to the quote mailbox gets one fixed thank-you note, and nothing
  * else happens: no quote, nothing to Instinct. The mail stays in the mailbox (marked read) for the owner to see.
- * One note per sender per 24 hours, never to robots or auto-replies, so two auto-responders cannot loop.
+ * One note per sender per 24 hours, never to robots or auto-replies, so two auto-responders cannot loop. (Website form enquiries get the note every time: see webForm.ts.)
  */
-export const prelaunch = () => process.env.PRELAUNCH === "1";
-export const PRELAUNCH_TEXT = "Thank you very much for getting in touch with m.b.a.p.\n\nWe will be starting operations in January 2027. From then on, feel free to get in touch with any fuel request.\n\nKind regards,\nm.b.a.p.";
+import { prelaunch, PRELAUNCH_TEXT } from "./prelaunch.js";
+export { prelaunch, PRELAUNCH_TEXT };
 const PRELAUNCH_GAP = 24 * 3600_000;
 async function prelaunchReply(to: string, subject: string, from: string): Promise<boolean> {
   const st = loadJson<Record<string, number>>("prelaunch-replies", {}), now = Date.now(), key = to.toLowerCase();

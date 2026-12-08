@@ -39,7 +39,7 @@ Each morning, once today's prices are confirmed (and at or after the time you se
 
 ## Before operations start
 
-With `PRELAUNCH=1`, anyone who writes to the quote mailbox (rfq@) gets one fixed note: thank you for getting in touch with m.b.a.p., we start operations in January 2027, from then on send any fuel request. Nothing else happens: no quote, nothing to Instinct. The mail stays in rfq@ (marked read) for you to read. One note per sender per 24 hours, never to robots or auto-replies. Your own mail still goes to the owner lane. Remove the line and restart to go live.
+With `PRELAUNCH=1`, anyone who writes to the quote mailbox (rfq@) gets one fixed note: thank you for getting in touch with m.b.a.p., we start operations in January 2027, from then on send any fuel request. Nothing else happens: no quote, nothing to Instinct. The mail stays in rfq@ (marked read) for you to read. One note per sender per 24 hours, never to robots or auto-replies. The website form works the same way, but every form enquiry with an email address gets the note (no 24-hour limit), and the record copy still lands in rfq@. Your own mail still goes to the owner lane. Remove the line and restart to go live.
 
 ## Instinct as the sales agent
 
