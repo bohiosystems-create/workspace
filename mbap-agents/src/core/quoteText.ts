@@ -12,13 +12,13 @@ import { queueInbound } from "./instinctRelay.js";
 /** A quotation request by SMS (Twilio) or WhatsApp: the same pipeline as email, and every reply goes back on the channel it came in on. */
 export const isQuoteText = (text: string) => QUOTE_INTENT.test(text);
 const OPT_OUT = /^\s*(stop|unsubscribe|cancel|opt[\s-]?out|remove me)\b/i;
-export async function handleQuoteText(m: { channel: "sms" | "whatsapp"; from: string; id: string; text: string }, run: typeof runAgent = runAgent, now = new Date()): Promise<"handled" | "skipped"> {
+export async function handleQuoteText(m: { channel: "sms" | "whatsapp"; from: string; id: string; text: string; echo?: string }, run: typeof runAgent = runAgent, now = new Date()): Promise<"handled" | "skipped"> {
   touchClient({ phone: m.from }, now); const num = m.from.replace(/\D/g, ""), key = (m.channel === "sms" ? "sms:" : "wa:") + num;
   if (!cfg().enabled || markProcessed(`q:${m.channel}:${m.id}`)) return "skipped";
   if (OPT_OUT.test(m.text)) { suppress(key, `stop by ${m.channel}`); return "handled"; } if (isSuppressed(key)) return "skipped";
   recordPromise(key, new Date(now.getTime() + cfg().slaMinutes * 60_000), m.text, now);
   const say = async (t: string) => { if (m.channel === "sms") await sendSms(m.from, t); else if (waConfigured() || true) await sendWhatsAppText(m.from, t); };
-  if (cfg().ackInstantly && mayWrite(key, now)) { try { await say(await buildAck(m.text, run, "short")); } catch (e) { audit({ type: "quote_ack_failed", channel: m.channel, error: String(e).slice(0, 120) }); } }
+  if (cfg().ackInstantly && mayWrite(key, now)) { try { await say(await buildAck(m.echo ?? m.text, run, "short")); } catch (e) { audit({ type: "quote_ack_failed", channel: m.channel, error: String(e).slice(0, 120) }); } }
   queueInbound({ channel: m.channel, from: num, text: m.text, openQuotes: openQuotesFor({ phone: num }).map((q) => q.id) }, now); audit({ type: "quote_text_handed_to_instinct", channel: m.channel });
   return "handled";
 }

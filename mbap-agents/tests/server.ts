@@ -136,5 +136,9 @@ process.env.INSTINCT_API_KEY = "i".repeat(32);
   assert.equal((await fetch(base + "/api/v1/inbound")).status, 401); assert.equal((await fetch(base + "/api/v1/inbound", { headers: { authorization: "Bearer t0k-0123456789abcdef0123456789abcdef" } })).status, 401, "the panel token is not Instinct's key");
   const r = await (await fetch(base + "/api/v1/inbound", { headers: k })).json() as any; const list = Array.isArray(r) ? r : r.messages ?? r.inbound; assert.ok(list.some((m: any) => m.from === "254700000009"));
   assert.equal((await fetch(base + "/api/v1/inbound?since=nonsense", { headers: k })).status, 400); }
+{ // behind Cloudflare the visitor is CF-Connecting-IP: a made-up X-Forwarded-For does not reset the form limit
+  process.env.TRUST_PROXY = "1"; const post = (xff: string) => fetch(base + "/api/rfq", { method: "POST", headers: { "content-type": "application/json", "cf-connecting-ip": "203.0.113.9", "x-forwarded-for": xff }, body: JSON.stringify({ email: "bad", airport: "FZAA" }) });
+  for (let i = 0; i < 5; i++) assert.equal((await post(`10.0.0.${i}, 203.0.113.9`)).status, 400); assert.equal((await post("10.9.9.9, 203.0.113.9")).status, 429, "same visitor, new fake address: still limited"); delete process.env.TRUST_PROXY;
+  srv.clearFails(); const e = await fetch(base + "/api/settings", { method: "POST", headers: { authorization: "Bearer t0k-0123456789abcdef0123456789abcdef", "content-type": "application/json" }, body: "{not json" }); assert.equal(e.status, 500); assert.deepEqual(await e.json(), { error: "something went wrong" }, "no internal error text"); }
 console.log("server ok");
 process.exit(0);

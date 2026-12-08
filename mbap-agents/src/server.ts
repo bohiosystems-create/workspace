@@ -49,7 +49,8 @@ async function readBody(req: IncomingMessage, limit = 10_000_000): Promise<Buffe
 }
 /** Failed panel logins per address: 10 in 15 minutes locks that address out for 15 minutes. */
 const fails = new Map<string, number[]>();
-const ipOf = (req: IncomingMessage) => String((process.env.TRUST_PROXY === "1" ? req.headers["x-forwarded-for"] : "") || req.socket.remoteAddress || "").split(",")[0].trim();
+/** The visitor's address. Behind Cloudflare (TRUST_PROXY=1) it is CF-Connecting-IP, which Cloudflare sets itself. Never the first X-Forwarded-For entry: a visitor can write that one. */
+const ipOf = (req: IncomingMessage) => String((process.env.TRUST_PROXY === "1" ? req.headers["cf-connecting-ip"] || String(req.headers["x-forwarded-for"] ?? "").split(",").at(-1) : "") || req.socket.remoteAddress || "").trim();
 export const lockedOut = (ip: string, now = Date.now()) => (fails.get(ip) ?? []).filter((t) => now - t < 900_000).length >= 10;
 export const clearFails = () => fails.clear();
 export const noteFail = (ip: string, now = Date.now()) => { const l = (fails.get(ip) ?? []).filter((t) => now - t < 900_000); l.push(now); fails.set(ip, l); };
@@ -107,7 +108,7 @@ createServer(async (req, res) => {
     if (path === "/api/rfq") { // website form: public, guarded in handleWebRfq
       const cors = corsHeaders(String(req.headers.origin ?? "")); if (req.method === "OPTIONS") { res.writeHead(204, cors); return res.end(); }
       if (req.method === "POST") { const raw = (await readBody(req, 20_000)).toString(), ct = String(req.headers["content-type"] ?? ""); let b: Record<string, unknown>; try { b = ct.includes("json") ? JSON.parse(raw || "{}") : Object.fromEntries(new URLSearchParams(raw)); } catch { res.writeHead(400, cors); return res.end("{}"); }
-        const r = await handleWebRfq(b, String(req.headers["x-forwarded-for"] ?? req.socket.remoteAddress ?? "").split(",")[0].trim(), String(req.headers["x-rfq-key"] ?? "") || undefined); res.writeHead(r.code, { "content-type": "application/json", ...cors }); return res.end(JSON.stringify(r.body)); }
+        const r = await handleWebRfq(b, ipOf(req), String(req.headers["x-rfq-key"] ?? "") || undefined); res.writeHead(r.code, { "content-type": "application/json", ...cors }); return res.end(JSON.stringify(r.body)); }
     }
     if (path === "/webhooks/twilio" && req.method === "POST") { // Twilio SMS: public URL, every POST must carry a valid X-Twilio-Signature
       const raw = (await readBody(req, 200_000)).toString(), params = Object.fromEntries(new URLSearchParams(raw)) as Record<string, string>, base = (process.env.PUBLIC_URL ?? "").replace(/\/$/, "");
@@ -241,5 +242,5 @@ createServer(async (req, res) => {
       return json(res, 200, { agent: out.agent, text: out.text });
     }
     json(res, 404, { error: "not found" });
-  } catch (e) { console.error(e); json(res, 500, { error: String((e as Error).message ?? e).slice(0, 300) }); }
+  } catch (e) { console.error(e); if (!res.headersSent) json(res, 500, { error: "something went wrong" }); else res.end(); } // details stay in the server log, never sent to the caller
 }).listen(Number(process.env.PORT ?? 8787), process.env.HOST ?? "127.0.0.1", () => { console.log("MBAP control panel on :" + (process.env.PORT ?? 8787)); if (!passwordMode()) console.warn("WARNING: MBAP_PASSWORD_HASH is not set, so nobody can sign in to the panel. Run: npm run set-password"); for (const w of configWarnings()) console.warn("WARNING: " + w); startScheduler(); });

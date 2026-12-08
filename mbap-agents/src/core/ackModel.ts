@@ -2,7 +2,7 @@ import { agents } from "../agents/index.js";
 import { runAgent } from "./agent.js";
 import { FAST_MODEL } from "./models.js";
 import { clientStyle } from "./clientStyle.js";
-import { ackText } from "./quoting.js";
+import { ackText, defang } from "./quoting.js";
 import type { AgentDef, Session } from "./types.js";
 
 /**
@@ -15,7 +15,7 @@ const MONTH = /^(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*$/;
 const OK_CAPS = new Set(["jet", "a-1", "a1", "thank", "dear", "sir", "madam", "kind", "regards", "we", "i", "our", "your", "you", "the", "this", "if", "it", "m.b.a.p."]);
 /** true if every fact in the reply (a number, a code, a month, a name) is in the client's own message, and nothing forbidden is there */
 function ackFacts(reply: string, client: string): boolean {
-  if (!/receiv|working on|calculat/i.test(reply) || reply.length > 700 || /https?:\/\/|www\.|@/.test(reply) || /[$€£]|\busd\b|\bprice\b|\bpriced\b|\bminutes?\b|\bhours?\b|\bshortly\b|\bwithin\b|\bsoon\b|\bimmediately\b|\bseconds?\b/i.test(reply)) return false;
+  if (!/receiv|working on|calculat/i.test(reply) || reply.length > 700 || /https?:\/\/|www\.|@/.test(reply) || defang(reply) !== reply || /[$€£]|\busd\b|\bprice\b|\bpriced\b|\bminutes?\b|\bhours?\b|\bshortly\b|\bwithin\b|\bsoon\b|\bimmediately\b|\bseconds?\b/i.test(reply)) return false;
   const cl = norm(client);
   for (const sentence of reply.split(/(?<=[.!?])\s+|\n+/)) {
     const toks = sentence.match(/[A-Za-z0-9][A-Za-z0-9+\-./]*/g) ?? [];

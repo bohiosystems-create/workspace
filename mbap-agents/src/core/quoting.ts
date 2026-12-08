@@ -289,8 +289,10 @@ export function renderQuote(q: Quote, now = new Date()): { subject: string; body
 export const infoRequestText = (q: Quote) => `Thank you for contacting MBAP. To prepare your Jet A-1 quotation (reference ${q.id}) we need:\n\n${q.missing.map((m) => `- ${m}`).join("\n")}\n\nIf you can also tell us the aircraft type and the uplift date, we can quote more precisely.\n\n${cfg().template.signatoryName || "The MBAP sales team"}${cfg().template.legalName ? "\n" + cfg().template.legalName : ""}`;
 const hhmm = (d: Date, tz: string) => new Intl.DateTimeFormat("en-GB", { timeZone: tz, hour: "2-digit", minute: "2-digit", hour12: false }).format(d);
 /** The immediate "received" note: says we are calculating, repeats the customer's own request word for word, and gives the exact time to expect the quotation. */
+/** Text we repeat back to a sender: links, web addresses and email addresses become [link], so our mailbox never carries someone else's link. */
+export const defang = (t: string) => t.replace(/\b[a-z][a-z0-9+.-]*:\/\/[^\s,;()<>"']+/gi, "[link]").replace(/\bwww\.[^\s,;()<>"']+/gi, "[link]").replace(/[^\s,;()<>"']+@[^\s,;()<>"']+/g, "[link]").replace(/\b[a-z0-9][a-z0-9-]*(?:\.[a-z0-9-]+)*\.[a-z]{2,}\b(?:\/[^\s,;()<>"']*)?/gi, "[link]");
 export function ackText(o: { echo?: string; dueBy?: Date; slaMinutes?: number } = {}): string {
-  const echo = (o.echo ?? "").replace(/https?:\/\/\S+/g, "[link]").replace(/\r/g, "").trim().slice(0, 800), tz = getSettings().timezone, d = o.dueBy;
+  const echo = defang(o.echo ?? "").replace(/\r/g, "").trim().slice(0, 800), tz = getSettings().timezone, d = o.dueBy;
   return [`Thank you for your request. We have received it and are calculating your Jet A-1 quotation now.`, ...(echo ? ["", "Your request, exactly as we received it:", ...echo.split("\n").map((l) => `> ${l}`)] : []), "", "If we need any detail from you we will ask straight away.", "", cfg().template.legalName || "MBAP"].join("\n");
 }
 

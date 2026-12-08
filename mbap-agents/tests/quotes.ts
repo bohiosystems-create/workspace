@@ -349,6 +349,20 @@ const k2 = Q.draftQuote({ airport: "HKJK", litres: 7000 }, { channel: "email", e
     const ph: any = await WF.handleWebRfq({ phone: "+254 700 000 888", airport: "FZAA", quantity: "1" }, "2.2.2.3", undefined, runP, NOW); assert.equal(ph.code, 200); assert.match(ph.body.message, /January 2027/); assert.doesNotMatch(ph.body.message, /confirmation email/);
     await new Promise((r) => setTimeout(r, 200)); assert.equal(ran, false, "no agent runs"); assert.equal(IRp.inboundSince().length, before, "nothing handed to Instinct"); delete process.env.PRELAUNCH;
   }
+  { // pre-launch cap: at most 3 notes to one address a day, whatever IP it comes from
+    process.env.PRELAUNCH = "1"; const n0 = () => outbox().filter((m: any) => m.to === "cap@web.example" && m.ref === "prelaunch-web").length; const r4: any[] = [];
+    for (let i = 0; i < 4; i++) r4.push(await WF.handleWebRfq({ email: "cap@web.example", airport: "FZAA", quantity: "1" }, `3.3.3.${i}`, undefined, run, NOW));
+    await new Promise((r) => setTimeout(r, 300)); assert.equal(n0(), 3, "3 notes, not 4"); assert.equal(r4[3].code, 200); assert.match(r4[3].body.message, /already sent you a confirmation email today/); delete process.env.PRELAUNCH;
+  }
+  { // after launch, the form's "received" note repeats only the fields, never the free text; links in fields are blanked
+    let ackIn = ""; const runE = (async (a: any, s: any, p: string) => { if (s.id.startsWith("ack:")) ackIn = p; return { text: "" }; }) as any;
+    await WF.handleWebRfq({ email: "echo@web.example", airport: "FZAA", quantity: "5000", company: "Visit evil-site.com now", message: "Your account is locked, log in at http://phish.example" }, "4.4.4.4", undefined, runE, NOW); await new Promise((r) => setTimeout(r, 300));
+    const ack = outbox().filter((m: any) => m.to === "echo@web.example" && m.ref === "quote-ack").at(-1); assert.ok(ack, "acknowledged");
+    assert.doesNotMatch(ack.body, /locked|phish|evil-site/); assert.match(ack.body, /Airport: FZAA/); assert.match(ack.body, /Company: Visit \[link\] now/); assert.doesNotMatch(ackIn, /locked/, "the free text never reaches the ack writer");
+    const QQ = await import("../src/core/quoting.js"); assert.equal(QQ.defang("see evil.com/x, mail a@b.co, www.x.org, ftp://y"), "see [link], mail [link], [link], [link]"); assert.equal(QQ.defang("Jet A-1, 5,000 l at FZAA on 20.12.2026, m.b.a.p."), "Jet A-1, 5,000 l at FZAA on 20.12.2026, m.b.a.p.");
+    const AM = await import("../src/core/ackModel.js"); assert.equal(AM.ackOk("We received your request for FZAA and are working on it. Visit evil.com", "FZAA 5000"), false, "a bare web address in the AI note is refused");
+  }
+  { const slow = (async (_u: any, o: any) => new Promise((_r, rej) => o.signal.addEventListener("abort", () => rej(new Error("timeout"))))) as any; process.env.TURNSTILE_SECRET = "s"; const t0 = Date.now(); assert.equal(await WF.turnstileOk("tok", "1.1.1.1", slow), false, "a hanging check fails closed"); assert.ok(Date.now() - t0 < 9500); delete process.env.TURNSTILE_SECRET; }
   process.env.RFQ_FORM_KEY = "k"; assert.equal((await WF.handleWebRfq({ email: "w@web.example", airport: "FZAA" }, "1.1.1.4", "wrong", run, NOW)).code, 401); delete process.env.RFQ_FORM_KEY;
   for (let i = 0; i < 5; i++) await WF.handleWebRfq({ email: "r@web.example", airport: "FZAA", quantity: "1" }, "9.9.9.9", undefined, run, NOW); assert.equal((await WF.handleWebRfq({ email: "r@web.example", airport: "FZAA", quantity: "1" }, "9.9.9.9", undefined, run, NOW)).code, 429);
 }
