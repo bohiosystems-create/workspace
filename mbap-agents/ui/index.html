@@ -16,7 +16,7 @@ button{cursor:pointer}button:hover{background:var(--ink);color:var(--bg)}button:
 button.primary{background:var(--ink);color:var(--bg)}button.primary:hover{opacity:.8}
 main{display:grid;grid-template-columns:300px 1fr;min-height:calc(100vh - 54px)}
 @media (max-width:800px){main{grid-template-columns:1fr}}
-#agents{border-right:1px solid var(--line)}
+#agents{border-right:1px solid var(--line);box-shadow:4px 0 14px rgba(0,0,0,.12);position:relative;z-index:1}
 .agent{padding:14px 20px;border-bottom:1px solid var(--line);cursor:pointer}
 .agent.sel{background:var(--ink);color:var(--bg)}.agent.sel input[type=checkbox]{accent-color:#fff}.agent.sel input[type=time]{color:var(--ink)}
 .agent.off .name{text-decoration:line-through}
@@ -41,6 +41,8 @@ textarea{width:100%;min-height:240px;resize:vertical}
 #picker{display:none}
 body.nomenu main{grid-template-columns:1fr}body.nomenu #agents{display:none}body.nomenu #picker{display:inline-block}body.nomenu #who{display:none}
 .hide{display:none!important}
+.cog{display:inline-flex;align-items:center;justify-content:center;padding:6px}.cog.on{background:var(--ink);color:var(--bg)}
+.set h2{font-size:15px;margin:8px 0 0}
 
 
 /* login page only: the public site's vintage look (navy, silver bevels, pixel heading); the panel itself stays black on white */
@@ -70,35 +72,47 @@ body.nomenu main{grid-template-columns:1fr}body.nomenu #agents{display:none}body
   <button id="outBtn" onclick="signOut()">Sign out</button>
   <h1>tellus</h1>
   <span id="missing"></span>
-  <input id="owner" type="email" placeholder="Report email" size="26"><button id="saveOwner">Save</button>
+  <button id="cogBtn" class="cog" aria-label="Settings" title="Settings"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button>
 </header>
 
 <main>
   <section id="agents"></section>
   <section>
-    <div class="tabs"><button id="tChat" class="on">Chat</button><button id="tDrafts">Drafts</button><button id="tQuotes">Quotes</button><button id="tLogi">Logistics</button></div>
+    <div class="tabs"><button id="tChat" class="on">Chat</button><button id="tDrafts">Drafts</button><button id="tQuotes">Quotes</button><button id="tLogi">Logistics</button><button id="tRep">Reports</button></div>
 
     <div class="view" id="chatView">
-      <div class="row"><b id="who"></b><select id="picker" aria-label="Agent"></select><label class="sp hide" id="modeBox">Email <select id="mode"><option value="send">send</option><option value="ask">draft</option></select></label></div>
+      <div class="row"><b id="who"></b><select id="picker" aria-label="Agent"></select></div>
       <div id="log"></div>
       <div class="compose"><button id="mic">Mic</button><input id="msg" type="text" placeholder="Message" autocomplete="off"><button class="primary" id="send">Send</button></div>
-      <label><input type="checkbox" id="speak"> Speak replies</label>
     </div>
 
 
     <div class="view hide" id="draftsView"><div id="draftsBox"></div></div>
 
+    <div class="view hide" id="repView"><div class="k">Reports written by Instinct (newest first)</div><div id="repBox"></div></div>
+
     <div class="view hide" id="logiView">
       <div class="item">
-        <div class="row"><label><input type="checkbox" id="lgOn"> Check the mailbox and chase while jobs are open</label><label><input type="checkbox" id="lgAuto"> Send to the airfield without asking me</label><label><input type="checkbox" id="lgCust"> Tell the customer when fuel is confirmed</label></div>
-        <div class="row">every <input id="lgMin" type="number" min="5" max="120" style="width:60px"> minutes; chase after <input id="lgChase" type="number" min="1" max="48" style="width:60px"> hours, at most <input id="lgMax" type="number" min="0" max="5" style="width:50px"> times</div>
-        <div class="row"><button id="lgSave">Save</button><span id="lgMsg"></span></div>
-        <div class="k" style="margin-top:12px">Add a person at an airfield (the Logistics agent can write only to people listed here, or to cleared depot suppliers in Procurement)</div>
+        <div class="k">Add a person at an airfield (the Logistics agent can write only to people listed here, or to cleared depot suppliers in Procurement)</div>
         <div class="row"><input id="lpIcao" placeholder="ICAO" style="width:70px"><select id="lpRole"><option value="refueller">refueller (into-plane)</option><option value="depot">depot (release)</option><option value="handler">handler</option><option value="airport_ops">airport operations</option></select><input id="lpName" placeholder="Name or company"><input id="lpEmail" placeholder="Email" style="min-width:200px"><input id="lpPhone" placeholder="Phone"><button id="lpAdd">Add</button></div>
       </div>
       <div id="lgBox"></div>
     </div>
     <div class="view hide" id="quotesView">
+      <div class="row"><button id="pCompute">Recalculate prices</button><span id="pMsg"></span></div>
+      <div id="qBox"></div>
+    </div>
+    <div class="view hide set" id="setView">
+      <h2>Settings</h2>
+      <div class="item">
+        <div class="k">Owner desk</div>
+        <div class="row" id="agentSwitches"></div>
+        <div class="row"><label><input type="checkbox" id="speak"> Speak replies</label></div>
+        <div class="row"><label id="modeBox">Emails the owner desk writes: <select id="mode"><option value="send">send them</option><option value="ask">keep as drafts for me</option></select></label></div>
+        <div class="k" style="margin-top:8px">Reports and alerts go to</div>
+        <div class="row"><span id="ownerShown"></span></div>
+      </div>
+      <h2>Quotes and prices</h2>
       <div class="item">
         <div class="row"><label><input type="checkbox" id="qOn"> Answer quotation requests</label><label><input type="checkbox" id="qAck"> Send a "received" note at once</label><label><input type="checkbox" id="qAuto"> Send quotes without asking me</label><label><input type="checkbox" id="qKnown"> only to existing customers</label></div>
         <div class="row">up to <input id="qMax" type="number" min="1" style="width:90px"> litres when sending alone, valid <input id="qDays" type="number" min="1" max="30" style="width:60px"> days</div>
@@ -107,9 +121,14 @@ body.nomenu main{grid-template-columns:1fr}body.nomenu #agents{display:none}body
         <div class="row">our fee per litre for quarters 1 to 12 (USD) <input id="pFees" style="width:420px"> sales start <input id="pYear" placeholder="2027-01-01" style="width:90px"> (the floor is set by the company model and rises if litres sold fall behind plan); price stale after <input id="pAge" type="number" style="width:50px"> day(s); flag moves over <input id="pSpike" type="number" style="width:50px"> %; sales may counter <input id="pCtr" type="number" style="width:50px"> times</div>
         <div class="k" style="margin-top:12px">Quotation template: every field marked required must be filled before anything can be sent</div>
         <div id="qTpl"></div>
-        <div class="row"><button id="qSave">Save</button><button id="pCompute">Recalculate prices</button><span id="qMsg"></span></div>
+        <div class="row"><button id="qSave">Save</button><span id="qMsg"></span></div>
       </div>
-      <div id="qBox"></div>
+      <h2>Logistics</h2>
+      <div class="item">
+        <div class="row"><label><input type="checkbox" id="lgOn"> Check the mailbox and chase while jobs are open</label><label><input type="checkbox" id="lgAuto"> Send to the airfield without asking me</label><label><input type="checkbox" id="lgCust"> Tell the customer when fuel is confirmed</label></div>
+        <div class="row">every <input id="lgMin" type="number" min="5" max="120" style="width:60px"> minutes; chase after <input id="lgChase" type="number" min="1" max="48" style="width:60px"> hours, at most <input id="lgMax" type="number" min="0" max="5" style="width:50px"> times</div>
+        <div class="row"><button id="lgSave">Save</button><span id="lgMsg"></span></div>
+      </div>
     </div>
   </section>
 </main>
@@ -141,7 +160,7 @@ async function signOut() { try { await fetch("/api/logout", { method: "POST", cr
 
 async function load() {
   state = await get("/api/state");
-  $("owner").value = state.ownerEmail || "";
+  $("ownerShown").textContent = state.ownerEmail || "(set on the server)";
   const i = state.integrations, off = [[`LLM key (${i.llm.provider})`, i.llm.configured], ["Microsoft 365", i.microsoft365], ["WhatsApp", i.whatsapp], ["Instinct key", i.instinct], ["Voice", i.elevenlabs]].filter((x) => !x[1]).map((x) => x[0]);
   $("missing").textContent = off.length ? "Not connected: " + off.join(", ") : "";
   $("mic").disabled = $("speak").disabled = !state.voice;
@@ -154,10 +173,9 @@ const label = (a) => a.name.replace(" (internal)", "");
 function render() {
   const box = $("agents"); box.textContent = "";
   for (const a of state.agents) {
-    const d = el("div", "agent sel" + (a.enabled ? "" : " off")), l1 = el("label", "row");
-    l1.append(check(a.enabled, (v) => update(a.id, { enabled: v })), "On");
-    d.append(el("span", "name", label(a)), l1); box.append(d);
+    const d = el("div", "agent sel" + (a.enabled ? "" : " off")); d.append(el("span", "name", label(a)), el("span", "", a.enabled ? "On" : "Off (switch it on in Settings)")); box.append(d);
   }
+  const sw = $("agentSwitches"); sw.textContent = ""; for (const a of state.agents) { const l = el("label", "row"); l.append(check(a.enabled, (v) => update(a.id, { enabled: v })), `${label(a)} on`); sw.append(l); }
   const a = state.agents.find((x) => x.id === sel);
   $("picker").textContent = ""; for (const x of state.agents) { const o = el("option", "", label(x)); o.value = x.id; o.selected = x.id === sel; $("picker").append(o); }
   $("who").textContent = label(a) + (a.mailbox ? "  " + a.mailbox : "");
@@ -165,16 +183,16 @@ function render() {
   $("msg").disabled = $("send").disabled = !a.enabled;
 }
 async function update(id, body) { try { await post("/api/agents/" + id, body); await load(); } catch (e) { alert(e.message); } }
-$("saveOwner").onclick = async () => { try { await post("/api/settings", { ownerEmail: $("owner").value.trim() }); await load(); } catch (e) { alert(e.message); } };
 function setMenu(hidden) { document.body.classList.toggle("nomenu", hidden); $("menuBtn").textContent = hidden ? "Show menu" : "Hide menu"; try { localStorage.setItem("mbap_nomenu", hidden ? "1" : "0"); } catch {} }
 $("menuBtn").onclick = () => setMenu(!document.body.classList.contains("nomenu"));
 try { setMenu(localStorage.getItem("mbap_nomenu") === "1"); } catch {}
 $("picker").onchange = () => { sel = $("picker").value; render(); };
 $("mode").onchange = () => update(sel, { emailMode: $("mode").value });
 
-const TABS = { Chat: "chatView", Drafts: "draftsView", Quotes: "quotesView", Logi: "logiView" };
+const TABS = { Chat: "chatView", Drafts: "draftsView", Quotes: "quotesView", Logi: "logiView", Rep: "repView" };
 for (const k of Object.keys(TABS)) $("t" + k).onclick = () => tab(k);
-function tab(k) { for (const [n, v] of Object.entries(TABS)) { $(v).classList.toggle("hide", n !== k); $("t" + n).classList.toggle("on", n === k); } ({ Drafts: loadDrafts, Quotes: loadQuotes, Logi: loadLogi })[k]?.(); }
+function tab(k) { $("setView").classList.add("hide"); $("cogBtn").classList.remove("on"); for (const [n, v] of Object.entries(TABS)) { $(v).classList.toggle("hide", n !== k); $("t" + n).classList.toggle("on", n === k); } ({ Drafts: loadDrafts, Quotes: loadQuotes, Logi: loadLogi, Rep: loadReports })[k]?.(); }
+$("cogBtn").onclick = () => { if (!$("setView").classList.contains("hide")) return tab("Chat"); for (const [n, v] of Object.entries(TABS)) { $(v).classList.add("hide"); $("t" + n).classList.remove("on"); } $("setView").classList.remove("hide"); $("cogBtn").classList.add("on"); loadQuotes(); loadLogi(); };
 
 const say = (id, t) => { $(id).textContent = t; };
 
@@ -245,7 +263,14 @@ async function loadQuotes() {
   const done = d.quotes.filter((q) => ["sent", "declined", "expired"].includes(q.status)).slice(0, 15); sec("Recent", done.length); for (const q of done) box.append(el("div", "", `${q.id}  ${q.status}${q.sent ? " " + q.sent.by : ""}  ${q.contact.company || q.contact.email || q.contact.phone}  ${q.airport || ""}  ${q.litres || ""} L  ${q.priceUsdPerL ?? ""}`));
 }
 $("qSave").onclick = async () => { try { const template = {}; for (const [k] of QT_FIELDS) template[k] = $("qt_" + k).value; const a = await post("/api/quotes/settings", { slaMinutes: Number($("qSla").value), nudgeMinutes: Number($("qNudge").value), enabled: $("qOn").checked, ackInstantly: $("qAck").checked, autoSend: $("qAuto").checked, autoSendKnownOnly: $("qKnown").checked, maxAutoLitres: +$("qMax").value, validityDays: +$("qDays").value, template }); if (a.error) throw new Error(a.error); const b = await post("/api/prices/settings", { requestDaily: $("pReq").checked, requestAutoSend: $("pReqAuto").checked, feeUsdPerL: $("pFees").value.split(/[ ,;]+/).filter(Boolean).map(Number), salesStart: $("pYear").value, quoteMaxAgeDays: +$("pAge").value, spikePct: +$("pSpike").value, maxCounters: +$("pCtr").value }); if (b.error) throw new Error(b.error); say("qMsg", "Saved"); loadQuotes(); } catch (e) { say("qMsg", e.message); } };
-$("pCompute").onclick = async () => { try { const r = await post("/api/prices/compute", {}); say("qMsg", r.error || "Prices recalculated"); loadQuotes(); } catch (e) { say("qMsg", e.message); } };
+$("pCompute").onclick = async () => { try { const r = await post("/api/prices/compute", {}); say("pMsg", r.error || "Prices recalculated"); loadQuotes(); } catch (e) { say("pMsg", e.message); } };
+async function loadReports() {
+  const box = $("repBox"); box.textContent = ""; let d; try { d = await get("/api/reports"); } catch (e) { box.append(el("div", "", e.message)); return; }
+  if (!d.reports.length) { box.append(el("div", "", "No reports yet. Instinct sends them to POST /api/v1/reports.")); return; }
+  for (const r of d.reports) { const it = el("div", "item"), h = el("button", "", `${r.ts.slice(0, 10)}  ${r.title}${r.period ? "  (" + r.period + ")" : ""}  ${r.kind}`), body = el("pre", "hide"); h.style.textAlign = "left";
+    h.onclick = async () => { if (body.classList.contains("hide") && !body.textContent) { try { body.textContent = (await get("/api/reports?id=" + encodeURIComponent(r.id))).body; } catch (e) { body.textContent = e.message; } } body.classList.toggle("hide"); };
+    it.append(h, body); box.append(it); }
+}
 async function loadLogi() {
   const d = await get("/api/logistics"), c = d.settings, box = $("lgBox"); box.textContent = "";
   $("lgOn").checked = c.enabled; $("lgAuto").checked = c.autoSend; $("lgCust").checked = c.customerUpdates; $("lgMin").value = c.checkMinutes; $("lgChase").value = c.chaseHours; $("lgMax").value = c.maxChases;

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { randomUUID } from "node:crypto";
 import { audit } from "./audit.js";
 import { handleQuoteText } from "./quoteText.js";
@@ -9,6 +10,12 @@ import { loadJson, saveJson } from "./persist.js";
 
 /** Pre-launch form notes: at most 3 to one address in 24 hours, so the form cannot be used to flood someone's inbox from rfq@. */
 export const PRELAUNCH_WEB_CAP = 3;
+/** The same person sending exactly the same details again within 24 hours: answered at once on the page, no second email, no second record copy. */
+function sameAsLast(email: string, lines: string[], now: Date): boolean {
+  const fp = createHash("sha256").update(lines.join("\n").toLowerCase().replace(/\s+/g, " ")).digest("hex").slice(0, 32), t = now.getTime(), st = loadJson<Record<string, { fp: string; t: number }>>("prelaunch-web-last", {});
+  const same = st[email]?.fp === fp && t - st[email].t < 86_400_000; if (same) return true;
+  st[email] = { fp, t }; for (const k of Object.keys(st)) if (t - st[k].t >= 86_400_000) delete st[k]; saveJson("prelaunch-web-last", st); return false;
+}
 function prelaunchWebAllowed(email: string, now: Date): boolean {
   const st = loadJson<Record<string, number[]>>("prelaunch-web", {}), t = now.getTime(), l = (st[email] ?? []).filter((x) => t - x < 86_400_000);
   if (l.length >= PRELAUNCH_WEB_CAP) return false; l.push(t); st[email] = l; for (const k of Object.keys(st)) if (!st[k].some((x) => t - x < 86_400_000)) delete st[k]; saveJson("prelaunch-web", st); return true;
@@ -40,6 +47,7 @@ export async function handleWebRfq(b: Record<string, unknown>, ip: string, key: 
   const mailbox = quoteMailbox(), id = `web-${randomUUID()}`, text = `Request received through the website form.\n${lines.join("\n")}`;
   // what the "received" note repeats back: the fields only (airport, date, quantity...), never the free-text message, so nobody can make rfq@ send their own words to someone else
   const echo = lines.filter((l) => !/^Message:/.test(l)).join("\n");
+  if (prelaunch() && goodEmail && sameAsLast(email, lines, now)) { audit({ type: "prelaunch_reply_skipped", via: "web", reason: "same details sent again" }); return { code: 200, body: { ok: true, message: "Thank you for getting in touch with m.b.a.p. We will be starting operations in January 2027. We have already sent you a confirmation email for these details." } }; }
   // every web request also lands in the quote mailbox (rfq@) as a record, whatever happens next; "Reply" goes to the client. Our own mail read back is skipped by the poller.
   if (mailbox) void sendMail({ to: mailbox, from: mailbox, ...(goodEmail ? { replyTo: email } : {}), subject: `Website request: ${clean(b.airport, 40) || "fuel"}${goodEmail ? ` from ${email}` : phone ? ` from ${phone}` : ""}`, body: `${text}\n${goodEmail ? `Email: ${email}` : ""}\n\nReference ${id}. This is a record copy: the client has been answered automatically, or will be once quoting is on.`, kind: "report", ref: id }).catch((e) => audit({ type: "web_rfq_record_failed", error: String(e).slice(0, 120) }));
   if (prelaunch()) { // not open yet: every enquiry with an email gets the fixed thank-you note, nothing is quoted (the record copy above still goes to rfq@)

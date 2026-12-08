@@ -49,7 +49,8 @@ Plain HTTPS REST with JSON, one API key (`INSTINCT_API_KEY`, 24+ characters, `Au
 - `GET /api/v1/messages?since=<ISO>` lists the texts Instinct should send to the client (quotes, requests for flight details, updates). A backup copy goes by email to `INSTINCT_MAILBOX`.
 - `POST /api/v1/events` with `type`: `request_quote` (contact, airport, litres or usGallons, upliftDate, `externalRef` so a retry is not a second quote), `reply` (text, optional `askUsdPerL`), `accept` (quoteId, flight details) or `new_quote` (quoteId, changed date or quantity).
 - `POST /api/v1/messages/{id}/send`: m.b.a.p. sends that queued message itself, word for word and once, from rfq@mbapenergy.com through Microsoft 365 (a quotation goes with its PDF; you are copied). Instinct cannot change the text or the recipient.
-- `POST /api/v1/events` with `type: "client_message"` (quoteId or inboundId, text): a short note to that client from rfq@, with the bank-details warning added. Refused if it contains a price or amount, bank or payment details, a link, or a web or email address. At most 10 per client per day.
+- `POST /api/v1/events` with `type: "client_message"` (quoteId or inboundId, text): a short note to that client from rfq@, with the bank-details warning added. Refused if it contains a price or amount, bank or payment details, a link, a web or email address, or a phone or account number. At most 10 per client and 30 in total per day; at the total you get an alert.
+- `POST /api/v1/reports` (title, body, optional kind and period): a financial report Instinct wrote. It is kept on the server and shown in tellus, Reports tab (as text).
 
 m.b.a.p. still prices, checks and waits for your approval; Instinct only talks to the client. Tested against mocks only.
 

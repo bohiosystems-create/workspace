@@ -22,7 +22,8 @@ import * as LG from "./core/logistics.js";
 import { apiEnabled, authOk } from "./core/instinctRelay.js";
 import { quotesSince, messagesApi, inboundApi, handleEvent } from "./core/instinctApi.js";
 import { sendQueued } from "./core/instinctSend.js";
-import { apiLockedOut, noteApiFail, noteApiUse, clearApiFails, decideAccept, pendingAccepts } from "./core/instinctGuard.js";
+import { addReport, listReports, getReport } from "./core/reports.js";
+import { apiLockedOut, noteApiFail, noteApiUse, clearApiFails, decideAccept, pendingAccepts, noteApiEvent } from "./core/instinctGuard.js";
 import { getAirport } from "./data/airports.js";
 import { llmConfigured, provider } from "./core/models.js";
 import { route, runAgent } from "./core/agent.js";
@@ -137,6 +138,7 @@ createServer(async (req, res) => {
       const since = url.searchParams.get("since") || undefined; if (since && Number.isNaN(Date.parse(since))) return json(res, 400, { error: "since must be an ISO timestamp" });
       if (req.method === "GET" && path === "/api/v1/quotes") return json(res, 200, quotesSince(since)); if (req.method === "GET" && path === "/api/v1/messages") return json(res, 200, messagesApi(since)); if (req.method === "GET" && path === "/api/v1/inbound") return json(res, 200, inboundApi(since));
       { const sm = /^\/api\/v1\/messages\/(M-\d{5})\/send$/.exec(path); if (req.method === "POST" && sm) { const r = await sendQueued(sm[1]); return json(res, r.status, r.body); } }
+      if (req.method === "POST" && path === "/api/v1/reports") { let b: unknown; try { b = JSON.parse((await readBody(req, 1_000_000)).toString() || "{}"); } catch { return json(res, 400, { error: "invalid JSON" }); } const r = addReport(b); if (r.status === 200) noteApiEvent(`report ${(r.body as any).id}: ${String((b as any).title ?? "").slice(0, 100)}`); return json(res, r.status, r.body); }
       if (req.method === "POST" && path === "/api/v1/events") { let b: unknown; try { b = JSON.parse((await readBody(req, 100_000)).toString() || "{}"); } catch { return json(res, 400, { error: "invalid JSON" }); } const r = await handleEvent(b); return json(res, r.status, r.body); }
       return json(res, 404, { error: "unknown endpoint" });
     }
@@ -188,6 +190,7 @@ createServer(async (req, res) => {
       saveSettings(); return json(res, 200, { settings: c, templateMissing: QT.templateMissing() });
     }
     if (req.method === "POST" && path === "/api/quotes/client-price") { const b = JSON.parse((await readBody(req, 5_000)).toString() || "{}") as Record<string, any>, r = await QT.setClientPrice(String(b.id ?? ""), Number(b.usdPerL)); return r.startsWith("REFUSED") || r === "unknown quote" ? json(res, 400, { error: r }) : json(res, 200, { result: r }); }
+    if (req.method === "GET" && path === "/api/reports") { const id = url.searchParams.get("id"); if (id) { const r = getReport(id); return r ? json(res, 200, r) : json(res, 404, { error: "unknown report" }); } return json(res, 200, { reports: listReports() }); }
     if (req.method === "GET" && path === "/api/instinct/accepts") return json(res, 200, { accepts: pendingAccepts() });
     if (req.method === "POST" && path === "/api/instinct/accept") { const b = JSON.parse((await readBody(req, 5_000)).toString() || "{}") as Record<string, any>; if (b.decision !== "confirm" && b.decision !== "refuse") return json(res, 400, { error: "decision must be confirm or refuse" }); const r = await decideAccept(String(b.quoteId ?? "").toUpperCase(), b.decision === "confirm"); return /no acceptance is waiting|not recorded/.test(r) ? json(res, 400, { error: r }) : json(res, 200, { result: r }); }
     if (req.method === "POST" && path === "/api/quotes/decision") {

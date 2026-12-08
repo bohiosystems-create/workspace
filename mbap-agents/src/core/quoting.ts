@@ -18,7 +18,7 @@ import { chasesPaused } from "./pause.js";
 import { callOwner } from "./twilio.js";
 import { awayVerdict, countAway } from "./away.js";
 import { quotePdf, type PdfInput } from "./quotePdf.js";
-import { blockSupplierMail } from "./supplierGuard.js";
+import { blockSupplierMail, isTestQuote } from "./supplierGuard.js";
 import { sendSms } from "./twilio.js";
 import { ceilingFor } from "../data/ceilings.js";
 import { densityAt, litresFromMass, LB_PER_KG } from "../data/density.js";
@@ -214,7 +214,7 @@ type Reviewer = (q: Quote) => Promise<void>; let reviewer: Reviewer | null = nul
 /** The owner is warned before a promised time passes (once), and once more if it does. */
 export async function slaNudges(now = new Date()): Promise<string[]> {
   const s = st(), out: string[] = []; if (chasesPaused(now)) return out;
-  for (const q of s.quotes.filter((x) => x.status === "pending_owner" && x.dueBy)) {
+  for (const q of s.quotes.filter((x) => x.status === "pending_owner" && x.dueBy && !isTestQuote(x))) { // a TEST quote is never chased or called about
     { const t0 = Date.parse(q.dueBy!) - cfg().slaMinutes * 60_000; if (!q.called && now.getTime() - t0 >= cfg().callAfterMinutes * 60_000) { q.called = true; save(s); try { await callOwner(`m.b.a.p. here. Quotation ${q.id.replace("-", " ")} is waiting for your decision. Please check WhatsApp.`); audit({ type: "owner_called", id: q.id }); } catch (e) { audit({ type: "owner_call_failed", id: q.id, error: String(e).slice(0, 100) }); } } }
     // the owner is chased every nudgeMinutes from nudgeMinutes after the request, until he decides
     const every = Math.max(1, cfg().nudgeMinutes) * 60_000, start = Date.parse(q.dueBy!) - cfg().slaMinutes * 60_000, due = Math.floor((now.getTime() - start) / every), left = (Date.parse(q.dueBy!) - now.getTime()) / 60_000;

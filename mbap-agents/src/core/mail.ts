@@ -7,7 +7,7 @@ import { scrubOutbound } from "./supplierSecrecy.js";
 
 export interface Mail { to: string; subject: string; body: string; html?: boolean; kind: "invoice" | "collection" | "report" | "outreach" | "onbehalf" | "care" | "procurement" | "logistics"; ref: string;
   /** Mailbox to send from (the owner's, for on-behalf mail). Defaults to MAIL_SENDER. Must be inside the app's Exchange access policy. */
-  from?: string; /** visible copy: the owner is copied on every email except his own reports (set automatically) */ cc?: string[]; bcc?: string[]; /** where "Reply" goes (e.g. the client, on our own record copy of a web request) */ replyTo?: string; attachments?: { name: string; contentType: string; bytes: Buffer }[] }
+  from?: string; /** visible copy (set by the caller only) */ cc?: string[]; bcc?: string[]; /** where "Reply" goes (e.g. the client, on our own record copy of a web request) */ replyTo?: string; attachments?: { name: string; contentType: string; bytes: Buffer }[] }
 
 /**
  * Mail adapter. Sends through Microsoft 365 (Microsoft Graph, app-only) when configured:
@@ -34,11 +34,11 @@ export async function graphToken(): Promise<string> {
 
 export function resetMailTokenForTests() { token = null; }
 
-/** The owner is visibly copied on every email the agents send (never on his own reports, and never twice). */
+/** The owner gets a hidden copy (Bcc) of every email the agents send (never on his own reports, never twice): clients never see the owner's address. */
 function withOwnerCc(m: Mail): Mail {
   const o = getSettings().ownerEmail.trim().toLowerCase(); if (!o || m.kind === "report") return m;
   const have = [m.to, ...(m.cc ?? []), ...(m.bcc ?? [])].map((x) => x.toLowerCase()); if (have.includes(o)) return m;
-  return { ...m, cc: [...(m.cc ?? []), o] };
+  return { ...m, bcc: [...(m.bcc ?? []), o] };
 }
 export async function sendMail(m0: Mail): Promise<string> {
   // house rule: no supplier is ever named to anyone but the owner (a supplier may see its own details)
