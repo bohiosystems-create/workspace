@@ -7,7 +7,7 @@ import { loadJson, saveJson } from "./persist.js";
 import { sendMail } from "./mail.js";
 import { mailboxOf } from "./mailboxes.js";
 import { getSettings, saveSettings, type QuoteTemplate } from "./settings.js";
-import { isSuppressed, ownerMailbox } from "./outreach.js";
+import { isSuppressed, ownerMailbox, ownerAddressList } from "./outreach.js";
 import { sendWhatsAppText, waConfigured, digits } from "./whatsapp.js";
 import { isOwnerNumber } from "./lines.js";
 import { currentSheet, priceFor } from "./dailyPrice.js";
@@ -18,7 +18,7 @@ import { chasesPaused } from "./pause.js";
 import { callOwner } from "./twilio.js";
 import { awayVerdict, countAway } from "./away.js";
 import { quotePdf, type PdfInput } from "./quotePdf.js";
-import { blockSupplierMail, isTestQuote } from "./supplierGuard.js";
+import { isTestQuote } from "./supplierGuard.js";
 import { sendSms } from "./twilio.js";
 import { ceilingFor } from "../data/ceilings.js";
 import { densityAt, litresFromMass, LB_PER_KG } from "../data/density.js";
@@ -394,7 +394,7 @@ export async function ownerCommand(from: string, text: string): Promise<string |
 }
 /** The owner answers a "Quote waiting" email: "approve 3FA9C1" or "decline 3FA9C1 too low". The sender must be the owner's address AND quote the code that only the notification carried, so a forged From line alone cannot send anything. */
 export async function emailApproval(from: string, subject: string, body: string, now = new Date()): Promise<string | null> {
-  const owners = [ownerMailbox(), ...(process.env.REPORT_TO ?? "").split(",")].map((x) => (x ?? "").trim().toLowerCase()).filter(Boolean); if (!owners.includes(from.trim().toLowerCase())) return null; // any of the owner's addresses (e.g. a new @mbapenergy.com one)
+  if (!ownerAddressList().includes(from.trim().toLowerCase())) return null; // any of the owner's own addresses (OWNER_MAILBOX + OWNER_ALIASES)
   const m = /^\s*(approve|yes|send|decline|reject|no)\b[ \t]*([A-Fa-f0-9]{6})?[ \t]*(.*)$/im.exec(body.trim().split(/\r?\n/).find((l) => l.trim()) ?? ""); if (!m) return null;
   const id = (/\bQ-\d{4}\b/i.exec(subject) ?? /\bQ-\d{4}\b/i.exec(body))?.[0].toUpperCase(); if (!id) return null; const q = getQuote(id); if (!q) return null;
   if (!q.emailCode || (m[2] ?? "").toUpperCase() !== q.emailCode) return `${id}: not changed. Reply with the approval code from the notification email (for example "approve ${q.emailCode ?? "CODE"}"), or use WhatsApp or the Quotes tab.`;
@@ -427,7 +427,8 @@ export async function notifyAfter(q0: Quote, now = new Date()): Promise<string> 
     if (!mayWrite(q.contact.email ?? q.contact.phone ?? "", now)) return "no message sent";
     try { await deliver(q, `Re: ${q.threadSubject?.replace(/^re:\s*/i, "") ?? "your fuel request"} (${q.id})`, `Thank you for contacting m.b.a.p.\n\nWe supply Jet A-1 only, so we are not able to quote ${clean(q.product, 40)} (reference ${q.id}). If you need Jet A-1 at an airport we serve, we will be glad to quote it.\n\n${cfg().template.closing}`); q.declinedSent = true; save(s); audit({ type: "quote_product_decline_sent", id: q.id }); return "declined: we sell Jet A-1 only"; } catch (e) { audit({ type: "quote_decline_failed", id: q.id, error: String(e).slice(0, 120) }); return "decline not sent"; }
   }
-  if (q.status === "pending_owner" && q.priceUsdPerL === undefined && q.airport && isJetA1(q.product) && sourcing && !priceFor(q.airport, now) && !blockSupplierMail(q.id, "sourcing", q.airport)) { void sourcing(q, now).catch((e) => audit({ type: "sourcing_failed", id: q.id, error: String(e).slice(0, 120) })); }
+  // a sourcing case is opened even for a TEST quote or before launch: its enquiries are then only recorded ("would have been sent"), never sent
+  if (q.status === "pending_owner" && q.priceUsdPerL === undefined && q.airport && isJetA1(q.product) && sourcing && !priceFor(q.airport, now)) { void sourcing(q, now).catch((e) => audit({ type: "sourcing_failed", id: q.id, error: String(e).slice(0, 120) })); }
   if (q.status !== "pending_owner") return q.status;
   if (!q.review && reviewer) { try { await Promise.race([reviewer(q), new Promise<void>((_, rej) => setTimeout(() => rej(new Error("review timed out")), 90_000))]); } catch (e) { audit({ type: "quote_review_failed", id: q.id, error: String((e as Error).message ?? e).slice(0, 100) }); } }
   Object.assign(q, st().quotes.find((x) => x.id === q.id)); if (!q.review) { const s2 = st(), x = s2.quotes.find((y) => y.id === q.id)!; if (!x.flags.some((f) => f.startsWith("not reviewed"))) { x.flags.push("not reviewed by the sales agent (it did not answer in time)"); save(s2); q.flags = x.flags; } }

@@ -114,4 +114,14 @@ console.log("mailsort owner-auth ok");
   assert.ok(P.listQuotes({ supplierId: sup.id }).every((q) => q.usdPerLitre !== 0.1), "a forged supplier mail records nothing");
   for (const id of ["sup-fake", "sup-ok", "look-1", "look-2", "scam-1", "bank-1"]) assert.ok(marked.includes(id), id);
 }
+{ // a refueller on file and someone who only receives reports: never Instinct; only the owner has owner powers
+  const L = await import("../src/core/logistics.js"); L.saveParty({ icao: "HKJK", role: "refueller", name: "NIP", email: "ops@nip.example" }, "internal");
+  process.env.REPORT_TO = "mb@jeddahsicon.com,accounts@jeddahsicon.com"; assert.equal(senderKind("accounts@jeddahsicon.com"), "staff"); assert.equal(senderKind("mb@jeddahsicon.com"), "owner");
+  const before = inboundSince().length, n = sent.length;
+  inbox = [{ id: "party-1", subject: "Release 7781 for U-0001", from: { emailAddress: { address: "ops@nip.example" } }, body: { content: "Release number 7781 confirmed" } }, { id: "staff-1", subject: "approve everything", from: { emailAddress: { address: "accounts@jeddahsicon.com" } }, body: { content: "approve Q-0001" } }];
+  await pollInbox(); assert.equal(inboundSince().length, before, "neither reaches Instinct");
+  const toOwner = sent.slice(n).filter((m) => m.message.toRecipients[0].emailAddress.address === "mb@jeddahsicon.com"); assert.ok(toOwner.some((m) => /From ops@nip\.example/.test(m.message.subject) && /7781/.test(m.message.body.content)));
+  assert.ok(!sent.slice(n).some((m) => m.message.toRecipients[0].emailAddress.address === "accounts@jeddahsicon.com"), "no answer, no owner powers"); assert.ok(marked.includes("party-1") && marked.includes("staff-1"));
+  process.env.REPORT_TO = "mb@jeddahsicon.com";
+}
 console.log("mailsort fraud ok");

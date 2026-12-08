@@ -25,7 +25,7 @@ export async function handleSupplierMail(sup: Supplier, subject: string, body: s
   const text = `${subject}\n${body}`.slice(0, 12000), lines: string[] = [];
   if (bankChangeWords(text)) { await tellOwner(`Supplier mail mentions bank details: ${sup.name}`, `${sup.name} (${sup.email}) wrote about bank or payment details. Nothing was changed. Before paying anything to a new account, call ${sup.name} on the number you already have on file (not one in the email) and confirm it.\n\nSubject: ${subject.slice(0, 200)}`, `bank-words:${sup.id}:${dubaiDate(now)}`).catch(() => undefined); audit({ type: "supplier_bank_words", supplier: sup.id }); }
   const sourcing = !(sup.status === "approved" || sup.status === "incumbent") && sup.email ? outreachFor(sup.email) : null;
-  if (!(sup.status === "approved" || sup.status === "incumbent") && !sourcing) { audit({ type: "supplier_mail_not_cleared", supplier: sup.id }); return "not a cleared supplier: nothing recorded"; }
+  if (!(sup.status === "approved" || sup.status === "incumbent") && !sourcing) { audit({ type: "supplier_mail_not_cleared", supplier: sup.id }); await tellOwner(`Mail from ${sup.status} supplier ${sup.name}`, `${sup.name} (${sup.email}, status: ${sup.status}) wrote. Nothing was recorded or answered: the supplier is not cleared.\n\nSubject: ${subject.slice(0, 200)}\n\n${body.slice(0, 3000)}`, `supmail:${sup.id}:${now.getTime()}`).catch(() => undefined); return "not a cleared supplier: nothing recorded, passed to the owner"; }
   let read: any = null;
   if (run) try {
     const def = { id: "owner-desk", name: "Supplier price reader", customerFacing: false, model: FAST_MODEL(), effort: "low", webSearch: false, routing: "", tools: [], instructions: RULES } as unknown as AgentDef;
@@ -55,7 +55,7 @@ export async function handleSupplierMail(sup: Supplier, subject: string, body: s
   const recorded = lines.some((l) => l.includes("waiting for your approval"));
   const summary = lines.length ? lines.join("\n") : run ? "no price could be read from it" : "no AI reader is set up, so it was not read";
   audit({ type: "supplier_mail_read", supplier: sup.id, recorded, lines: lines.length });
-  await tellOwner(`Supplier prices: ${sup.name}`, `${sup.name} wrote (subject: ${subject.slice(0, 150)}).\n\n${summary}${recorded ? "\n\nNothing is used until you approve it: tellus, Prices tab, \"Supplier prices waiting for you\" (or reply to this email in plain words)." : "\n\nNothing was recorded automatically: enter the prices yourself if they are right."}`, `supplier-mail:${sup.id}:${now.getTime()}`).catch(() => undefined);
+  await tellOwner(`Supplier prices: ${sup.name}`, `${sup.name} wrote (subject: ${subject.slice(0, 150)}).\n\n${summary}\n\n----- the email -----\n${body.slice(0, 3000)}${recorded ? "\n\nNothing is used until you approve it: tellus, Prices tab, \"Supplier prices waiting for you\" (or reply to this email in plain words)." : "\n\nNothing was recorded automatically: enter the prices yourself if they are right."}`, `supplier-mail:${sup.id}:${now.getTime()}`).catch(() => undefined);
   return summary;
 }
 

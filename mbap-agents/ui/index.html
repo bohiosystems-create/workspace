@@ -8,23 +8,22 @@
 :root{--ink:#000;--bg:#fff;--line:#000}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 Helvetica,"Helvetica Neue",Arial,sans-serif}
-header{display:flex;gap:16px;align-items:center;flex-wrap:wrap;padding:14px 20px;border-bottom:1px solid var(--line)}
+header{display:flex;gap:28px;align-items:center;flex-wrap:wrap;padding:0 24px;border-bottom:1px solid var(--line);box-shadow:0 3px 12px rgba(0,0,0,.08);position:relative;z-index:1}
 h1{font-size:15px;font-weight:700;margin:0 auto 0 0;letter-spacing:.02em}
 input,textarea,select,button{font:inherit;color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:0;padding:6px 10px}
 input[type=checkbox]{width:16px;height:16px;padding:0;accent-color:#000;vertical-align:middle}
 button{cursor:pointer}button:hover{background:var(--ink);color:var(--bg)}button:disabled{opacity:.35;cursor:default;background:var(--bg);color:var(--ink)}
 button.primary{background:var(--ink);color:var(--bg)}button.primary:hover{opacity:.8}
-main{display:grid;grid-template-columns:300px 1fr;min-height:calc(100vh - 54px)}
-@media (max-width:800px){main{grid-template-columns:1fr}}
-#agents{border-right:1px solid var(--line);box-shadow:4px 0 14px rgba(0,0,0,.12);position:relative;z-index:1}
+main{min-height:calc(100vh - 64px)}
+@media (max-width:800px){header{gap:12px;padding:8px 16px}header nav{order:5;width:100%;overflow-x:auto}}
 .agent{padding:14px 20px;border-bottom:1px solid var(--line);cursor:pointer}
 .agent.sel{background:var(--ink);color:var(--bg)}.agent.sel input[type=checkbox]{accent-color:#fff}.agent.sel input[type=time]{color:var(--ink)}
 .agent.off .name{text-decoration:line-through}
 .name{font-weight:700;display:block;margin-bottom:8px}
 .row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.row+.row{margin-top:6px}
 .sp{margin-left:auto}
-.tabs{display:flex;gap:22px;padding:0 24px;border-bottom:1px solid var(--line)}
-.tabs button{border:0;border-bottom:3px solid transparent;padding:14px 0 11px;background:none}
+.tabs{display:flex;gap:22px}
+.tabs button{border:0;border-bottom:3px solid transparent;padding:22px 0 19px;background:none;white-space:nowrap}
 .tabs button:hover{background:none;color:var(--ink)}.tabs button.on{border-bottom-color:var(--ink);font-weight:700}
 .view{padding:20px 24px;display:flex;flex-direction:column;gap:14px}
 #log{display:flex;flex-direction:column;gap:12px;min-height:46vh;max-height:60vh;overflow:auto}
@@ -51,7 +50,7 @@ details.past{margin-top:22px}details.past summary{cursor:pointer;font-weight:700
 #login{position:fixed;inset:0;background:var(--bg);display:flex;align-items:center;justify-content:center;z-index:9}
 #login form{display:flex;flex-direction:column;gap:12px;width:min(320px,90vw)}
 #picker{display:none}
-body.nomenu main{grid-template-columns:1fr}body.nomenu #agents{display:none}body.nomenu #picker{display:inline-block}body.nomenu #who{display:none}
+
 .hide{display:none!important}
 .cog{display:inline-flex;align-items:center;justify-content:center;padding:6px}.cog.on{background:var(--ink);color:var(--bg)}
 .set h2{font-size:15px;margin:8px 0 0}
@@ -80,17 +79,15 @@ body.nomenu main{grid-template-columns:1fr}body.nomenu #agents{display:none}body
 </form></div>
 
 <header>
-  <button id="menuBtn" aria-controls="agents">Hide menu</button>
-  <button id="outBtn" onclick="signOut()">Sign out</button>
   <h1>tellus</h1>
-  <span style="margin-left:auto"></span>
+  <nav aria-label="Sections"><div class="tabs"><button id="tChat" class="on">Chat</button><button id="tDrafts">Drafts</button><button id="tQuotes">Quotes</button><button id="tPrices">Prices</button><button id="tLogi">Logistics</button><button id="tRep">Reports</button></div></nav>
+  <span class="sp"></span>
+  <button id="outBtn" onclick="signOut()">Sign out</button>
   <button id="cogBtn" class="cog" aria-label="Settings" title="Settings"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button>
 </header>
 
 <main>
-  <section id="agents"></section>
   <section>
-    <div class="tabs"><button id="tChat" class="on">Chat</button><button id="tDrafts">Drafts</button><button id="tQuotes">Quotes</button><button id="tPrices">Prices</button><button id="tLogi">Logistics</button><button id="tRep">Reports</button></div>
 
     <div class="view" id="chatView">
       <div class="row"><b id="who"></b><select id="picker" aria-label="Agent"></select></div>
@@ -203,22 +200,15 @@ async function load() {
 function check(on, fn) { const i = el("input"); i.type = "checkbox"; i.checked = on; i.onclick = (e) => e.stopPropagation(); i.onchange = () => fn(i.checked); return i; }
 const label = (a) => a.name.replace(" (internal)", "");
 function render() {
-  const box = $("agents"); box.textContent = "";
-  for (const a of state.agents) {
-    const d = el("div", "agent sel" + (a.enabled ? "" : " off")); d.append(el("span", "name", label(a)), el("span", "", a.enabled ? "On" : "Off (switch it on in Settings)")); box.append(d);
-  }
   const sw = $("agentSwitches"); sw.textContent = ""; for (const a of state.agents) { const l = el("label", "row"); l.append(check(a.enabled, (v) => update(a.id, { enabled: v })), `${label(a)} on`); sw.append(l); }
   const a = state.agents.find((x) => x.id === sel);
   $("picker").textContent = ""; for (const x of state.agents) { const o = el("option", "", label(x)); o.value = x.id; o.selected = x.id === sel; $("picker").append(o); }
-  $("who").textContent = label(a) + (a.mailbox ? "  " + a.mailbox : "");
+  $("who").textContent = label(a) + (a.enabled ? "" : " is switched off (Settings)"); $("picker").classList.toggle("hide", state.agents.length < 2);
   $("modeBox").classList.toggle("hide", false); $("mode").value = a.emailMode;
   $("msg").disabled = $("send").disabled = !a.enabled;
 }
 async function update(id, body) { try { await post("/api/agents/" + id, body); await load(); } catch (e) { alert(e.message); } }
-function setMenu(hidden) { document.body.classList.toggle("nomenu", hidden); $("menuBtn").textContent = hidden ? "Show menu" : "Hide menu"; try { localStorage.setItem("mbap_nomenu", hidden ? "1" : "0"); } catch {} }
 $("lpPlus").onclick = () => { const open = $("lpBox").classList.toggle("hide") === false; $("lpPlus").textContent = open ? "\u2212" : "+"; $("lpPlus").setAttribute("aria-expanded", String(open)); };
-$("menuBtn").onclick = () => setMenu(!document.body.classList.contains("nomenu"));
-try { setMenu(localStorage.getItem("mbap_nomenu") === "1"); } catch {}
 $("picker").onchange = () => { sel = $("picker").value; render(); };
 $("mode").onchange = () => update(sel, { emailMode: $("mode").value });
 

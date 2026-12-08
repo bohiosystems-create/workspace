@@ -50,6 +50,9 @@ assert.equal(C.supplierStatusList(T0).find((x) => x.id === A.id)!.lateSince, und
   assert.ok(DP.computeDailyPrices(T0).rows.some((r) => Math.abs(r.costUsdPerL - 0.8123) < 0.01 || r.costUsdPerL < 0.85), "approved: now used");
   await SI.handleSupplierMail(SI.supplierByEmail("prices@kilifuels.example")!, "Prices", "HKJK 0.95 USD/L", reader({ prices: [{ airport: "HKJK", value: "0.95", unit: "USD/L" }] }), new Date(T0.getTime() + 864e5));
   const p2 = P.pendingPrices()[0]; assert.match(await P.decidePrice(p2.id, false, "internal"), /declined/); assert.equal(P.listQuotes({}).find((q) => q.id === p2.id)!.status, "declined"); assert.match(await P.decidePrice(p2.id, true, "internal"), /REFUSED/, "decided once");
+  { const old = await P.recordQuote({ supplierId: A.id, item: "fuel", airport: "HKJK", value: 0.7, unit: "USD/L", receivedDate: "2026-12-10", source: "email", needsApproval: true }, "system", T0) as any; assert.match(await P.decidePrice(old.id, true, "internal", T0), /newer price .* is already in use/);
+    const exp = await P.recordQuote({ supplierId: M.id, item: "fuel", airport: "HKJK", value: 0.84, unit: "USD/L", receivedDate: "2026-12-05", validUntil: "2026-12-06", source: "email", needsApproval: true }, "system", T0) as any; assert.match(await P.decidePrice(exp.id, true, "internal", T0), /expired/);
+    await P.decidePrice(old.id, false, "internal"); await P.decidePrice(exp.id, false, "internal"); }
 }
 assert.match(await SI.handleSupplierMail(P.getSupplier(X.id)!, "p", "HKJK 0.80", reader({ prices: [{ airport: "HKJK", value: "0.80" }] }), T0), /not a cleared supplier/);
 

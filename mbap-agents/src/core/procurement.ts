@@ -136,6 +136,8 @@ export async function decidePrice(id: string, approve: boolean, actor: Session["
   if (actor !== "internal") return "REFUSED: only the owner approves supplier prices.";
   const s = st(), q = s.quotes.find((x) => x.id.toUpperCase() === id.toUpperCase()); if (!q || q.status !== "pending_approval") return `REFUSED: no price ${id} is waiting for approval.`;
   const sup = s.suppliers.find((x) => x.id === q.supplierId);
+  if (approve && q.validUntil && q.validUntil < day(now)) return `REFUSED: ${q.id} expired on ${q.validUntil}. Decline it and ask ${sup?.name ?? "the supplier"} for a current price.`;
+  if (approve) { const newer = s.quotes.find((x) => x.status === "open" && x.supplierId === q.supplierId && sameScope(x, q) && x.receivedDate > q.receivedDate); if (newer) return `REFUSED: a newer price from ${sup?.name ?? "this supplier"} (${newer.id}, ${newer.receivedDate}, ${newer.usdPerLitre} USD/L) is already in use. Decline ${q.id}.`; }
   if (!approve) { q.status = "declined"; q.decided = { at: now.toISOString(), approve: false }; save(s); audit({ type: "supplier_price_declined", id: q.id }); return `${q.id} declined: ${sup?.name ?? q.supplierId} ${q.airport ?? ""} ${q.usdPerLitre} USD/L is not used.`; }
   const cur = currentPrice(q.item, q.airport);
   for (const x of s.quotes) if (x.status === "open" && x.supplierId === q.supplierId && sameScope(x, q)) x.status = "superseded";

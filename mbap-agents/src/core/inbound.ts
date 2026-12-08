@@ -13,7 +13,7 @@ import { handleQuoteMail, QUOTE_INTENT, quoteMailbox } from "./quoteJobs.js";
 import { queueInbound } from "./instinctRelay.js";
 import { acceptEmail, acceptCommand } from "./instinctGuard.js";
 import { ownerCommand, emailApproval, openQuotesFor } from "./quoting.js";
-import { ownerMailbox } from "./outreach.js";
+import { ownerMailbox, ownerAddressList } from "./outreach.js";
 import { ownerLogisticsCommand } from "./logistics.js";
 import { ceilingCommand } from "./ceilingWatch.js";
 import { lifecycleCommand, touchClient } from "./lifecycle.js";
@@ -85,9 +85,9 @@ const stripQuoted = (b: string) => b.split(/\n(?:On .{5,120} wrote:|-{2,}\s*Orig
 /** Our own addresses: mail from them is never a client and never reaches Instinct. */
 export const selfAddresses = (): Set<string> => new Set([...pollTargets(), process.env.MAIL_SENDER, process.env.QUOTE_MAILBOX, process.env.INSTINCT_MAILBOX].map((x) => (x ?? "").trim().toLowerCase()).filter(Boolean));
 /** The owner's addresses: mail from them goes to the owner lane only (approve / decline with the code), never to Instinct. */
-export const ownerAddresses = (): Set<string> => new Set([ownerMailbox(), ...(process.env.REPORT_TO ?? "").split(",")].map((x) => (x ?? "").trim().toLowerCase()).filter(Boolean));
+export const ownerAddresses = (): Set<string> => new Set(ownerAddressList());
 /** Who sent it decides where it goes, not which mailbox it landed in. */
-export function senderKind(addr: string): "self" | "owner" | "other" { const a = addr.trim().toLowerCase(); return selfAddresses().has(a) ? "self" : ownerAddresses().has(a) ? "owner" : "other"; }
+export function senderKind(addr: string): "self" | "owner" | "staff" | "other" { const a = addr.trim().toLowerCase(); return selfAddresses().has(a) ? "self" : ownerAddresses().has(a) ? "owner" : (process.env.REPORT_TO ?? "").split(",").map((x) => x.trim().toLowerCase()).includes(a) ? "staff" : "other"; }
 /**
  * Did this mail really come from the owner, or does it only carry his address? Microsoft's own headers decide:
  * mail from inside the same Microsoft 365 organisation is marked "AuthAs: Internal" (outside senders cannot set that header: Microsoft removes it),
@@ -139,7 +139,7 @@ async function pollMailbox(mailbox: string): Promise<number> {
   const markRead = (id: string) => fetch(`https://graph.microsoft.com/v1.0/users/${box}/messages/${id}`, { method: "PATCH", headers: { ...auth, "content-type": "application/json" }, body: JSON.stringify({ isRead: true }) });
   for (const m of value) {
     const addr = m.from?.emailAddress.address?.toLowerCase() ?? "", who = senderKind(addr);
-    if (who === "self") { audit({ type: "mail_from_self_ignored", mailbox }); await markRead(m.id); handled++; continue; } // our own mail read back: never a client
+    if (who === "self" || who === "staff") { audit({ type: who === "self" ? "mail_from_self_ignored" : "mail_from_report_reader_ignored", mailbox }); await markRead(m.id); handled++; continue; } // our own mail read back, or someone who only receives reports: never a client, never Instinct, no owner powers // our own mail read back: never a client
     if (who === "owner") { // the owner: approve / decline with the code, or a "not understood" reply. Never Instinct, never a quote request.
       if (dedupe("em:" + m.id)) continue;
       if (AUTO.test(m.subject ?? "")) { audit({ type: "owner_auto_reply_ignored", mailbox }); await markRead(m.id); handled++; continue; } // his out-of-office: never answered, so no mail loop
@@ -159,7 +159,13 @@ async function pollMailbox(mailbox: string): Promise<number> {
       if (sup) { // a supplier we know: its prices are read by the server, never by Instinct (supplier names stay with the owner)
         if (!dedupe("em:" + m.id)) { const g = ownerMailGenuine(await headersOf(m.id)); // the same Microsoft verdict as for the owner: a forged From line cannot set our prices
           if (!g.ok) { audit({ type: "supplier_mail_unverified", supplier: sup.id, how: g.how }); await tellOwner(`Supplier mail NOT verified: ${sup.name}`, `An email carrying ${sup.name}'s address (${addr}) failed Microsoft's sender check (${g.how}). Nothing in it was recorded. If ${sup.name} really sent prices, enter them yourself after checking with them by phone.\n\nSubject: ${(m.subject ?? "").slice(0, 200)}`, `supunv:${m.id}`).catch(() => undefined); }
-          else { try { await handleSupplierMail(sup, m.subject ?? "", stripQuoted(m.body.content)); } catch (e) { audit({ type: "supplier_mail_failed", error: String(e).slice(0, 120) }); } } }
+          else { try { let body = stripQuoted(m.body.content); // price lists often come as attachments: text, CSV and PDF are read too
+              if (m.hasAttachments) { const ar = await fetch(`https://graph.microsoft.com/v1.0/users/${box}/messages/${m.id}/attachments?$select=name,contentType,contentBytes&$top=5`, { headers: auth }); if (ar.ok) for (const a of ((await ar.json()) as { value: { name: string; contentType: string; contentBytes?: string }[] }).value) body += `\n[attachment ${a.name}]\n` + ((a.contentBytes ? await attachmentText(a.name, a.contentType, Buffer.from(a.contentBytes, "base64")).catch(() => null) : null) ?? "(could not be read automatically: open it in the mailbox)"); }
+              await handleSupplierMail(sup, m.subject ?? "", body.slice(0, 20000)); } catch (e) { audit({ type: "supplier_mail_failed", error: String(e).slice(0, 120) }); } } }
+        await markRead(m.id); handled++; continue;
+      }
+      if (isLogisticsParty(addr)) { // a refueller, depot or handler on file: the owner reads it (job details are not for Instinct)
+        if (!dedupe("em:" + m.id)) { audit({ type: "logistics_party_mail", mailbox }); await tellOwner(`From ${addr}: ${(m.subject ?? "").slice(0, 120)}`, `A refueller, depot or handler on file wrote. It was not passed to Instinct. Update the job in tellus (Logistics) if it confirms anything; treat a release number as real only once you have checked it with them.\n\n${stripQuoted(m.body.content).slice(0, 3000)}`, `party:${m.id}`).catch(() => undefined); }
         await markRead(m.id); handled++; continue;
       }
       const t = `${m.subject ?? ""}\n${stripQuoted(m.body.content)}`, signs = brokerSigns(t);

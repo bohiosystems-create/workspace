@@ -31,6 +31,8 @@ const COLD_COOLDOWN_DAYS = 14;
 
 export const ownerName = () => process.env.OWNER_NAME ?? "the MBAP team";
 export const ownerMailbox = () => process.env.OWNER_MAILBOX || getSettings().ownerEmail || undefined;
+/** The addresses that speak AS the owner (owner lane, owner-desk powers by email): his mailbox plus OWNER_ALIASES. REPORT_TO only receives reports (used as the owner only when no owner mailbox is set). */
+export const ownerAddressList = (): string[] => { const own = (process.env.OWNER_MAILBOX || getSettings().ownerEmail || process.env.REPORT_TO || "").split(",")[0]; return [own, ...(process.env.OWNER_ALIASES ?? "").split(",")].map((x) => x.trim().toLowerCase()).filter(Boolean); };
 
 export function isSuppressed(addr: string) { const a = addr.startsWith("wa:") ? addr : norm(addr); return st().suppressed.some((x) => x.email === a); }
 export function suppress(addr: string, reason: string) {
