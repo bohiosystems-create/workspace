@@ -117,7 +117,7 @@ assert.equal(await QJ.handleQuoteMail({ id: "m9", subject: "x", from: "gone@x.ex
 assert.ok(QJ.QUOTE_INTENT.test("Need a price for Jet A-1") && !QJ.QUOTE_INTENT.test("Lunch on Friday?"));
 
 // ---------------------------------------------------------------- Procurement asks every cleared supplier for today's prices
-const D1 = plus(1); assert.deepEqual(P.dailyPlan(D1).priceUpdateDue.map((x) => x.name), ["Savanna Fuels", "Depot Co"], "cleared suppliers only: the prospect is never written to");
+S.pricing.requestDaily = true; S.pricing.requestAutoSend = true; const D1 = plus(1); assert.deepEqual(P.dailyPlan(D1).priceUpdateDue.map((x) => x.name), ["Savanna Fuels", "Depot Co"], "cleared suppliers only: the prospect is never written to");
 const pa = P.priceRequestText(A.id, D1)!, pb = P.priceRequestText(B.id, D1)!; assert.equal(pa.subject, "Price update request, 2026-12-16: Jet A-1"); for (const c of ["Nairobi (HKJK)", "Johannesburg (FAOR)", "Kinshasa (FZAA)", "price per litre in USD"]) assert.ok(pa.body.includes(c), c); assert.match(pb.body, /your into-plane and depot service charge/); assert.doesNotMatch(pa.body + pb.body, /\d\.\d{2,}|cost|margin|floor|target/i, "no figure and nothing internal in the request");
 const nr = outbox().length; assert.deepEqual(await P.sendPriceRequests(D1), { sent: 2, queued: 0, refused: [] }); const rq = outbox().slice(nr); assert.deepEqual(rq.map((m) => [m.to, m.kind, m.from]), [["prices@savanna.example", "procurement", "procurement@mbap.example"], ["ops@depot.example", "procurement", "procurement@mbap.example"]], "sent without waiting: they commit MBAP to nothing");
 assert.deepEqual(await P.sendPriceRequests(D1), { sent: 0, queued: 0, refused: [] }, "once a day"); assert.match(P.checkMessage({ supplierId: A.id, kind: "price_update", subject: pa.subject, body: pa.body }, "system", D1)!, /already made/);
@@ -160,6 +160,14 @@ const k2 = Q.draftQuote({ airport: "HKJK", litres: 7000 }, { channel: "email", e
   const n0 = outbox().length; assert.match((await Q.emailApproval("Owner@MBAP.example", `Re: Quote waiting: ${e.id} HKJK`, `approve ${code}\n\nOn Mon, someone wrote:`, NOW))!, /sent to ops@charter.example/); assert.equal(outbox().length, n0 + 1); assert.equal(Q.getQuote(e.id)!.sent!.by, "owner");
   const e2 = draft({ airport: "HKJK", litres: 7000, company: "Mail Air" }, { channel: "email", email: "ops@charter.example", subject: "mail2" }).quote; await Q.notifyAfter(e2, NOW); const c2 = /approve ([0-9A-F]{6})/.exec(outbox().filter((m) => m.to === "owner@mbap.example").at(-1).body)![1];
   assert.match((await Q.emailApproval("owner@mbap.example", `Re: Quote waiting: ${e2.id}`, `decline ${c2} too low`, NOW))!, /declined/); assert.equal(Q.getQuote(e2.id)!.status, "declined");
+  { // plain words from the owner: the owner desk reads them, with the owner's powers; exact codes stay instant and never reach the model
+    const IB = await import("../src/core/inbound.js"); const e3 = draft({ airport: "HKJK", litres: 7000, company: "Mail Air" }, { channel: "email", email: "ops@charter.example", subject: "mail3" }).quote; await Q.notifyAfter(e3, NOW);
+    let asked = ""; const desk = (async (_a: any, sess: any, p: string) => { asked = p; assert.equal(sess.actor.kind, "internal"); await Q.declineQuote(e3.id, "test", "internal"); return { text: `Declined ${e3.id}.` }; }) as any;
+    assert.equal(await IB.ownerMailReply("owner@mbap.example", `Re: Quote deadline: ${e3.id}`, "please decline this one, it was only a test", desk), `Declined ${e3.id}.`); assert.match(asked, /only a test/); assert.match(asked, new RegExp(e3.id)); assert.equal(Q.getQuote(e3.id)!.status, "declined");
+    asked = ""; const e4 = draft({ airport: "HKJK", litres: 7000, company: "Mail Air" }, { channel: "email", email: "ops@charter.example", subject: "mail4" }).quote; await Q.notifyAfter(e4, NOW); const c4 = /approve ([0-9A-F]{6})/.exec(outbox().filter((m) => m.to === "owner@mbap.example").at(-1).body)![1];
+    assert.match(await IB.ownerMailReply("owner@mbap.example", `Re: Quote waiting: ${e4.id}`, `decline ${c4} test`, desk), /declined/); assert.equal(asked, "", "an exact code is handled by code, no model");
+    assert.equal(await IB.ownerMailReply("owner@mbap.example", "hi", "   ", desk), IB.OWNER_MAIL_HELP);
+  }
 }
 // ---------------------------------------------------------------- the fee, the floor and the day a quotation is for
 {

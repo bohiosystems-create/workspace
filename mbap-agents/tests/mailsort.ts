@@ -44,7 +44,8 @@ assert.equal(got.find((m) => m.from === "pa@jeddahsicon.com")!.text, WITHHELD, "
 assert.match(got.find((m) => m.from === "ops@client.example")!.text, /FAOR/, "a real client question passes, even with the word cost in it");
 assert.deepEqual(marked.sort(), ["assistant-forward", "client", "own-alert", "owner-chat", "owner-forward", "owner-iphone"], "every mail is marked read, so it is handled once");
 const toOwner = sent.filter((m) => m.message.toRecipients[0].emailAddress.address === "mb@jeddahsicon.com");
-assert.equal(toOwner.filter((m) => /Not understood/.test(m.message.body.content)).length, 3, "the owner's three non-command mails get a 'not understood' reply");
+assert.equal(toOwner.filter((m) => /^Re: /.test(m.message.subject)).length, 3, "the owner's three plain-language mails each get an answer from the owner desk");
+assert.equal(toOwner.filter((m) => /Not understood/.test(m.message.body.content)).length, 0, "plain words are no longer refused");
 assert.ok(toOwner.some((m) => /^Withheld/.test(m.message.subject)), "the owner is told about the withheld forward");
 assert.ok(sent.every((m) => !(m.message.toRecipients[0].emailAddress.address === "rfq@mbapenergy.com")), "the server never writes to its own polled mailbox");
 
@@ -81,7 +82,7 @@ console.log("mailsort ok");
   assert.ok(!(toClient[0].message.ccRecipients ?? []).length, "the owner is not copied on every note");
   assert.equal(inboundSince().length, before, "nothing reaches Instinct or the quote pipeline");
   assert.deepEqual(marked.sort(), ["pl-1", "pl-2", "pl-3", "pl-4", "pl-5"], "all marked read, so each is handled once");
-  assert.ok(sent.some((m) => m.message.toRecipients[0].emailAddress.address === "mb@jeddahsicon.com" && /Not understood/.test(m.message.body.content)), "the owner's own mail still goes to the owner lane");
+  assert.ok(sent.some((m) => m.message.toRecipients[0].emailAddress.address === "mb@jeddahsicon.com" && !/thank you very much for getting in touch/i.test(m.message.body.content)), "the owner's own mail still goes to the owner lane");
   delete process.env.PRELAUNCH;
 }
 console.log("mailsort prelaunch ok");

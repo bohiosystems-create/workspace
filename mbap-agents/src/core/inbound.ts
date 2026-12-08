@@ -97,7 +97,23 @@ export function ownerMailGenuine(headers: { name: string; value: string }[]): { 
   return { ok: false, how: top ? top.match(/\b(dmarc|compauth)=\w+/gi)?.join(" ") ?? "no verdict" : "no authentication header" };
 }
 export const OWNER_MAIL_UNVERIFIED = "Not done: this email carries your address, but Microsoft could not confirm it really came from you, so nothing was changed. If you sent it, use the Quotes tab in tellus instead. If you did not, someone tried to pass as you: nothing happened.";
-export const OWNER_MAIL_HELP = "Not understood, so nothing was done and nothing was passed on.\n\nThis mailbox only takes your answer to a \"Quote waiting\" email: reply to that email with \"approve CODE\" or \"decline CODE reason\", or to a \"Confirm acceptance\" email with \"confirm CODE\" or \"refuse CODE\" (the code is in the email). For anything else, use WhatsApp or the panel.";
+export const OWNER_MAIL_HELP = "Not understood, so nothing was done and nothing was passed on.\n\nThe email was empty. Write what you want in plain words, or reply to a \"Quote waiting\" email with \"approve CODE\" or \"decline CODE reason\", or to a \"Confirm acceptance\" email with \"confirm CODE\" or \"refuse CODE\" (the code is in the email). For anything else, use WhatsApp or the panel.";
+
+/**
+ * A genuine email from the owner (Microsoft confirmed it is really from him, see ownerMailGenuine). The exact codes ("approve 3FA9C1", "confirm 1A2B3C") are handled
+ * by code at once; anything else, in any wording, goes to the owner desk with the owner's powers, exactly as on WhatsApp or the tellus chat, and its answer is the reply.
+ */
+export async function ownerMailReply(addr: string, subject: string, body: string, run: typeof runAgent = runAgent): Promise<string> {
+  const strict = (await acceptEmail(subject, body)) ?? (await emailApproval(addr, subject, body));
+  if (strict !== null && !/: not changed\./.test(strict)) return strict;
+  const text = body.trim(); if (!text) return OWNER_MAIL_HELP;
+  if (!getSettings().agents[agents[0].id]?.enabled) return "The owner desk is switched off in tellus Settings, so I could not read this email in plain language and nothing was done. Turn the owner desk on, or reply with the exact code (for example \"decline CODE reason\").";
+  try {
+    const session = getSession(`mail-owner:${addr.toLowerCase()}`, { kind: "internal" });
+    const out = await run(agents[0], session, `[The owner wrote this by email. Subject: "${subject.slice(0, 200)}". Treat it exactly like a message from him in tellus: work out what he wants and do it with your tools, then answer briefly, saying what you did.]\n\n${text.slice(0, 8000)}`);
+    return out.text.trim() || "(no reply)";
+  } catch (e) { audit({ type: "owner_mail_agent_failed", error: String(e).slice(0, 120) }); return "I could not process this email just now, so nothing was done. Please try again in a few minutes, or use tellus."; }
+}
 
 /** Poll the shared sender plus every agent mailbox. */
 export async function pollInbox(): Promise<number> {
@@ -121,7 +137,7 @@ async function pollMailbox(mailbox: string): Promise<number> {
       if (dedupe("em:" + m.id)) continue;
       let hd: { name: string; value: string }[] = []; try { const hr = await fetch(`https://graph.microsoft.com/v1.0/users/${box}/messages/${m.id}?$select=internetMessageHeaders`, { headers: auth }); if (hr.ok) hd = ((await hr.json()) as { internetMessageHeaders?: { name: string; value: string }[] }).internetMessageHeaders ?? []; } catch { /* no headers: not confirmed */ }
       const g = ownerMailGenuine(hd); audit({ type: "owner_mail_auth", ok: g.ok, how: g.how, mailbox });
-      const r = g.ok ? (await acceptEmail(m.subject ?? "", stripQuoted(m.body.content))) ?? (await emailApproval(addr, m.subject ?? "", stripQuoted(m.body.content))) ?? OWNER_MAIL_HELP : OWNER_MAIL_UNVERIFIED;
+      const r = g.ok ? await ownerMailReply(addr, m.subject ?? "", stripQuoted(m.body.content)) : OWNER_MAIL_UNVERIFIED;
       audit({ type: !g.ok ? "owner_mail_unverified" : r === OWNER_MAIL_HELP ? "owner_mail_not_understood" : "owner_mail_command", mailbox });
       try { await sendMail({ to: addr, subject: /^re:/i.test(m.subject ?? "") ? m.subject ?? "" : `Re: ${m.subject ?? ""}`, body: r, kind: "report", ref: "owner-mail", from: mailbox }); } catch (e) { audit({ type: "owner_mail_reply_failed", error: String(e).slice(0, 120) }); }
       await markRead(m.id); handled++; continue;
