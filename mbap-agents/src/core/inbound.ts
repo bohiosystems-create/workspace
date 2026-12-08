@@ -21,6 +21,10 @@ import { sourcingCommand } from "./sourcing.js";
 import { attachmentText, handlePaymentProof, openBookingFor, PROOF_WORDS } from "./proof.js";
 import { handleQuoteText, isQuoteText } from "./quoteText.js";
 import { loadJson, saveJson } from "./persist.js";
+import { lookalikeOf, brokerSigns, releaseWords, bankChangeWords } from "./fraudGuard.js";
+import { supplierByEmail, handleSupplierMail } from "./supplierInbox.js";
+import { tellOwner } from "./ownerNotify.js";
+import { isLogisticsParty } from "./logistics.js";
 import type { AgentDef } from "./types.js";
 
 /**
@@ -141,6 +145,22 @@ async function pollMailbox(mailbox: string): Promise<number> {
       audit({ type: !g.ok ? "owner_mail_unverified" : r === OWNER_MAIL_HELP ? "owner_mail_not_understood" : "owner_mail_command", mailbox });
       try { await sendMail({ to: addr, subject: /^re:/i.test(m.subject ?? "") ? m.subject ?? "" : `Re: ${m.subject ?? ""}`, body: r, kind: "report", ref: "owner-mail", from: mailbox }); } catch (e) { audit({ type: "owner_mail_reply_failed", error: String(e).slice(0, 120) }); }
       await markRead(m.id); handled++; continue;
+    }
+    if (addr && !ROBOT.test(addr)) { // fraud checks before anything else reads it
+      const fake = lookalikeOf(addr);
+      if (fake) { // someone imitating us or a company we deal with: withheld, never answered, never passed on
+        if (!dedupe("em:" + m.id)) { audit({ type: "lookalike_sender", domain: addr.split("@")[1], imitates: fake, mailbox }); await tellOwner(`Lookalike sender withheld: ${addr.split("@")[1]}`, `An email from ${addr} was withheld: its domain imitates ${fake}. It was not answered and not passed on.\n\nSubject: ${(m.subject ?? "").slice(0, 200)}\n\nThis is how invoice and bank-detail fraud starts. Do not reply to it or pay anything it asks for. If you think it is genuine, call the company on a number you already have.`, `lookalike:${m.id}`).catch(() => undefined); }
+        await markRead(m.id); handled++; continue;
+      }
+      const sup = supplierByEmail(addr);
+      if (sup) { // a supplier we know: its prices are read by the server, never by Instinct (supplier names stay with the owner)
+        if (!dedupe("em:" + m.id)) { try { await handleSupplierMail(sup, m.subject ?? "", stripQuoted(m.body.content)); } catch (e) { audit({ type: "supplier_mail_failed", error: String(e).slice(0, 120) }); } }
+        await markRead(m.id); handled++; continue;
+      }
+      const t = `${m.subject ?? ""}\n${stripQuoted(m.body.content)}`, signs = brokerSigns(t);
+      if (signs.length >= 2 && !dedupe("scam:" + m.id)) { audit({ type: "broker_scam_signs", signs, mailbox }); await tellOwner(`Possible broker scam: ${addr}`, `An email from ${addr} uses the words of the classic fuel brokerage scam (${signs.join(", ")}). Never send documents, pay fees for inspections or "proof of product", or sign an ICPO/NCNDA.\n\nSubject: ${(m.subject ?? "").slice(0, 200)}`, `scam:${m.id}`).catch(() => undefined); }
+      if (releaseWords(t) && !isLogisticsParty(addr) && !dedupe("rel:" + m.id)) { audit({ type: "release_from_unknown", mailbox }); await tellOwner(`Fuel release from an unknown sender: ${addr}`, `${addr} sent something that looks like a fuel or depot release, but it is not a refueller or depot on file. Do not treat it as a release: confirm with the refueller on the number you have on file.\n\nSubject: ${(m.subject ?? "").slice(0, 200)}`, `rel:${m.id}`).catch(() => undefined); }
+      if (bankChangeWords(t) && !dedupe("bank:" + m.id)) { audit({ type: "bank_change_words", mailbox }); await tellOwner(`Bank details mentioned: ${addr}`, `An email from ${addr} talks about new or changed bank or payment details. Nothing was changed. Before paying anything, call them on a number you already have (not one in the email).\n\nSubject: ${(m.subject ?? "").slice(0, 200)}`, `bank:${m.id}`).catch(() => undefined); }
     }
     if (prelaunch() && mailbox.toLowerCase() === quoteMailbox()) { // not open yet: a fixed thank-you, nothing else
       if (addr && !ROBOT.test(addr) && !AUTO.test(m.subject ?? "")) { try { await prelaunchReply(addr, m.subject ?? "", mailbox); } catch (e) { audit({ type: "prelaunch_reply_failed", error: String(e).slice(0, 120) }); continue; } }

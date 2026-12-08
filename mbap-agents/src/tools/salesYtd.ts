@@ -34,6 +34,11 @@ export const setAircraftTankTool = betaZodTool({
   run: async (i: any) => (kind() !== "internal" ? "REFUSED: only the owner can change the aircraft table." : setTank(i.aircraft, i.litres, i.usGallons, i.cargo ? "cargo" : "private")),
 });
 export const salesTools = [salesYtdTool, logPaymentProofTool, setLitresSoldTool, aircraftTankTool, setAircraftTankTool];
+export const supplierCadenceTool = betaZodTool({
+  name: "supplier_price_schedule", description: "OWNER ONLY. See or set how often each supplier sends its prices (daily, weekdays, weekly on a weekday 1=Monday..7=Sunday, or monthly on day 1-28), when each is next due and who is late. The day after a due day with no price, a chase goes to that supplier (if the owner switched chasing on). 'list' shows all; 'set' needs supplierId and every; 'clear' removes a schedule. Only when the owner asks.",
+  inputSchema: z.object({ action: z.enum(["list", "set", "clear"]), supplierId: z.string().optional(), every: z.enum(["daily", "weekdays", "weekly", "monthly"]).optional(), weekday: z.number().int().optional(), dayOfMonth: z.number().int().optional() }),
+  run: async (i: any) => { if (kind() !== "internal") return "REFUSED: only the owner manages supplier schedules."; const C = await import("../core/supplierCadence.js"); if (i.action === "list") return JSON.stringify(C.supplierStatusList().map(({ email, ...x }) => x)); if (!i.supplierId) return "REFUSED: which supplier (id from list)?"; return C.setCadence(i.supplierId, i.action === "clear" ? null : { every: i.every, weekday: i.weekday, dayOfMonth: i.dayOfMonth }, "owner"); },
+});
 export const instinctAcceptTool = betaZodTool({
   name: "decide_instinct_acceptance", description: "OWNER ONLY. Confirm or refuse a client's acceptance that Instinct reported (it waits in 'list' until the owner decides). Confirming records the sale and starts the fuel arrangements. Only when the owner says so in this conversation.",
   inputSchema: z.object({ action: z.enum(["list", "confirm", "refuse"]), quoteId: z.string().optional() }),

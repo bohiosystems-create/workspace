@@ -56,8 +56,11 @@ for (const m of pend) for (const never of ["1.143", "USD", "price", "cost", "mar
 assert.match(pend[1].body, /release reference/); assert.match(pend[2].body, /apron or stand allocation/);
 // the owner releases: only the owner
 assert.match(await L.dispatchJob("U-0001", "system", NOW), /REFUSED: only the owner/); assert.match(await L.resolveMessage(pend[0].id, true, "external", NOW), /REFUSED/); assert.match(await tool(T.dispatchTool, { jobId: "U-0001" }, "system"), /REFUSED/);
-assert.equal(await L.ownerLogisticsCommand("+254700000000", "dispatch U-0001"), null); const disp = (await L.ownerLogisticsCommand("+971 50 000 0001", "dispatch U-0001", NOW))!; assert.equal(disp.split("\n").length, 3); assert.ok(disp.split("\n").every((l) => /sent to/.test(l)));
-const out = outbox().slice(before); assert.deepEqual(out.map((m) => [m.to, m.kind, m.from, m.bcc]), [["ops@nip.example", "logistics", "logistics@mbap.example", ["owner@mbap.example"]], ["depot@jkia.example", "logistics", "logistics@mbap.example", ["owner@mbap.example"]], ["gh@handler.example", "logistics", "logistics@mbap.example", ["owner@mbap.example"]]]);
+assert.equal(await L.ownerLogisticsCommand("+254700000000", "dispatch U-0001"), null);
+{ const held = (await L.ownerLogisticsCommand("+971 50 000 0001", "dispatch U-0001", NOW))!; assert.match(held, /UNPAID/, "fuel and depot releases wait for the payment"); assert.equal(L.pendingMessages().filter((m) => m.kind !== "handler_notice").length, 2);
+  const BKm = await import("../src/core/bookings.js"); const qid = L.listJobs().find((j) => j.id === "U-0001")!.quoteId; const bk = BKm.bookingFor(qid)!; const lp = BKm.logPaid(qid, bk.estInvoiceUsd, "bank statement", NOW); assert.ok(lp.ok, lp.text); }
+const disp = (await L.ownerLogisticsCommand("+971 50 000 0001", "dispatch U-0001", NOW))!; assert.equal(disp.split("\n").length, 2); assert.ok(disp.split("\n").every((l) => /sent to/.test(l)));
+const out = outbox().slice(before).filter((m) => m.kind === "logistics"); assert.deepEqual(out.map((m) => [m.to, m.kind, m.from, m.bcc]).sort((a: any, b: any) => (a[0] > b[0] ? 1 : -1)), [["depot@jkia.example", "logistics", "logistics@mbap.example", ["owner@mbap.example"]], ["gh@handler.example", "logistics", "logistics@mbap.example", ["owner@mbap.example"]], ["ops@nip.example", "logistics", "logistics@mbap.example", ["owner@mbap.example"]]]);
 assert.match(await L.ownerLogisticsCommand("+971500000001", "dispatch U-0001", NOW) as string, /Nothing is waiting/);
 
 // ---------------------------------------------------------------- chasing: code decides who is due, and how often

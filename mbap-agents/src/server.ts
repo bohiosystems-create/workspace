@@ -22,6 +22,7 @@ import * as LG from "./core/logistics.js";
 import { apiEnabled, authOk } from "./core/instinctRelay.js";
 import { quotesSince, messagesApi, inboundApi, handleEvent } from "./core/instinctApi.js";
 import { sendQueued } from "./core/instinctSend.js";
+import { supplierStatusList, setCadence } from "./core/supplierCadence.js";
 import { addReport, listReports, getReport } from "./core/reports.js";
 import { apiLockedOut, noteApiFail, noteApiUse, clearApiFails, decideAccept, pendingAccepts, noteApiEvent } from "./core/instinctGuard.js";
 import { getAirport } from "./data/airports.js";
@@ -203,13 +204,15 @@ createServer(async (req, res) => {
     }
     if (req.method === "POST" && path === "/api/prices/settings") {
       const b = JSON.parse((await readBody(req, 20_000)).toString() || "{}") as Record<string, any>, c = s.pricing;
-      for (const k of ["requestDaily", "requestAutoSend"] as const) if (typeof b[k] === "boolean") c[k] = b[k];
+      for (const k of ["requestDaily", "requestAutoSend", "chaseLate"] as const) if (typeof b[k] === "boolean") c[k] = b[k];
       for (const [k, lo, hi] of [["absoluteFloorUsdPerL", 0, 0.01], ["quoteMaxAgeDays", 0, 14], ["spikePct", 0.1, 50], ["collectEveryHours", 1, 12], ["maxCounters", 0, 6]] as const) { if (b[k] === undefined) continue; const v = Number(b[k]); if (!Number.isFinite(v) || v < lo || v > hi) return json(res, 400, { error: `${k} must be between ${lo} and ${hi}` }); c[k] = v; }
       if (b.salesStart !== undefined) { if (!/^\d{4}-\d{2}-\d{2}$/.test(String(b.salesStart)) || Number.isNaN(Date.parse(String(b.salesStart)))) return json(res, 400, { error: "salesStart must be YYYY-MM-DD" }); c.salesStart = String(b.salesStart); }
       if (b.feeUsdPerL !== undefined) { const v = b.feeUsdPerL; if (!Array.isArray(v) || v.length !== 12 || v.some((x: unknown) => !(Number(x) > 0 && Number(x) <= 1))) return json(res, 400, { error: "feeUsdPerL needs 12 fees (quarters 1 to 12), each above 0 and at most 1 USD per litre" }); c.feeUsdPerL = v.map(Number); }
       if (b.actualLitres !== undefined) { const v = b.actualLitres; if (!Array.isArray(v) || v.length !== 12 || v.some((x: unknown) => x !== null && !(Number.isFinite(Number(x)) && Number(x) >= 0))) return json(res, 400, { error: "actualLitres needs 12 entries (quarters 1 to 12): litres invoiced, or null if not entered yet" }); c.actualLitres = v.map((x: unknown) => (x === null ? null : Number(x))); }
       saveSettings(); const sh = computeDailyPrices(); return json(res, 200, { pricing: c, sheet: sh });
     }
+    if (req.method === "GET" && path === "/api/suppliers/prices") return json(res, 200, { suppliers: supplierStatusList(), chaseLate: s.pricing.chaseLate });
+    if (req.method === "POST" && path === "/api/suppliers/cadence") { const b = JSON.parse((await readBody(req, 5_000)).toString() || "{}") as Record<string, any>; const r = setCadence(String(b.id ?? ""), b.clear ? null : { every: b.every, weekday: b.weekday === undefined ? undefined : Number(b.weekday), dayOfMonth: b.dayOfMonth === undefined ? undefined : Number(b.dayOfMonth) }, "owner"); return r === "saved" || r === "cleared" ? json(res, 200, { result: r }) : json(res, 400, { error: r }); }
     if (req.method === "POST" && path === "/api/prices/compute") { const sh = computeDailyPrices(); await raiseFlags(sh); return json(res, 200, sh); }
     if (req.method === "POST" && path === "/api/prices/override") {
       const b = JSON.parse((await readBody(req, 20_000)).toString() || "{}") as Record<string, any>;

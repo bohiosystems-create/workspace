@@ -36,6 +36,16 @@ textarea{width:100%;min-height:240px;resize:vertical}
 .item{border:1px solid var(--line);padding:12px 14px;display:flex;flex-direction:column;gap:6px}
 .item pre{margin:0;white-space:pre-wrap;font:inherit}
 .k{font-weight:700}
+.note{opacity:.7;font-size:.92em}
+.ql{display:flex;flex-direction:column}
+.qrow{display:flex;gap:14px;align-items:baseline;padding:12px 4px;border-bottom:1px solid var(--line);cursor:pointer;background:none;border-left:0;border-right:0;border-top:0;text-align:left;width:100%}
+.qrow:hover,.qrow:focus{background:rgba(0,0,0,.05)!important;color:var(--ink)!important}
+.qrow .id{font-weight:700;min-width:64px}.qrow .st{margin-left:auto;opacity:.7;font-size:.9em}
+.qdet{padding:10px 4px 16px;display:flex;flex-direction:column;gap:8px;border-bottom:1px solid var(--line)}
+.qdet pre{white-space:pre-wrap;font:inherit;margin:0;padding:10px;border:1px solid var(--line);max-height:340px;overflow:auto}
+details.past{margin-top:22px}details.past summary{cursor:pointer;font-weight:700;padding:8px 0}
+.srow{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:8px 0;border-bottom:1px solid var(--line)}
+.late{font-weight:700}
 #login{position:fixed;inset:0;background:var(--bg);display:flex;align-items:center;justify-content:center;z-index:9}
 #login form{display:flex;flex-direction:column;gap:12px;width:min(320px,90vw)}
 #picker{display:none}
@@ -78,7 +88,7 @@ body.nomenu main{grid-template-columns:1fr}body.nomenu #agents{display:none}body
 <main>
   <section id="agents"></section>
   <section>
-    <div class="tabs"><button id="tChat" class="on">Chat</button><button id="tDrafts">Drafts</button><button id="tQuotes">Quotes</button><button id="tLogi">Logistics</button><button id="tRep">Reports</button></div>
+    <div class="tabs"><button id="tChat" class="on">Chat</button><button id="tDrafts">Drafts</button><button id="tQuotes">Quotes</button><button id="tPrices">Prices</button><button id="tLogi">Logistics</button><button id="tRep">Reports</button></div>
 
     <div class="view" id="chatView">
       <div class="row"><b id="who"></b><select id="picker" aria-label="Agent"></select></div>
@@ -99,8 +109,15 @@ body.nomenu main{grid-template-columns:1fr}body.nomenu #agents{display:none}body
       <div id="lgBox"></div>
     </div>
     <div class="view hide" id="quotesView">
-      <div class="row"><button id="pCompute">Recalculate prices</button><span id="pMsg"></span></div>
+      <span id="qlMsg"></span>
       <div id="qBox"></div>
+    </div>
+    <div class="view hide" id="pricesView">
+      <div class="row"><button id="pCompute">Recalculate prices</button><span id="pMsg"></span></div>
+      <div id="pBox"></div>
+      <div class="k" style="margin-top:18px">Suppliers: when each one sends its prices</div>
+      <div class="note">The day after a due day with no price, a short reminder goes to that supplier (if switched on in Settings) and you are told. Only approved suppliers are chased.</div>
+      <div id="supBox"></div>
     </div>
     <div class="view hide set" id="setView">
       <h2>Settings</h2>
@@ -117,7 +134,7 @@ body.nomenu main{grid-template-columns:1fr}body.nomenu #agents{display:none}body
         <div class="row"><label><input type="checkbox" id="qOn"> Answer quotation requests</label><label><input type="checkbox" id="qAck"> Send a "received" note at once</label><label><input type="checkbox" id="qAuto"> Send quotes without asking me</label><label><input type="checkbox" id="qKnown"> only to existing customers</label></div>
         <div class="row">up to <input id="qMax" type="number" min="1" style="width:90px"> litres when sending alone, valid <input id="qDays" type="number" min="1" max="30" style="width:60px"> days</div>
         <div class="row">promise the customer an answer within <input id="qSla" type="number" min="5" max="480" style="width:60px"> minutes; warn me <input id="qNudge" type="number" min="1" max="120" style="width:60px"> minutes before</div>
-        <div class="row"><label><input type="checkbox" id="pReq"> Procurement asks suppliers for today's prices each morning</label><label><input type="checkbox" id="pReqAuto"> without asking me</label></div>
+        <div class="row"><label><input type="checkbox" id="pChase"> Chase a supplier the day after its prices were due and did not come (schedules are in the Prices tab)</label></div>
         <div class="row">our fee per litre for quarters 1 to 12 (USD) <input id="pFees" style="width:420px"> sales start <input id="pYear" placeholder="2027-01-01" style="width:90px"> (the floor is set by the company model and rises if litres sold fall behind plan); price stale after <input id="pAge" type="number" style="width:50px"> day(s); flag moves over <input id="pSpike" type="number" style="width:50px"> %; sales may counter <input id="pCtr" type="number" style="width:50px"> times</div>
         <div class="k" style="margin-top:12px">Quotation template: every field marked required must be filled before anything can be sent</div>
         <div id="qTpl"></div>
@@ -189,10 +206,10 @@ try { setMenu(localStorage.getItem("mbap_nomenu") === "1"); } catch {}
 $("picker").onchange = () => { sel = $("picker").value; render(); };
 $("mode").onchange = () => update(sel, { emailMode: $("mode").value });
 
-const TABS = { Chat: "chatView", Drafts: "draftsView", Quotes: "quotesView", Logi: "logiView", Rep: "repView" };
+const TABS = { Chat: "chatView", Drafts: "draftsView", Quotes: "quotesView", Prices: "pricesView", Logi: "logiView", Rep: "repView" };
 for (const k of Object.keys(TABS)) $("t" + k).onclick = () => tab(k);
-function tab(k) { $("setView").classList.add("hide"); $("cogBtn").classList.remove("on"); for (const [n, v] of Object.entries(TABS)) { $(v).classList.toggle("hide", n !== k); $("t" + n).classList.toggle("on", n === k); } ({ Drafts: loadDrafts, Quotes: loadQuotes, Logi: loadLogi, Rep: loadReports })[k]?.(); }
-$("cogBtn").onclick = () => { if (!$("setView").classList.contains("hide")) return tab("Chat"); for (const [n, v] of Object.entries(TABS)) { $(v).classList.add("hide"); $("t" + n).classList.remove("on"); } $("setView").classList.remove("hide"); $("cogBtn").classList.add("on"); loadQuotes(); loadLogi(); };
+function tab(k) { $("setView").classList.add("hide"); $("cogBtn").classList.remove("on"); for (const [n, v] of Object.entries(TABS)) { $(v).classList.toggle("hide", n !== k); $("t" + n).classList.toggle("on", n === k); } ({ Drafts: loadDrafts, Quotes: loadQuotes, Prices: loadPrices, Logi: loadLogi, Rep: loadReports })[k]?.(); }
+$("cogBtn").onclick = () => { if (!$("setView").classList.contains("hide")) return tab("Chat"); for (const [n, v] of Object.entries(TABS)) { $(v).classList.add("hide"); $("t" + n).classList.remove("on"); } $("setView").classList.remove("hide"); $("cogBtn").classList.add("on"); loadQuoteSettings(); loadLogi(); };
 
 const say = (id, t) => { $(id).textContent = t; };
 
@@ -238,32 +255,58 @@ function linkFiles(node) {
   node.append(text.slice(last));
 }
 const QT_FIELDS = [["legalName", "Legal name of the selling company", 1], ["address", "Address", 1], ["registration", "Trade licence / registration number", 0], ["phone", "Phone", 0], ["email", "Sales email shown on the quotation", 1], ["website", "Website", 0], ["signatoryName", "Signed by (name)", 1], ["signatoryTitle", "Signed by (title)", 1], ["productSpec", "Fuel specification (e.g. ASTM D1655 / DEF STAN 91-091)", 1], ["deliveryTerms", "Delivery terms (into-plane, lead time)", 1], ["paymentTerms", "Payment terms", 1], ["taxesText", "Taxes, airport fees, VAT statement", 1], ["qualityDocs", "Quality documents (certificate of quality, release note)", 0], ["cancellationTerms", "Cancellation terms", 0], ["closing", "Closing line", 0]];
-async function loadQuotes() {
-  const d = await get("/api/quotes"), c = d.settings, p = d.pricing, box = $("qBox"); box.textContent = "";
+let qOpen = null;
+async function loadQuoteSettings() {
+  const d = await get("/api/quotes"), c = d.settings, p = d.pricing;
   $("qOn").checked = c.enabled; $("qAck").checked = c.ackInstantly; $("qAuto").checked = c.autoSend; $("qKnown").checked = c.autoSendKnownOnly; $("qMax").value = c.maxAutoLitres; $("qDays").value = c.validityDays; $("qSla").value = c.slaMinutes; $("qNudge").value = c.nudgeMinutes;
-  $("pReq").checked = p.requestDaily; $("pReqAuto").checked = p.requestAutoSend; $("pFees").value = p.feeUsdPerL.join(", "); $("pYear").value = p.salesStart; $("pAge").value = p.quoteMaxAgeDays; $("pSpike").value = p.spikePct; $("pCtr").value = p.maxCounters;
+  $("pChase").checked = !!p.chaseLate; $("pFees").value = p.feeUsdPerL.join(", "); $("pYear").value = p.salesStart; $("pAge").value = p.quoteMaxAgeDays; $("pSpike").value = p.spikePct; $("pCtr").value = p.maxCounters;
   const tpl = $("qTpl"); if (!tpl.children.length) for (const [k, label, req] of QT_FIELDS) { const r = el("div", "row"), i = el("input"); i.id = "qt_" + k; i.style.cssText = "flex:1;min-width:300px"; i.placeholder = label + (req ? " (required)" : ""); r.append(i); tpl.append(r); }
   for (const [k] of QT_FIELDS) $("qt_" + k).value = c.template[k];
-  const act = async (path, body, msg) => { try { const r = await post(path, body); if (r.error) throw new Error(r.error); say("qMsg", msg || r.result || "Done"); loadQuotes(); } catch (e) { say("qMsg", e.message); } };
-  const sec = (title, n) => { const h = el("div", "k", n === undefined ? title : `${title} (${n})`); h.style.marginTop = "18px"; box.append(h); };
-  if (d.templateMissing.length) box.append(el("div", "k", "Not ready to send: fill in " + d.templateMissing.join(", ")));
-  const t = d.stats; box.append(el("div", "", `${t.total} quotes, ${t.sent} sent (${t.approvedAsDrafted} sent as drafted, ${t.editedByOwner} after your edits, ${t.sentAutomatically} automatically), ${t.declined} declined. ${t.approvedAsDraftedPct === null ? "" : t.approvedAsDraftedPct + "% of those you approved needed no change. "}${t.medianMinutesToApprove === null ? "" : "Median time to approve " + t.medianMinutesToApprove + " minutes."}`));
-  const waiting = d.quotes.filter((q) => q.status === "pending_owner"); sec("Waiting for you", waiting.length);
-  for (const q of waiting) { const it = el("div", "item"); it.append(el("div", "k", `${q.id}  ${q.contact.company || q.contact.name || q.contact.email || q.contact.phone}  ${q.airport || "?"}  ${q.litres ? q.litres.toLocaleString() + " L" : ""}  via ${q.channel}`)); if (q.request) it.append(el("div", "", q.request)); if (q.dueBy) it.append(el("div", "k", "Promised to the customer by " + new Date(q.dueBy).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }))); it.append(el("div", "k", "Sales agent review: " + (q.review ? (q.review.ok ? "ok" : "issues: " + q.review.issues.join("; ")) : "pending"))); for (const c of (q.checks || []).filter((x) => !x.ok)) it.append(el("div", "k", (c.hard ? "Check failed: " : "Check: ") + c.id + " (" + c.detail + ")")); for (const f of q.flags) it.append(el("div", "k", "Check: " + f)); if (q.blocker) it.append(el("div", "k", "Cannot be sent yet: " + q.blocker));
-    const pre = el("div", "", q.preview ? q.preview.body : ""); pre.style.cssText = "white-space:pre-wrap;margin:8px 0;font-family:inherit"; it.append(pre);
-    const r = el("div", "row"), pr = el("input"), li = el("input"), a = el("button", "primary", "Approve and send"), sv = el("button", "", "Save changes"), x = el("button", "", "Decline"); pr.type = "number"; pr.step = "0.001"; pr.style.width = "90px"; pr.value = q.priceUsdPerL ?? ""; li.type = "number"; li.style.width = "100px"; li.value = q.litres ?? "";
-    const ed = () => ({ id: q.id, priceUsdPerL: pr.value ? +pr.value : undefined, litres: li.value ? +li.value : undefined });
-    a.onclick = () => act("/api/quotes/decision", { ...ed(), decision: "approve" }); sv.onclick = () => act("/api/quotes/decision", { ...ed(), decision: "edit" }, "Saved"); x.onclick = () => act("/api/quotes/decision", { id: q.id, decision: "decline" }, "Declined");
-    const r2 = el("div", "row"), cp = el("input"), cb = el("button", "", "Save client price"); cp.type = "number"; cp.step = "0.001"; cp.style.width = "90px"; cp.value = q.clientPriceUsdPerL ?? ""; cb.onclick = () => act("/api/quotes/client-price", { id: q.id, usdPerL: +cp.value }, "Client price saved"); r2.append("Client pays now (USD per litre)", cp, cb); it.append(r2);
-    r.append("USD per litre", pr, "litres", li, a, sv, x); it.append(r); box.append(it); }
-  const ni = d.quotes.filter((q) => q.status === "needs_info"); sec("Waiting for the customer's details", ni.length); for (const q of ni) box.append(el("div", "", `${q.id}  ${q.contact.email || q.contact.phone}  still needs: ${q.missing.join("; ")}`));
-  sec("Prices today (USD per litre)", d.sheet ? d.sheet.rows.length : 0); if (d.sheet) { box.append(el("div", "", `Sheet of ${d.sheet.date}. ${d.awaitingSuppliers.length ? "Waiting for answers from " + d.awaitingSuppliers.map((x) => x.name).join(", ") + "." : "All asked suppliers have answered."}`)); for (const f of d.sheet.flags) box.append(el("div", "k", f));
-    for (const r of d.sheet.rows) { const row = el("div", "row"), se = el("input"), fl = el("input"), b = el("button", "", "Set"); for (const i of [se, fl]) { i.type = "number"; i.step = "0.001"; i.style.width = "90px"; } se.placeholder = String(r.sellUsdPerL); fl.placeholder = String(r.floorUsdPerL); b.onclick = () => act("/api/prices/override", { icao: r.icao, sellUsdPerL: se.value || undefined, floorUsdPerL: fl.value || undefined });
-      row.append(`${r.icao} ${r.city || ""}   cost ${r.costUsdPerL.toFixed(3)}   sell ${r.sellUsdPerL.toFixed(3)}   floor ${r.floorUsdPerL.toFixed(3)}${r.stale ? "   not confirmed today" : ""}${r.overridden ? "   set by you" : ""}`, se, fl, b); box.append(row); } } else box.append(el("div", "", "No sheet yet: press Recalculate prices."));
-  const done = d.quotes.filter((q) => ["sent", "declined", "expired"].includes(q.status)).slice(0, 15); sec("Recent", done.length); for (const q of done) box.append(el("div", "", `${q.id}  ${q.status}${q.sent ? " " + q.sent.by : ""}  ${q.contact.company || q.contact.email || q.contact.phone}  ${q.airport || ""}  ${q.litres || ""} L  ${q.priceUsdPerL ?? ""}`));
 }
-$("qSave").onclick = async () => { try { const template = {}; for (const [k] of QT_FIELDS) template[k] = $("qt_" + k).value; const a = await post("/api/quotes/settings", { slaMinutes: Number($("qSla").value), nudgeMinutes: Number($("qNudge").value), enabled: $("qOn").checked, ackInstantly: $("qAck").checked, autoSend: $("qAuto").checked, autoSendKnownOnly: $("qKnown").checked, maxAutoLitres: +$("qMax").value, validityDays: +$("qDays").value, template }); if (a.error) throw new Error(a.error); const b = await post("/api/prices/settings", { requestDaily: $("pReq").checked, requestAutoSend: $("pReqAuto").checked, feeUsdPerL: $("pFees").value.split(/[ ,;]+/).filter(Boolean).map(Number), salesStart: $("pYear").value, quoteMaxAgeDays: +$("pAge").value, spikePct: +$("pSpike").value, maxCounters: +$("pCtr").value }); if (b.error) throw new Error(b.error); say("qMsg", "Saved"); loadQuotes(); } catch (e) { say("qMsg", e.message); } };
-$("pCompute").onclick = async () => { try { const r = await post("/api/prices/compute", {}); say("pMsg", r.error || "Prices recalculated"); loadQuotes(); } catch (e) { say("pMsg", e.message); } };
+const who = (q) => q.contact.company || q.contact.name || q.contact.email || q.contact.phone || "?";
+async function loadQuotes() {
+  const d = await get("/api/quotes"), box = $("qBox"); box.textContent = "";
+  const act = async (path, body, msg) => { try { const r = await post(path, body); if (r.error) throw new Error(r.error); say("qlMsg", msg || r.result || "Done"); qOpen = null; loadQuotes(); } catch (e) { say("qlMsg", e.message); } };
+  if (d.templateMissing.length) box.append(el("div", "k", "Quotes cannot be sent until the template is filled in (Settings): " + d.templateMissing.join(", ")));
+  const row = (q, status, details) => { const b = el("button", "qrow"); b.append(el("span", "id", q.id), el("span", "", who(q)), el("span", "", q.airport || "?"), el("span", "", q.litres ? q.litres.toLocaleString() + " L" : ""), el("span", "st", status)); const wrap = el("div"); wrap.append(b); if (qOpen === q.id) wrap.append(details(q)); b.onclick = () => { qOpen = qOpen === q.id ? null : q.id; loadQuotes(); }; return wrap; };
+  const pend = d.quotes.filter((q) => q.status === "pending_owner" || q.status === "needs_info"), list = el("div", "ql");
+  box.append(el("div", "k", pend.length ? `Pending (${pend.length})` : "Nothing pending"));
+  for (const q of pend) list.append(row(q, q.status === "needs_info" ? "waiting for the client's details" : q.blocker ? "cannot send yet" : "waiting for you", (q) => {
+    const det = el("div", "qdet");
+    if (q.request) det.append(el("div", "", q.request));
+    if (q.status === "needs_info") det.append(el("div", "", "Still needs: " + q.missing.join("; ")));
+    if (q.dueBy) det.append(el("div", "note", "Promised to the client by " + new Date(q.dueBy).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" })));
+    const warn = [...(q.blocker ? ["Cannot be sent yet: " + q.blocker] : []), ...(q.review && !q.review.ok ? ["Review: " + q.review.issues.join("; ")] : []), ...(q.checks || []).filter((x) => !x.ok).map((c) => "Check: " + c.id + " (" + c.detail + ")"), ...q.flags.map((f) => "Note: " + f)];
+    for (const w of warn) det.append(el("div", "note", w));
+    if (q.preview) { const pre = el("pre", "", q.preview.body); det.append(pre); }
+    const r = el("div", "row"), a = el("button", "primary", "Approve and send"), x = el("button", "", "Decline");
+    a.disabled = q.status !== "pending_owner"; a.onclick = () => act("/api/quotes/decision", { id: q.id, decision: "approve" }, q.id + " sent");
+    x.onclick = () => { const why = prompt("Reason for declining " + q.id + " (optional)", ""); if (why === null) return; act("/api/quotes/decision", { id: q.id, decision: "decline", note: why }, q.id + " declined"); };
+    r.append(a, x); det.append(r);
+    if (q.status === "pending_owner") { const ch = el("details"), sm = el("summary", "note", "Change price or litres"), r2 = el("div", "row"), pr = el("input"), li = el("input"), sv = el("button", "", "Save"); pr.type = "number"; pr.step = "0.001"; pr.style.width = "90px"; pr.value = q.priceUsdPerL ?? ""; li.type = "number"; li.style.width = "100px"; li.value = q.litres ?? ""; sv.onclick = () => act("/api/quotes/decision", { id: q.id, decision: "edit", priceUsdPerL: pr.value ? +pr.value : undefined, litres: li.value ? +li.value : undefined }, "Saved"); r2.append("USD per litre", pr, "litres", li, sv); ch.append(sm, r2); det.append(ch); }
+    return det; }));
+  box.append(list);
+  const past = (title, l) => { const dt = el("details", "past"), sm = el("summary", "", `${title} (${l.length})`), ll = el("div", "ql"); for (const q of l) ll.append(row(q, q.status === "sent" ? "sent " + (q.sent?.by === "auto" ? "automatically" : "") : q.status, (q) => { const det = el("div", "qdet"); if (q.request) det.append(el("div", "", q.request)); det.append(el("div", "note", [q.priceUsdPerL !== undefined ? "USD " + q.priceUsdPerL + " per litre" : "", q.decided?.note ? "Note: " + q.decided.note : "", q.updated ? "Updated " + new Date(q.updated).toLocaleString() : ""].filter(Boolean).join(" · "))); return det; })); if (qOpen && l.some((q) => q.id === qOpen)) dt.open = true; dt.append(sm, ll); box.append(dt); };
+  past("Approved", d.quotes.filter((q) => q.status === "sent")); past("Declined", d.quotes.filter((q) => q.status === "declined" || q.status === "expired"));
+}
+async function loadPrices() {
+  const d = await get("/api/quotes"), box = $("pBox"); box.textContent = "";
+  const act = async (path, body, msg) => { try { const r = await post(path, body); if (r.error) throw new Error(r.error); say("pMsg", msg || "Done"); loadPrices(); } catch (e) { say("pMsg", e.message); } };
+  if (!d.sheet) box.append(el("div", "", "No price sheet yet: press Recalculate prices.")); else {
+    box.append(el("div", "note", `Sheet of ${d.sheet.date}, USD per litre. Type a figure and press Set to fix today's sell or floor price yourself.`)); for (const f of d.sheet.flags) box.append(el("div", "k", f));
+    for (const r of d.sheet.rows) { const row = el("div", "srow"), se = el("input"), fl = el("input"), b = el("button", "", "Set"); for (const i of [se, fl]) { i.type = "number"; i.step = "0.001"; i.style.width = "120px"; } se.placeholder = "sell " + r.sellUsdPerL.toFixed(3); fl.placeholder = "floor " + r.floorUsdPerL.toFixed(3); b.onclick = () => act("/api/prices/override", { icao: r.icao, sellUsdPerL: se.value || undefined, floorUsdPerL: fl.value || undefined }, r.icao + " set");
+      row.append(el("b", "", r.icao), `${r.city || ""}  cost ${r.costUsdPerL.toFixed(3)}  sell ${r.sellUsdPerL.toFixed(3)}  floor ${r.floorUsdPerL.toFixed(3)}${r.stale ? "  (not confirmed today)" : ""}${r.overridden ? "  (set by you)" : ""}`, se, fl, b); box.append(row); } }
+  const sb = $("supBox"); sb.textContent = ""; const sp = await get("/api/suppliers/prices"); if (!sp.suppliers.length) sb.append(el("div", "note", "No suppliers yet."));
+  for (const x of sp.suppliers) { const row = el("div", "srow"), ev = el("select"), wd = el("select"), dm = el("input"), b = el("button", "", "Save");
+    for (const [v, t] of [["", "no schedule"], ["daily", "every day"], ["weekdays", "Mon to Fri"], ["weekly", "weekly"], ["monthly", "monthly"]]) { const o = el("option", "", t); o.value = v; ev.append(o); }
+    ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].forEach((t, i) => { const o = el("option", "", t); o.value = String(i + 1); wd.append(o); }); dm.type = "number"; dm.min = "1"; dm.max = "28"; dm.style.width = "60px"; dm.placeholder = "day";
+    ev.value = x.cadence?.every || ""; wd.value = String(x.cadence?.weekday || 1); dm.value = x.cadence?.dayOfMonth || ""; const vis = () => { wd.style.display = ev.value === "weekly" ? "" : "none"; dm.style.display = ev.value === "monthly" ? "" : "none"; }; ev.onchange = vis; vis();
+    b.onclick = () => act("/api/suppliers/cadence", ev.value ? { id: x.id, every: ev.value, weekday: +wd.value, dayOfMonth: +dm.value } : { id: x.id, clear: true }, x.name + " saved");
+    const info = el("span", x.lateSince ? "late" : "note", x.status !== "approved" && x.status !== "incumbent" ? `${x.status}: never chased` : x.lateSince ? `LATE: prices due ${x.lateSince} not received${x.chasedFor === x.lateSince ? " (chased)" : ""}` : x.cadence ? `last price ${x.lastPrice || "none"} · next due ${x.nextDue}` : `last price ${x.lastPrice || "none"}`);
+    row.append(el("b", "", x.name), ev, wd, dm, b, info); sb.append(row); }
+}
+$("qSave").onclick = async () => { try { const template = {}; for (const [k] of QT_FIELDS) template[k] = $("qt_" + k).value; const a = await post("/api/quotes/settings", { slaMinutes: Number($("qSla").value), nudgeMinutes: Number($("qNudge").value), enabled: $("qOn").checked, ackInstantly: $("qAck").checked, autoSend: $("qAuto").checked, autoSendKnownOnly: $("qKnown").checked, maxAutoLitres: +$("qMax").value, validityDays: +$("qDays").value, template }); if (a.error) throw new Error(a.error); const b = await post("/api/prices/settings", { chaseLate: $("pChase").checked, feeUsdPerL: $("pFees").value.split(/[ ,;]+/).filter(Boolean).map(Number), salesStart: $("pYear").value, quoteMaxAgeDays: +$("pAge").value, spikePct: +$("pSpike").value, maxCounters: +$("pCtr").value }); if (b.error) throw new Error(b.error); say("qMsg", "Saved"); loadQuoteSettings(); } catch (e) { say("qMsg", e.message); } };
+$("pCompute").onclick = async () => { try { const r = await post("/api/prices/compute", {}); say("pMsg", r.error || "Prices recalculated"); loadPrices(); } catch (e) { say("pMsg", e.message); } };
 async function loadReports() {
   const box = $("repBox"); box.textContent = ""; let d; try { d = await get("/api/reports"); } catch (e) { box.append(el("div", "", e.message)); return; }
   if (!d.reports.length) { box.append(el("div", "", "No reports yet. Instinct sends them to POST /api/v1/reports.")); return; }

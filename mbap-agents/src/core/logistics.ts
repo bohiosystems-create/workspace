@@ -1,6 +1,6 @@
 import { listQuotes, quoteIsLive } from "./procurement.js";
 import { localDay } from "../data/tz.js";
-import { logBooking, setMetered } from "./bookings.js";
+import { logBooking, setMetered, bookingFor } from "./bookings.js";
 import { awayActive, getAway } from "./away.js";
 const awayJob = (quoteId: string) => awayActive() && getAway().quotes.includes(quoteId);
 import { sendSms } from "./twilio.js";
@@ -45,6 +45,8 @@ const save = (s: Store) => saveJson("logistics", s);
 const clean = (v: unknown, n = 160): string | undefined => { const t = String(v ?? "").replace(/[\r\n\t]+/g, " ").replace(/\s+/g, " ").trim().slice(0, n); return t || undefined; };
 const EMAIL = /^[^\s@<>"]+@[^\s@<>"]+\.[^\s@<>"]{2,}$/;
 const cfg = () => getSettings().logistics;
+/** A refueller, depot or handler on file (exact address). */
+export const isLogisticsParty = (addr: string) => { const a = addr.trim().toLowerCase(); return !!a && st().parties.some((p) => p.email.trim().toLowerCase() === a); };
 const ownerOnly = (a: Session["actor"]["kind"]) => (a === "internal" ? null : "REFUSED: only the owner can do that.");
 const fmtL = (n: number) => `${n.toLocaleString("en-US")} litres (${Math.round(n / GAL).toLocaleString("en-US")} US gallons)`;
 
@@ -159,13 +161,14 @@ async function addMessage(s: Store, j: Job, p: Party, kind: MKind, b: { subject:
   if (s.messages.filter((m) => m.jobId === j.id).length >= 40) return false;
   if (s.messages.some((m) => m.jobId === j.id && m.partyId === p.id && m.kind === kind && m.status === "pending" && kind !== "update")) return false;
   const m: JMsg = { id: `UM-${String(++s.mseq).padStart(4, "0")}`, jobId: j.id, partyId: p.id, role: p.role, to: p.email, subject: b.subject, body: b.body, kind, status: "pending", created: now.toISOString() }; s.messages.push(m);
-  if (cfg().autoSend || awayJob(j.quoteId)) { save(s); await deliverMsg(s, m, now); }
+  if (cfg().autoSend || awayJob(j.quoteId)) { save(s); try { await deliverMsg(s, m, now); } catch (e) { if (!String(e).includes("UNPAID")) throw e; } } // unpaid: it waits for the payment
   return true;
 }
 function alert(s: Store, jobId: string | undefined, text: string, urgent: boolean, now: Date) { s.alerts.push({ ts: now.toISOString(), jobId, text, urgent }); if (s.alerts.length > 100) s.alerts.shift(); audit({ type: "logistics_alert", jobId, urgent }); const to = ownerMailbox(); if (urgent && to) void sendMail({ to, subject: `Logistics: ${jobId ?? ""} needs you`.trim(), body: text, kind: "logistics", ref: jobId ?? "alert" }).catch(() => undefined); }
 async function deliverMsg(s: Store, m: JMsg, now: Date) {
   const j = s.jobs.find((x) => x.id === m.jobId)!, owner = ownerMailbox();
   if (m.role !== "customer" && blockSupplierMail(j.quoteId, `logistics_${m.kind}`, m.to)) { m.status = "rejected"; m.resolved = now.toISOString(); j.events.push({ ts: now.toISOString(), text: `${m.kind} to ${m.to} NOT sent: test quote or before launch` }); save(s); return; }
+  if ((m.kind === "fuel_request" || m.kind === "depot_release") && getSettings().logistics.requirePaid !== false && !bookingFor(j.quoteId)?.paid) { j.events.push({ ts: now.toISOString(), text: `${m.kind} to ${m.to} held: ${j.quoteId} is not logged as paid` }); save(s); audit({ type: "logistics_held_unpaid", job: j.id, kind: m.kind }); throw new Error(`UNPAID: ${j.quoteId} is not logged as paid, so the fuel and depot release stay held. Log the payment once the money is in the bank (not on a client's proof alone), then dispatch again.`); }
   if (m.role === "customer") await deliverCustomer(j, m.subject, m.body); else await sendMail({ to: m.to, subject: m.subject, body: m.body, kind: "logistics", ref: m.jobId, from: mailboxOf("logistics") ?? owner, bcc: owner ? [owner] : undefined });
   m.status = "sent"; m.resolved = now.toISOString(); j.events.push({ ts: now.toISOString(), text: `${m.kind} sent to ${m.role === "customer" ? "the customer" : m.to}` }); j.updated = now.toISOString(); save(s); audit({ type: "logistics_message_sent", id: m.id, job: j.id, kind: m.kind });
 }
@@ -173,7 +176,7 @@ export async function resolveMessage(id: string, approve: boolean, actor: Sessio
   const d = ownerOnly(actor); if (d) return d; const s = st(), m = s.messages.find((x) => x.id === id); if (!m || m.status !== "pending") return "REFUSED: no such pending message.";
   if (!approve) { m.status = "rejected"; m.resolved = now.toISOString(); save(s); return `${id} discarded.`; }
   const j = s.jobs.find((x) => x.id === m.jobId); if (!j || j.status === "cancelled" && m.kind !== "cancel") return "REFUSED: the job is cancelled.";
-  try { await deliverMsg(s, m, now); return (m.status as string) === "rejected" ? `${id} NOT sent: test quote, or before launch. No supplier or airport party is written to.` : `${id} sent to ${m.role === "customer" ? "the customer" : m.to}.`; } catch (e) { return `FAILED: ${String((e as Error).message ?? e).slice(0, 140)}. It is still waiting.`; }
+  try { await deliverMsg(s, m, now); return (m.status as string) === "rejected" ? `${id} NOT sent: test quote, or before launch. No supplier or airport party is written to.` : `${id} sent to ${m.role === "customer" ? "the customer" : m.to}.`; } catch (e) { return `FAILED: ${String((e as Error).message ?? e).slice(0, 300)} It is still waiting.`; }
 }
 /** "dispatch U-0001": release every waiting message of a job. */
 export async function dispatchJob(jobId: string, actor: Session["actor"]["kind"], now = new Date()): Promise<string> {
