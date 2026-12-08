@@ -10,7 +10,7 @@ One action per box. Tick a box only after you have seen the result written under
 | Address | What it is for |
 |---|---|
 | `https://mbapenergy.com` | Public website (your design). Quote form on `/quote`. |
-| `https://mbapenergy.com/tellus1` | The agent panel "tellus". Cloudflare Access login first, then the panel password. Linked from "Log in" in the footer. |
+| `https://mbapenergy.com/tellus1` | The agent panel "tellus". Cloudflare Access login first, then the panel username and password. Not linked from the site: bookmark it. |
 | `rfq@mbapenergy.com` | Business mailbox. Clients write here. The server reads it and sends from it. It is the only mailbox the server can open. |
 | `mb@jeddahsicon.com` | Your personal mailbox. The server only *sends to* it (alerts, quotes waiting, reports) and accepts approvals from it. The server can never read it. |
 | AWS `me-central-1` (UAE) | One server, no open ports, disk encrypted, secrets in Parameter Store, daily backups. |
@@ -511,12 +511,12 @@ One action per box. Tick a box only after you have seen the result written under
 
 ## Part 21. Configuration (secrets into Parameter Store, then start)
 
-- [ ] **21.1** In the server session, set the panel password (asks twice, 12+ characters):
+- [ ] **21.1** In the server session, set the panel username and password (password asked twice, 12+ characters):
 
   ```
   cd /opt/mbap/mbap-agents && sudo -u mbap npm run set-password
   ```
-- [ ] **21.2** Copy the printed line `MBAP_PASSWORD_HASH=…` (the part after `=` is the value). Save the password itself in the password manager.
+- [ ] **21.2** Copy the two printed lines `MBAP_USERNAME=…` and `MBAP_PASSWORD_HASH=…` (the part after `=` is the value). Save the username and password in the password manager.
 - [ ] **21.3** Make the cron token on your laptop and save it as MBAP_API_TOKEN:
 
   ```
@@ -526,7 +526,8 @@ For each row below: Systems Manager → **Parameter Store** → Create parameter
 
 |  | Name (after /mbap/) | Value |
 |---|---|---|
-| ☐ | MBAP_PASSWORD_HASH | from the set-password line |
+| ☐ | MBAP_USERNAME | from the set-password lines |
+| ☐ | MBAP_PASSWORD_HASH | from the set-password lines |
 | ☐ | MBAP_API_TOKEN | the 64-character hex token |
 | ☐ | HOST | `127.0.0.1` |
 | ☐ | PORT | `8787` |
@@ -590,8 +591,8 @@ Do **not** create: INSTINCT_MAILBOX, AGENT_MAILBOXES, RFQ_ALLOWED_ORIGIN, RFQ_FO
 - [ ] **22.2** Enter mb@jeddahsicon.com → enter the code from the email.
   - → The tellus sign-in box appears.
 - [ ] **22.3** Type a wrong password once.
-  - → "wrong password".
-- [ ] **22.4** Type the right password.
+  - → "wrong username or password".
+- [ ] **22.4** Type the right username and password.
   - → The panel "tellus" opens.
 - [ ] **22.5** Top bar, "Not connected" line.
   - → It lists nothing (everything in Part 21 was set). If it lists something, fix that parameter and run `sudo systemctl restart mbap-env mbap`.

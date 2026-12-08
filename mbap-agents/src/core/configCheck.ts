@@ -10,5 +10,6 @@ export function configWarnings(env = process.env): string[] {
   if (env.TWILIO_ACCOUNT_SID && !(env.OWNER_PHONE ?? "").trim()) w.push("OWNER_PHONE is not set: the urgent phone call to the owner (a quote waiting too long) cannot be made. Set it to the owner's mobile, e.g. +9665XXXXXXXX.");
   const vk = (env.VOICE_LLM_KEY ?? "").trim(); if (vk && vk.length < 24) w.push("VOICE_LLM_KEY is shorter than 24 characters: the phone agent stays off. Use a long random value.");
   if (vk.length >= 24 && !env.ELEVENLABS_WEBHOOK_SECRET) w.push("The phone agent is on but ELEVENLABS_WEBHOOK_SECRET is not set: after a call you will not be told, and the caller's request is not passed on.");
+  if ((env.MBAP_PASSWORD_HASH ?? "").trim() && !(env.MBAP_USERNAME ?? "").trim()) w.push("MBAP_PASSWORD_HASH is set but MBAP_USERNAME is not, so nobody can sign in to the panel. Run: npm run set-password (it prints both lines).");
   return w;
 }

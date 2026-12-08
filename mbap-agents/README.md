@@ -12,7 +12,7 @@ Everything else (prospecting, supplier search and negotiation, finance and P&L, 
 
 ## Website and the agent's panel
 
-`site/` is the public website (static HTML, CSS and fonts; the design for mbapenergy.com), served by this same server at `/`. The quote page `/quote` posts to `/api/rfq` (the same intake as before: honeypot, Turnstile if `TURNSTILE_SECRET` and `TURNSTILE_SITEKEY` are set, 5 requests per address per hour); if that fails the visitor's mail app opens. The footer has a small "Log in" link to **`/tellus1`**, the agent's control panel (tellus), which has its own password and sits behind Cloudflare Access. Unknown addresses answer "Page not found" and never count as failed panel logins. Edit the site in `site/`; `site/README.md` describes its design.
+`site/` is the public website (static HTML, CSS and fonts; the design for mbapenergy.com), served by this same server at `/`. The quote page `/quote` posts to `/api/rfq` (the same intake as before: honeypot, Turnstile if `TURNSTILE_SECRET` and `TURNSTILE_SITEKEY` are set, 5 requests per address per hour); if that fails the visitor's mail app opens. The agent's control panel (tellus) is at **`/tellus1`**. The public site does not link to it: bookmark it. It has its own username and password and sits behind Cloudflare Access. Unknown addresses answer "Page not found" and never count as failed panel logins. Edit the site in `site/`; `site/README.md` describes its design.
 
 ## Run
 
@@ -147,6 +147,6 @@ Buy cost $1.120/L flat; list $1.205. Never at or below cost; below the contract-
 - Picture payment proofs are not read. No second factor on the panel. Sessions are kept in memory (one instance only).
 - Everything is tested against mocks only.
 
-## Panel password
+## Panel login
 
-`npm run set-password` asks for a password twice (12+ characters, hidden) and prints `MBAP_PASSWORD_HASH=...` (salted scrypt) for the server's environment. Signing in sets an HttpOnly, SameSite=Strict cookie (Secure over HTTPS) that lasts 12 hours, or 60 minutes without use; every change made in the panel also needs that session's CSRF token. Ten wrong passwords from one address lock it out for 15 minutes. The bearer `MBAP_API_TOKEN` no longer opens the panel once a password is set; it opens only the external cron route. Sessions live in memory, so a restart signs everyone out. No two-factor step yet: put the panel behind a VPN or Cloudflare Access as well.
+`npm run set-password` asks for a username and a password (twice, 12+ characters, hidden) and prints `MBAP_USERNAME=...` and `MBAP_PASSWORD_HASH=...` (salted scrypt) for the server's environment. Both are needed to sign in; a wrong username and a wrong password get the same answer and take the same time. Signing in sets an HttpOnly, SameSite=Strict cookie (Secure over HTTPS) that lasts 12 hours, or 60 minutes without use; every change made in the panel also needs that session's CSRF token. Ten wrong passwords from one address lock it out for 15 minutes. The bearer `MBAP_API_TOKEN` no longer opens the panel once a password is set; it opens only the external cron route. Sessions live in memory, so a restart signs everyone out. No two-factor step yet: put the panel behind a VPN or Cloudflare Access as well.

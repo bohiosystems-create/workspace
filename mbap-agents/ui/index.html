@@ -70,6 +70,7 @@ header button{background:var(--silver)}
 <body>
 <div id="login"><form onsubmit="return doLogin(event)">
   <h1>tellus</h1>
+  <input id="usr" type="text" placeholder="Username" autocomplete="username" autocapitalize="none" spellcheck="false" required>
   <input id="tok" type="password" placeholder="Password" autocomplete="current-password" required>
   <button class="primary">Sign in</button><div id="loginErr"></div>
 </form></div>
@@ -141,9 +142,9 @@ const get = (p) => api(p).then((r) => r.json());
 const post = (p, b) => api(p, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(b) }).then((r) => r.json());
 const showLogin = (e) => { $("login").classList.remove("hide"); $("loginErr").textContent = e || ""; };
 async function doLogin(e) {
-  e.preventDefault(); const pw = $("tok").value; $("tok").value = "";
-  const r = await fetch("/api/login", { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify({ password: pw }) });
-  if (!r.ok) { let m = "Wrong password"; try { m = (await r.json()).error || m; } catch {} showLogin(m); return false; }
+  e.preventDefault(); const pw = $("tok").value, user = $("usr").value; $("tok").value = "";
+  const r = await fetch("/api/login", { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify({ username: user, password: pw }) });
+  if (!r.ok) { let m = "Wrong username or password"; try { m = (await r.json()).error || m; } catch {} showLogin(m); return false; }
   csrf = (await r.json()).csrf; try { await load(); $("login").classList.add("hide"); } catch {} return false;
 }
 async function signOut() { try { await fetch("/api/logout", { method: "POST", credentials: "same-origin", headers: { "x-mbap-csrf": csrf } }); } catch {} csrf = ""; location.reload(); }

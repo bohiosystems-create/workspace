@@ -15,7 +15,7 @@ const call = (path: string, body?: unknown, auth = true) =>
 
 assert.equal((await call("/api/state", undefined, false)).status, 401);
 const ui = await fetch(base + "/tellus1"); assert.equal(ui.status, 200); assert.match(await ui.text(), /<h1>tellus<\/h1>/); assert.equal(ui.headers.get("x-robots-tag"), "noindex, nofollow");
-{ const home = await fetch(base + "/"); assert.equal(home.status, 200); const h = await home.text(); assert.match(h, /MBAP Systems Consulting/); assert.match(h, /<a class="flink" href="\/tellus1"[^>]*>Log in<\/a>/, "footer login link to the panel"); assert.doesNotMatch(h, /tellus<\/h1>/, "the panel is not on the home page");
+{ const home = await fetch(base + "/"); assert.equal(home.status, 200); const h = await home.text(); assert.match(h, /MBAP Systems Consulting/); assert.doesNotMatch(h, /tellus1|Log in/, "the public site does not link to the panel"); assert.doesNotMatch(h, /tellus<\/h1>/, "the panel is not on the home page");
   assert.match(home.headers.get("content-security-policy")!, /fonts\.googleapis\.com/); const qp = await fetch(base + "/quote"); assert.equal(qp.status, 200); assert.match(await qp.text(), /id="quote-form"/); assert.equal((await fetch(base + "/quote.html")).status, 200);
   assert.equal((await fetch(base + "/assets/css/style.css")).headers.get("content-type"), "text/css; charset=utf-8"); assert.equal((await fetch(base + "/assets/fonts/mbap-button.woff2")).status, 200);
   for (const bad of ["/README.md", "/assets/", "/assets/nothing.png", "/%2e%2e/package.json", "/..%2fpackage.json", "/assets/..%2f..%2fpackage.json", "/site/index.html", "/index.html%00.png"]) assert.equal((await fetch(base + bad)).status, 404, bad + " is not served");
@@ -94,11 +94,16 @@ assert.match(await (await fetch(base + "/tellus1")).text(), /id="tQuotes"/);
   const PA = await import("../src/core/panelAuth.js"); srv.clearFails();
   assert.equal(PA.passwordProblem("short"), "use at least 12 characters"); assert.ok(PA.passwordProblem("aaaaaaaaaaaaaa")); assert.ok(PA.passwordProblem("passwordpassword")); assert.equal(PA.passwordProblem("correct horse battery"), null);
   const h = PA.hashPassword("correct horse battery"), h2 = PA.hashPassword("correct horse battery"); assert.notEqual(h, h2, "salted"); assert.ok(PA.verifyPassword("correct horse battery", h) && !PA.verifyPassword("correct horse batterx", h) && !PA.verifyPassword("", h) && !PA.verifyPassword("x", "garbage"));
-  const login = (password: unknown, ip = "9.9.9.1") => fetch(`${base}/api/login`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ password }) });
+  const login = (password: unknown, username: unknown = "Matteo") => fetch(`${base}/api/login`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ username, password }) });
   assert.equal((await login("correct horse battery")).status, 404, "not set up: no login");
   process.env.MBAP_PASSWORD_HASH = h;
-  const bad = await login("nope"); assert.equal(bad.status, 401); assert.ok(!bad.headers.get("set-cookie"));
-  const ok = await login("correct horse battery"); assert.equal(ok.status, 200); const ck = ok.headers.get("set-cookie")!; assert.match(ck, /mbap_session=[\w-]{40,}/); assert.match(ck, /HttpOnly/); assert.match(ck, /SameSite=Strict/); assert.doesNotMatch(ck, /Secure/, "plain http in the test");
+  assert.equal((await login("correct horse battery")).status, 404, "a password without a username opens nothing");
+  process.env.MBAP_USERNAME = "matteo";
+  const bad = await login("nope"); assert.equal(bad.status, 401); assert.ok(!bad.headers.get("set-cookie")); assert.equal(((await bad.json()) as { error: string }).error, "wrong username or password");
+  for (const [u, pw] of [["someone", "correct horse battery"], ["", "correct horse battery"], [null, "correct horse battery"], [["matteo"], "correct horse battery"]] as [unknown, string][]) assert.equal((await login(pw, u)).status, 401, `right password, wrong username ${JSON.stringify(u)}`);
+  srv.clearFails();
+  assert.ok(PA.usernameProblem("ab") && PA.usernameProblem("has space") === "use 3 to 40 letters, digits, dots, dashes or underscores" && !PA.usernameProblem("mb.ops"));
+  const ok = await login("correct horse battery", " MATTEO "); assert.equal(ok.status, 200); const ck = ok.headers.get("set-cookie")!; assert.match(ck, /mbap_session=[\w-]{40,}/); assert.match(ck, /HttpOnly/); assert.match(ck, /SameSite=Strict/); assert.doesNotMatch(ck, /Secure/, "plain http in the test");
   const { csrf } = (await ok.json()) as { csrf: string }; const cookie = ck.split(";")[0]; assert.ok(csrf.length >= 24);
   assert.equal((await fetch(`${base}/api/state`)).status, 401, "no cookie"); assert.equal((await fetch(`${base}/api/state`, { headers: { authorization: `Bearer ${process.env.MBAP_API_TOKEN}` } })).status, 401, "the bearer token no longer opens the panel");
   assert.equal((await fetch(`${base}/api/state`, { headers: { cookie } })).status, 200, "reading needs only the cookie");
@@ -113,7 +118,7 @@ assert.match(await (await fetch(base + "/tellus1")).text(), /id="tQuotes"/);
   const t0 = Date.now(); PA.startSession(t0); const s1 = PA.startSession(t0); assert.ok(PA.readSession(`mbap_session=${s1.id}`, t0 + 59 * 60_000), "alive inside the idle limit"); assert.equal(PA.readSession(`mbap_session=${s1.id}`, t0 + 59 * 60_000 + 61 * 60_000), null, "idle for an hour: closed");
   const s2 = PA.startSession(t0); assert.equal(PA.readSession(`mbap_session=${s2.id}`, t0 + 13 * 3600_000), null, "twelve hours at most");
   for (let k = 0; k < 6; k++) PA.startSession(); assert.equal(PA.readSession(`mbap_session=${s1.id}`), null, "only 5 sessions at once: the oldest is dropped");
-  PA.endAllSessions(); delete process.env.MBAP_PASSWORD_HASH; srv.clearFails();
+  PA.endAllSessions(); delete process.env.MBAP_PASSWORD_HASH; delete process.env.MBAP_USERNAME; srv.clearFails();
 }
 {
   const AU = await import("../src/core/audit.js"), { readFileSync: rf, writeFileSync: wf } = await import("node:fs"); const dir = process.env.MBAP_DATA_DIR!;

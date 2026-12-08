@@ -1,5 +1,5 @@
 import { audit } from "./core/audit.js";
-import { passwordMode, verifyPassword, startSession, readSession, endSession, sessionCookie, clearCookie, csrfOk } from "./core/panelAuth.js";
+import { passwordMode, verifyLogin, panelUsername, startSession, readSession, endSession, sessionCookie, clearCookie, csrfOk } from "./core/panelAuth.js";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { readFileSync, existsSync, statSync } from "node:fs";
 import { timingSafeEqual } from "node:crypto";
@@ -136,8 +136,9 @@ createServer(async (req, res) => {
     if (path === "/api/login" && req.method === "POST") {
       const ip = ipOf(req); if (!passwordMode()) return json(res, 404, { error: "password login is not set up: run npm run set-password" });
       if (lockedOut(ip)) { audit({ type: "panel_locked_out", ip }); return json(res, 429, { error: "too many failed attempts: try again in 15 minutes" }); }
-      let b: { password?: unknown } = {}; try { b = JSON.parse((await readBody(req, 2_000)).toString() || "{}"); } catch { return json(res, 400, { error: "invalid JSON" }); }
-      if (typeof b.password !== "string" || b.password.length > 200 || !verifyPassword(b.password)) { noteFail(ip); audit({ type: "panel_login_failed", ip, path }); return json(res, 401, { error: "wrong password" }); }
+      if (!panelUsername()) return json(res, 404, { error: "no panel username is set: run npm run set-password" });
+      let b: { username?: unknown; password?: unknown } = {}; try { b = JSON.parse((await readBody(req, 2_000)).toString() || "{}"); } catch { return json(res, 400, { error: "invalid JSON" }); }
+      if (!verifyLogin(b.username, b.password)) { noteFail(ip); audit({ type: "panel_login_failed", ip, path }); return json(res, 401, { error: "wrong username or password" }); }
       const s = startSession(); audit({ type: "panel_login_ok", ip }); res.setHeader("set-cookie", sessionCookie(s.id, isHttps(req))); return json(res, 200, { ok: true, csrf: s.csrf });
     }
     if (path === "/api/session" && req.method === "GET") { const s = readSession(req.headers.cookie); return passwordMode() && s ? json(res, 200, { ok: true, csrf: s.csrf }) : json(res, 401, { error: "signed out", passwordMode: passwordMode() }); }

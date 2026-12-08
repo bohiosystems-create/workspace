@@ -1,7 +1,8 @@
 import { scryptSync, randomBytes, timingSafeEqual, createHash } from "node:crypto";
 
 /**
- * Password login for the control panel.
+ * Username and password login for the control panel.
+ *  - The username is MBAP_USERNAME (not secret, but required).
  *  - The password is never stored: MBAP_PASSWORD_HASH holds a salted scrypt hash made by `npm run set-password`.
  *  - A correct password opens a session: a random 256-bit id in an HttpOnly, SameSite=Strict cookie (Secure over HTTPS). Only its SHA-256 is kept in memory.
  *  - Sessions end after 12 hours, or 60 minutes without use, or on logout, or when the server restarts.
@@ -9,6 +10,15 @@ import { scryptSync, randomBytes, timingSafeEqual, createHash } from "node:crypt
  */
 const N = 1 << 15, R = 8, P = 1, KEYLEN = 32;
 export const passwordMode = () => !!(process.env.MBAP_PASSWORD_HASH ?? "").trim();
+/** The panel username (MBAP_USERNAME). Login needs it and the password; without it nobody can sign in. Case does not matter. */
+export const panelUsername = () => (process.env.MBAP_USERNAME ?? "").trim().toLowerCase();
+export function usernameProblem(u: string): string | null { return /^[a-z0-9._-]{3,40}$/i.test(u.trim()) ? null : "use 3 to 40 letters, digits, dots, dashes or underscores"; }
+/** Constant-time check of username and password together: a wrong username costs the same time as a wrong password, so neither can be guessed apart. */
+export function verifyLogin(user: unknown, pw: unknown): boolean {
+  if (typeof user !== "string" || typeof pw !== "string" || user.length > 100 || pw.length > 200) return false;
+  const want = panelUsername(); const a = createHash("sha256").update(user.trim().toLowerCase()).digest(), b = createHash("sha256").update(want).digest();
+  const userOk = !!want && timingSafeEqual(a, b), pwOk = verifyPassword(pw); return userOk && pwOk;
+}
 
 export function hashPassword(pw: string): string {
   const salt = randomBytes(16); const h = scryptSync(pw, salt, KEYLEN, { N, r: R, p: P, maxmem: 128 * N * R * 2 });
