@@ -93,4 +93,12 @@ const q3 = (Q.draftQuote({ airport: "HKJK", litres: 8000 }, { channel: "email", 
 assert.match(await sale({ quoteId: q3.id }, "wa:main:254799999999"), /REFUSED: that quote belongs to someone else/); const wr = await sale({ quoteId: q3.id, registration: "5Y-WWW" }, "wa:main:254711222333"); assert.match(wr, /^Recorded as U-0003\. Still needed from the customer: aircraft type; ETA/); assert.match(wr, /Ask for exactly these/); assert.doesNotMatch(wr, /ops@|nip|1\.2/);
 assert.match(await sale({ quoteId: q3.id }, "x"), /REFUSED: no reply address/); assert.match(await tool(T.listJobsTool, {}, "external"), /REFUSED: not available in customer/)
 await tool(T.confirmSaleTool, { quoteId: q3.id, aircraftType: "King Air", eta: "2026-12-22 09:00 UTC", etd: "2026-12-22 13:00 UTC", itinerary: "HKJK - FALE", quantity: 8000, operatorName: "WW Air", crewName: "Capt W", crewPhone: "+254711000000" }, "external", "wa:main:254711222333");
+{ // a TEST quote, and any quote before launch, never writes to a supplier or an airport party
+  const G = await import("../src/core/supplierGuard.js"); const TE = { channel: "email" as const, email: "me@gmail.example", subject: "test" };
+  const tq = (Q.draftQuote({ airport: "HKJK", litres: 5000, company: "TEST" }, TE, NOW) as any).quote; assert.ok(G.isTestQuote(tq)); assert.equal(G.isTestQuote({ id: "x", contact: { company: "Testa Air" } }), false); assert.ok(G.isTestQuote({ id: "x", requestText: "TEST - do not quote" }));
+  await Q.approveQuote(tq.id, "internal", NOW); const b0 = outbox().length;
+  const ts = await L.confirmSale({ quoteId: tq.id, aircraftType: "G550", registration: "5Y-TST", eta: "2026-12-18 08:00 UTC", etd: "2026-12-18 12:00 UTC", itinerary: "HKJK - OMDB", quantity: 5000, operatorName: "Test Ops", crewName: "Capt T", crewEmail: "capt@gmail.example" }, TE, NOW) as any; assert.equal(ts.ok, true);
+  const d = await L.dispatchJob(ts.job.id, "internal", NOW); assert.ok(d.split("\n").every((l) => /NOT sent/.test(l)), d);
+  const sent = outbox().slice(b0).filter((m) => m.kind === "logistics" || m.kind === "procurement"); assert.deepEqual(sent, [], "no supplier or airport party got anything");
+  assert.equal(G.supplierMailBlocked(q1.id), null, "a real quote after launch is not blocked"); process.env.PRELAUNCH = "1"; assert.equal(G.supplierMailBlocked(q1.id), "prelaunch", "before launch nothing goes to suppliers"); delete process.env.PRELAUNCH; }
 console.log("logistics ok"); process.exit(0);

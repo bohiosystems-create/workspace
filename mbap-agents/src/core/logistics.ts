@@ -9,6 +9,7 @@ import { audit } from "./audit.js";
 import { relayToClient } from "./instinctRelay.js";
 import { loadJson, saveJson } from "./persist.js";
 import { sendMail } from "./mail.js";
+import { blockSupplierMail } from "./supplierGuard.js";
 import { mailboxOf } from "./mailboxes.js";
 import { getSettings } from "./settings.js";
 import { isSuppressed, ownerMailbox } from "./outreach.js";
@@ -164,6 +165,7 @@ async function addMessage(s: Store, j: Job, p: Party, kind: MKind, b: { subject:
 function alert(s: Store, jobId: string | undefined, text: string, urgent: boolean, now: Date) { s.alerts.push({ ts: now.toISOString(), jobId, text, urgent }); if (s.alerts.length > 100) s.alerts.shift(); audit({ type: "logistics_alert", jobId, urgent }); const to = ownerMailbox(); if (urgent && to) void sendMail({ to, subject: `Logistics: ${jobId ?? ""} needs you`.trim(), body: text, kind: "logistics", ref: jobId ?? "alert" }).catch(() => undefined); }
 async function deliverMsg(s: Store, m: JMsg, now: Date) {
   const j = s.jobs.find((x) => x.id === m.jobId)!, owner = ownerMailbox();
+  if (m.role !== "customer" && blockSupplierMail(j.quoteId, `logistics_${m.kind}`, m.to)) { m.status = "rejected"; m.resolved = now.toISOString(); j.events.push({ ts: now.toISOString(), text: `${m.kind} to ${m.to} NOT sent: test quote or before launch` }); save(s); return; }
   if (m.role === "customer") await deliverCustomer(j, m.subject, m.body); else await sendMail({ to: m.to, subject: m.subject, body: m.body, kind: "logistics", ref: m.jobId, from: mailboxOf("logistics") ?? owner, bcc: owner ? [owner] : undefined });
   m.status = "sent"; m.resolved = now.toISOString(); j.events.push({ ts: now.toISOString(), text: `${m.kind} sent to ${m.role === "customer" ? "the customer" : m.to}` }); j.updated = now.toISOString(); save(s); audit({ type: "logistics_message_sent", id: m.id, job: j.id, kind: m.kind });
 }
@@ -171,7 +173,7 @@ export async function resolveMessage(id: string, approve: boolean, actor: Sessio
   const d = ownerOnly(actor); if (d) return d; const s = st(), m = s.messages.find((x) => x.id === id); if (!m || m.status !== "pending") return "REFUSED: no such pending message.";
   if (!approve) { m.status = "rejected"; m.resolved = now.toISOString(); save(s); return `${id} discarded.`; }
   const j = s.jobs.find((x) => x.id === m.jobId); if (!j || j.status === "cancelled" && m.kind !== "cancel") return "REFUSED: the job is cancelled.";
-  try { await deliverMsg(s, m, now); return `${id} sent to ${m.role === "customer" ? "the customer" : m.to}.`; } catch (e) { return `FAILED: ${String((e as Error).message ?? e).slice(0, 140)}. It is still waiting.`; }
+  try { await deliverMsg(s, m, now); return (m.status as string) === "rejected" ? `${id} NOT sent: test quote, or before launch. No supplier or airport party is written to.` : `${id} sent to ${m.role === "customer" ? "the customer" : m.to}.`; } catch (e) { return `FAILED: ${String((e as Error).message ?? e).slice(0, 140)}. It is still waiting.`; }
 }
 /** "dispatch U-0001": release every waiting message of a job. */
 export async function dispatchJob(jobId: string, actor: Session["actor"]["kind"], now = new Date()): Promise<string> {

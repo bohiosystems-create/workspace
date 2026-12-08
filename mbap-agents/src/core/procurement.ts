@@ -6,6 +6,7 @@ import { mailboxOf } from "./mailboxes.js";
 import { getSettings } from "./settings.js";
 import { isSuppressed } from "./outreach.js";
 import { looksLikePnl } from "./pnlGuard.js";
+import { blockSupplierMail } from "./supplierGuard.js";
 import { convert } from "./marketData.js";
 import { invoices } from "../data/store.js";
 import { PRICING } from "../knowledge/pricing.js";
@@ -242,6 +243,7 @@ export function checkMessage(a: { supplierId: string; kind: MsgKind; subject: st
 const FOOT = "\n\n--\nMBAP Procurement, Dubai";
 async function deliver(m: Msg, s: Store, now: Date) {
   const sup = s.suppliers.find((x) => x.id === m.supplierId)!, owner = getSettings().ownerEmail || undefined;
+  if (blockSupplierMail(m.quoteId, `procurement_${m.kind}`, sup.email ?? "")) { m.status = "rejected"; m.resolved = now.toISOString(); return; }
   await sendMail({ to: sup.email!, subject: m.subject, body: m.body + FOOT, kind: "procurement", ref: m.id, from: mailboxOf("procurement") ?? owner, bcc: owner ? [owner] : undefined });
   m.status = "sent"; m.resolved = now.toISOString(); sup.lastContacted = day(now);
   if (m.kind === "acceptance") { const t = s.tasks.find((x) => x.kind === "award" && x.status === "approved" && x.supplierId === m.supplierId && x.quoteId === m.quoteId); if (t) t.used = true; }

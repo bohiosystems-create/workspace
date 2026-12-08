@@ -13,6 +13,7 @@ import { getSupplier, saveSupplier, setSupplierStatus, recordQuote } from "./pro
 import { cfg, closeQuote, draftQuote, getQuote, isJetA1, notifyAfter, registerSourcing, type Quote } from "./quoting.js";
 import { priceFor, computeDailyPrices } from "./dailyPrice.js";
 import { FAST_MODEL } from "./models.js";
+import { blockSupplierMail } from "./supplierGuard.js";
 import type { AgentDef, Session } from "./types.js";
 
 /**
@@ -46,6 +47,7 @@ const enquiryText = (c: Case) => ({ subject: `Jet A-1 enquiry: ${getAirport(c.ai
 /** One enquiry. Code enforces the limit and the wording. */
 export async function sendEnquiry(caseId: string, to: { name: string; email: string; sourceUrl?: string }, now = new Date()): Promise<string> {
   const s = st(), c = s.cases.find((x) => x.id.toUpperCase() === caseId.toUpperCase()); if (!c || c.status === "closed") return "REFUSED: no open case with that id";
+  if (blockSupplierMail(c.quoteId, "sourcing_enquiry", to.email)) return "REFUSED: this is a test quote, or m.b.a.p. has not started operations: no supplier is contacted.";
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to.email)) return "REFUSED: that is not an email address"; if (c.outreaches.some((o) => o.email.toLowerCase() === to.email.toLowerCase())) return "already asked: that address got an enquiry";
   if (c.outreaches.length >= MAX_OUTREACH && !c.extraApproved) { if (!c.extraAskedAt) { c.extraAskedAt = now.toISOString(); c.ownerSince ??= now.toISOString(); save(s); await tellOwner(`More outreach needs your approval: ${c.id}`, `${c.id} (${c.airport}): ${MAX_OUTREACH} suppliers have been asked and I found more (${to.name}). Reply "approve more ${c.id}" to allow further enquiries.`, `sourcing:${c.id}:more`); } return `REFUSED: ${MAX_OUTREACH} enquiries are the limit; the owner was asked to approve more`; }
   const sup = saveSupplier({ name: to.name, category: "fuel_supply", country: "unknown", airports: [c.airport], email: to.email, sourceUrl: to.sourceUrl, notes: `found for sourcing ${c.id}` }, "system", now), t = enquiryText(c);

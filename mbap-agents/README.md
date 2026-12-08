@@ -51,6 +51,8 @@ Plain HTTPS REST with JSON, one API key (`INSTINCT_API_KEY`, 24+ characters, `Au
 
 m.b.a.p. still prices, checks and waits for your approval; Instinct only talks to the client. Tested against mocks only.
 
+**Test quotes never reach suppliers** (`src/core/supplierGuard.ts`): a quote with company `TEST`, or request text starting with `TEST`, and every quote while `PRELAUNCH=1`, never sends anything to a supplier, depot, refueller or handler: no automatic supplier search, no logistics messages (they are marked NOT sent), no procurement message tied to the quote. Each block is written to the audit log as `supplier_mail_blocked`. Instinct's own emails to suppliers are outside this code: its standing rules forbid them for test quotes.
+
 Guards on Instinct's key (`src/core/instinctGuard.ts`):
 - **Wrong keys:** 10 wrong keys in 15 minutes from one address block that address for 15 minutes (429), and you get an alert email at once. The panel is not affected.
 - **Daily report:** after 08:00 Dubai time you get an email listing what Instinct did through the API the day before: reads, the addresses that used the key (an unknown address means the key may have leaked), wrong-key attempts, every request, reply and acceptance, and every message m.b.a.p. gave Instinct to send to clients. No email for a day with no activity.
