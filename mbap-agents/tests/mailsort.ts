@@ -59,3 +59,28 @@ assert.match(configWarnings({ ...base, TURNSTILE_SECRET: "x" } as any)[0], /ever
 assert.match(configWarnings({ ...base, TURNSTILE_SITEKEY: "x" } as any)[0], /never verified/);
 assert.match(configWarnings({ ...base, INSTINCT_MAILBOX: "rfq@mbapenergy.com" } as any)[0], /Leave it unset/);
 console.log("mailsort ok");
+
+// ---------------------------------------------------------------- before operations start: one fixed thank-you, nothing else
+{
+  process.env.PRELAUNCH = "1"; const { PRELAUNCH_TEXT } = await import("../src/core/inbound.js");
+  const before = inboundSince().length; sent.length = 0; marked.length = 0;
+  inbox = [
+    mail("pl-1", "ops@charter.example", "Fuel at HKJK", "Please quote 10,000 litres Jet A-1 at HKJK on 20 January."),
+    mail("pl-2", "OPS@charter.example", "Re: Fuel at HKJK", "Any news?"),
+    mail("pl-3", "noreply@bounce.example", "Hello", "robot"),
+    mail("pl-4", "someone@else.example", "Automatic reply: away", "I am out of office"),
+    mail("pl-5", "mb@jeddahsicon.com", "lunch", "Can you call me?"),
+  ];
+  await pollInbox();
+  const toClient = sent.filter((m) => m.message.toRecipients[0].emailAddress.address === "ops@charter.example");
+  assert.equal(toClient.length, 1, "one note per sender per day, however many mails");
+  assert.equal(toClient[0].message.subject, "Re: Fuel at HKJK"); assert.equal(toClient[0].message.body.content, PRELAUNCH_TEXT);
+  assert.match(PRELAUNCH_TEXT, /Thank you very much for getting in touch with m\.b\.a\.p\..*January 2027.*any fuel request/s);
+  assert.ok(!sent.some((m) => /bounce|else\.example/.test(m.message.toRecipients[0].emailAddress.address)), "never to robots or auto-replies");
+  assert.ok(!(toClient[0].message.ccRecipients ?? []).length, "the owner is not copied on every note");
+  assert.equal(inboundSince().length, before, "nothing reaches Instinct or the quote pipeline");
+  assert.deepEqual(marked.sort(), ["pl-1", "pl-2", "pl-3", "pl-4", "pl-5"], "all marked read, so each is handled once");
+  assert.ok(sent.some((m) => m.message.toRecipients[0].emailAddress.address === "mb@jeddahsicon.com" && /Not understood/.test(m.message.body.content)), "the owner's own mail still goes to the owner lane");
+  delete process.env.PRELAUNCH;
+}
+console.log("mailsort prelaunch ok");

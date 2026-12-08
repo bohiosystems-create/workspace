@@ -19,7 +19,24 @@ import { lifecycleCommand, touchClient } from "./lifecycle.js";
 import { sourcingCommand } from "./sourcing.js";
 import { attachmentText, handlePaymentProof, openBookingFor, PROOF_WORDS } from "./proof.js";
 import { handleQuoteText, isQuoteText } from "./quoteText.js";
+import { loadJson, saveJson } from "./persist.js";
 import type { AgentDef } from "./types.js";
+
+/**
+ * Before operations start (PRELAUNCH=1): anyone who writes to the quote mailbox gets one fixed thank-you note, and nothing
+ * else happens: no quote, nothing to Instinct. The mail stays in the mailbox (marked read) for the owner to see.
+ * One note per sender per 24 hours, never to robots or auto-replies, so two auto-responders cannot loop.
+ */
+export const prelaunch = () => process.env.PRELAUNCH === "1";
+export const PRELAUNCH_TEXT = "Thank you very much for getting in touch with m.b.a.p.\n\nWe will be starting operations in January 2027. From then on, feel free to get in touch with any fuel request.\n\nKind regards,\nm.b.a.p.";
+const PRELAUNCH_GAP = 24 * 3600_000;
+async function prelaunchReply(to: string, subject: string, from: string): Promise<boolean> {
+  const st = loadJson<Record<string, number>>("prelaunch-replies", {}), now = Date.now(), key = to.toLowerCase();
+  if (st[key] && now - st[key] < PRELAUNCH_GAP) { audit({ type: "prelaunch_reply_skipped", reason: "already replied today" }); return false; }
+  await sendMail({ to, from, subject: /^re:/i.test(subject) ? subject : `Re: ${subject || "your message"}`, body: PRELAUNCH_TEXT, kind: "report", ref: "prelaunch" });
+  st[key] = now; for (const k of Object.keys(st)) if (now - st[k] > 30 * PRELAUNCH_GAP) delete st[k]; saveJson("prelaunch-replies", st);
+  audit({ type: "prelaunch_reply_sent" }); return true;
+}
 
 const OPT_OUT = /^\s*(stop|unsubscribe|cancel|opt[\s-]?out|remove me)\b/i;
 const seen = new Set<string>();
@@ -93,7 +110,11 @@ async function pollMailbox(mailbox: string): Promise<number> {
       try { await sendMail({ to: addr, subject: /^re:/i.test(m.subject ?? "") ? m.subject ?? "" : `Re: ${m.subject ?? ""}`, body: r, kind: "report", ref: "owner-mail", from: mailbox }); } catch (e) { audit({ type: "owner_mail_reply_failed", error: String(e).slice(0, 120) }); }
       await markRead(m.id); handled++; continue;
     }
-        if (addr && !ROBOT.test(addr) && !AUTO.test(m.subject ?? "") && openBookingFor({ email: addr }) && (m.hasAttachments || PROOF_WORDS.test(`${m.subject ?? ""} ${stripQuoted(m.body.content)}`))) { // payment proof from a client who owes us: any format
+    if (prelaunch() && mailbox.toLowerCase() === quoteMailbox()) { // not open yet: a fixed thank-you, nothing else
+      if (addr && !ROBOT.test(addr) && !AUTO.test(m.subject ?? "")) { try { await prelaunchReply(addr, m.subject ?? "", mailbox); } catch (e) { audit({ type: "prelaunch_reply_failed", error: String(e).slice(0, 120) }); continue; } }
+      await markRead(m.id); handled++; continue;
+    }
+    if (addr && !ROBOT.test(addr) && !AUTO.test(m.subject ?? "") && openBookingFor({ email: addr }) && (m.hasAttachments || PROOF_WORDS.test(`${m.subject ?? ""} ${stripQuoted(m.body.content)}`))) { // payment proof from a client who owes us: any format
       let t = `${m.subject ?? ""}\n${stripQuoted(m.body.content)}`, names: string[] = [];
       if (m.hasAttachments) { const ar = await fetch(`https://graph.microsoft.com/v1.0/users/${box}/messages/${m.id}/attachments?$select=name,contentType,contentBytes&$top=5`, { headers: auth }); if (ar.ok) for (const a of ((await ar.json()) as { value: { name: string; contentType: string; contentBytes?: string }[] }).value) { names.push(a.name); t += `\n[${a.name}] ` + ((a.contentBytes ? await attachmentText(a.name, a.contentType, Buffer.from(a.contentBytes, "base64")) : null) ?? "(could not be read automatically)"); } }
       await handlePaymentProof({ text: t, sender: addr, source: "email", filename: names.join(", ") || undefined }); await fetch(`https://graph.microsoft.com/v1.0/users/${box}/messages/${m.id}`, { method: "PATCH", headers: { ...auth, "content-type": "application/json" }, body: JSON.stringify({ isRead: true }) }); handled++; continue;
