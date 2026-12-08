@@ -436,3 +436,6 @@ export async function notifyAfter(q0: Quote, now = new Date()): Promise<string> 
   await notifyOwner(q, now); return "waiting for the owner";
 }
 export { saveSettings };
+
+/** The quotation PDF, as attached to a quote m.b.a.p. emails itself. */
+export const quotePdfFor = (q: Quote, now = new Date()) => quotePdf(pdfInput(q, now));

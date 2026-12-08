@@ -48,6 +48,8 @@ Plain HTTPS REST with JSON, one API key (`INSTINCT_API_KEY`, 24+ characters, `Au
 - `GET /api/v1/quotes?since=<ISO>` lists new or changed quotes with a status (`needs_info`, `preparing`, `sent`, `declined`, `expired`, `confirmed`). Nothing about cost, floor, margin or suppliers is ever returned. The price appears only after you approved the quote.
 - `GET /api/v1/messages?since=<ISO>` lists the texts Instinct should send to the client (quotes, requests for flight details, updates). A backup copy goes by email to `INSTINCT_MAILBOX`.
 - `POST /api/v1/events` with `type`: `request_quote` (contact, airport, litres or usGallons, upliftDate, `externalRef` so a retry is not a second quote), `reply` (text, optional `askUsdPerL`), `accept` (quoteId, flight details) or `new_quote` (quoteId, changed date or quantity).
+- `POST /api/v1/messages/{id}/send`: m.b.a.p. sends that queued message itself, word for word and once, from rfq@mbapenergy.com through Microsoft 365 (a quotation goes with its PDF; you are copied). Instinct cannot change the text or the recipient.
+- `POST /api/v1/events` with `type: "client_message"` (quoteId or inboundId, text): a short note to that client from rfq@, with the bank-details warning added. Refused if it contains a price or amount, bank or payment details, a link, or a web or email address. At most 10 per client per day.
 
 m.b.a.p. still prices, checks and waits for your approval; Instinct only talks to the client. Tested against mocks only.
 

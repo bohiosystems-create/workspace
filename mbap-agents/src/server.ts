@@ -21,6 +21,7 @@ import { awaitingPrices } from "./core/procurement.js";
 import * as LG from "./core/logistics.js";
 import { apiEnabled, authOk } from "./core/instinctRelay.js";
 import { quotesSince, messagesApi, inboundApi, handleEvent } from "./core/instinctApi.js";
+import { sendQueued } from "./core/instinctSend.js";
 import { apiLockedOut, noteApiFail, noteApiUse, clearApiFails, decideAccept, pendingAccepts } from "./core/instinctGuard.js";
 import { getAirport } from "./data/airports.js";
 import { llmConfigured, provider } from "./core/models.js";
@@ -135,6 +136,7 @@ createServer(async (req, res) => {
       noteApiUse(ip, req.method ?? "GET", path);
       const since = url.searchParams.get("since") || undefined; if (since && Number.isNaN(Date.parse(since))) return json(res, 400, { error: "since must be an ISO timestamp" });
       if (req.method === "GET" && path === "/api/v1/quotes") return json(res, 200, quotesSince(since)); if (req.method === "GET" && path === "/api/v1/messages") return json(res, 200, messagesApi(since)); if (req.method === "GET" && path === "/api/v1/inbound") return json(res, 200, inboundApi(since));
+      { const sm = /^\/api\/v1\/messages\/(M-\d{5})\/send$/.exec(path); if (req.method === "POST" && sm) { const r = await sendQueued(sm[1]); return json(res, r.status, r.body); } }
       if (req.method === "POST" && path === "/api/v1/events") { let b: unknown; try { b = JSON.parse((await readBody(req, 100_000)).toString() || "{}"); } catch { return json(res, 400, { error: "invalid JSON" }); } const r = await handleEvent(b); return json(res, r.status, r.body); }
       return json(res, 404, { error: "unknown endpoint" });
     }

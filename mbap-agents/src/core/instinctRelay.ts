@@ -9,7 +9,7 @@ import { scrubOutbound } from "./supplierSecrecy.js";
  * (the approved quotation, requests for missing details, logistics updates) is queued here and read by Instinct through GET /api/v1/messages,
  * and, as a backup, emailed to INSTINCT_MAILBOX. Prices, approvals and releases stay with MBAP's code and with the owner.
  */
-export interface RelayMsg { id: string; ts: string; kind: "quote" | "info" | "update"; quoteId?: string; jobId?: string; to: { name?: string; company?: string; email?: string; phone?: string }; subject: string; body: string }
+export interface RelayMsg { id: string; ts: string; kind: "quote" | "info" | "update"; quoteId?: string; jobId?: string; to: { name?: string; company?: string; email?: string; phone?: string }; subject: string; body: string; sent?: { at: string; mailId: string } }
 /** What a client sent us that Instinct (the sales agent) must read and answer: a request, a reply, a question. */
 export interface InboundMsg { id: string; ts: string; channel: "email" | "whatsapp" | "sms" | "web" | "phone"; from: string; subject?: string; text: string; openQuotes: string[] }
 interface Store { seq: number; messages: RelayMsg[]; refs: Record<string, string>; inbound?: InboundMsg[]; iseq?: number }
@@ -47,3 +47,5 @@ export const inboundSince = (since?: string, limit = 200) => (st().inbound ?? []
 export const messagesSince = (since?: string, limit = 200) => st().messages.filter((m) => !since || m.ts > since).slice(0, limit);
 export const refFor = (ref: string) => st().refs[ref];
 export function setRef(ref: string, quoteId: string) { const s = st(); s.refs[ref] = quoteId; save(s); }
+export const relayMsg = (id: string) => st().messages.find((m) => m.id === id);
+export function markRelaySent(id: string, mailId: string, now = new Date()) { const s = st(), m = s.messages.find((x) => x.id === id); if (!m) return; m.sent = { at: now.toISOString(), mailId }; save(s); }

@@ -8,6 +8,7 @@ import * as L from "./logistics.js";
 import { messagesSince, inboundSince, refFor, setRef, relayToClient } from "./instinctRelay.js";
 import { extractRequest, compareWithRequest } from "./extract.js";
 import { holdAccept, pendingAccept, noteApiEvent } from "./instinctGuard.js";
+import { clientMessage } from "./instinctSend.js";
 
 /**
  * The API Instinct uses when it is the sales agent: plain HTTPS and JSON, one bearer key, polling.
@@ -57,7 +58,8 @@ export async function handleEvent(b: any, now = new Date()): Promise<R> {
     if (text) { Q.attachRequest(r.quote.id, text, now); await checkClientWords(r.quote.id, text, now); }
     const how = await Q.notifyAfter(r.quote, now); const q = Q.getQuote(r.quote.id)!; noteApiEvent(`request_quote -> ${q.id}: ${q.airport ?? "?"}, ${q.litres?.toLocaleString("en-US") ?? "?"} L, for ${q.contact.email ?? q.contact.phone} (${view(q, now).status})`, now); return { status: 200, body: { quoteId: q.id, status: view(q, now).status, missing: q.missing, note: how } };
   }
-  const q0 = Q.getQuote(str(b?.quoteId, 20) ?? ""); if (!type || !["reply", "accept", "new_quote"].includes(type)) return bad("type must be request_quote, reply, accept or new_quote"); if (!q0) return bad("unknown quoteId");
+  if (type === "client_message") return clientMessage(b, now);
+  const q0 = Q.getQuote(str(b?.quoteId, 20) ?? ""); if (!type || !["reply", "accept", "new_quote"].includes(type)) return bad("type must be request_quote, reply, accept, new_quote or client_message"); if (!q0) return bad("unknown quoteId");
   if (type === "reply") {
     const ask = b.askUsdPerL !== undefined ? Number(b.askUsdPerL) : undefined, text = str(b.text, 1500);
     if (ask !== undefined) { const r = Q.negotiate(q0.id, ask, origin(q0), now); if (!r.ok) return bad(r.error); const q = Q.getQuote(r.quoteId)!; await Q.notifyAfter(q, now); noteApiEvent(`reply on ${q0.id}: client asks USD ${ask}/L -> ${r.decision} (${q.id})`, now); return { status: 200, body: { quoteId: q.id, decision: r.decision, message: r.message, status: view(q, now).status } }; }
