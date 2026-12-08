@@ -11,12 +11,11 @@ import { ownerMailbox } from "./outreach.js";
 const ours = () => [ownerMailbox(), ...(process.env.REPORT_TO ?? "").split(","), process.env.QUOTE_MAILBOX, process.env.MAIL_SENDER, process.env.INSTINCT_MAILBOX, "rfq@mbapenergy.com"].map((x) => x?.split("@")[1]?.toLowerCase()).filter(Boolean) as string[];
 const PUBLIC = /^(gmail|googlemail|yahoo|ymail|hotmail|outlook|live|msn|icloud|me|aol|proton|protonmail|pm|gmx|mail|yandex|zoho)\.[a-z.]+$/i;
 const domainOf = (a: string) => a.trim().toLowerCase().split("@")[1] ?? "";
-/** Domains we already deal with: ours, suppliers', refuellers' and depots', clients' who were quoted. */
+/** Domains someone would imitate to steal money: ours, the owner's, suppliers', refuellers' and depots'. */
 export function knownDomains(): Set<string> {
   const out = new Set(ours());
-  const p = loadJson<any>("procurement", {}), l = loadJson<any>("logistics", {}), q = loadJson<any>("quotes", {});
+  const p = loadJson<any>("procurement", {}), l = loadJson<any>("logistics", {}); // not clients' domains: two real clients can have similar names
   for (const x of [...(p.suppliers ?? []), ...(l.parties ?? [])]) { const d = domainOf(x.email ?? ""); if (d) out.add(d); }
-  for (const x of q.quotes ?? []) { const d = domainOf(x.contact?.email ?? ""); if (d) out.add(d); }
   return new Set([...out].filter((d) => !PUBLIC.test(d)));
 }
 function lev(a: string, b: string): number { const m = a.length, n = b.length; if (Math.abs(m - n) > 2) return 9; let prev = Array.from({ length: n + 1 }, (_, j) => j); for (let i = 1; i <= m; i++) { const cur = [i]; for (let j = 1; j <= n; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); prev = cur; } return prev[n]; }

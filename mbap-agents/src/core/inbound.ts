@@ -110,11 +110,13 @@ export const OWNER_MAIL_HELP = "Not understood, so nothing was done and nothing 
 export async function ownerMailReply(addr: string, subject: string, body: string, run: typeof runAgent = runAgent): Promise<string> {
   const strict = (await acceptEmail(subject, body)) ?? (await emailApproval(addr, subject, body));
   if (strict !== null && !/: not changed\./.test(strict)) return strict;
-  const text = body.trim(); if (!text) return OWNER_MAIL_HELP;
+  // only the owner's own words reach the owner desk: a forwarded or quoted email is someone else's text and could carry instructions
+  const parts = body.split(/\n\s*(?:-{2,}\s*Forwarded message\s*-{2,}|Begin forwarded message:|-{2,}\s*Original Message\s*-{2,}|From:\s.+\n(?:Sent|Date|To):)/i), own = parts[0].split("\n").filter((l) => !/^\s*>/.test(l)).join("\n").trim();
+  const text = own.slice(0, 4000), cut = parts.length > 1 || own.length < body.trim().length; if (!text) return OWNER_MAIL_HELP;
   if (!getSettings().agents[agents[0].id]?.enabled) return "The owner desk is switched off in tellus Settings, so I could not read this email in plain language and nothing was done. Turn the owner desk on, or reply with the exact code (for example \"decline CODE reason\").";
   try {
     const session = getSession(`mail-owner:${addr.toLowerCase()}`, { kind: "internal" });
-    const out = await run(agents[0], session, `[The owner wrote this by email. Subject: "${subject.slice(0, 200)}". Treat it exactly like a message from him in tellus: work out what he wants and do it with your tools, then answer briefly, saying what you did.]\n\n${text.slice(0, 8000)}`);
+    const out = await run(agents[0], session, `[The owner wrote this by email. Subject: "${subject.slice(0, 200)}". Treat it exactly like a message from him in tellus: work out what he wants and do it with your tools, then answer briefly, saying what you did.${cut ? " He also forwarded or quoted another email: it was removed and you cannot see it. If he asks about it, tell him to paste the part he means into tellus." : ""}]\n\n${text}`);
     return out.text.trim() || "(no reply)";
   } catch (e) { audit({ type: "owner_mail_agent_failed", error: String(e).slice(0, 120) }); return "I could not process this email just now, so nothing was done. Please try again in a few minutes, or use tellus."; }
 }
@@ -133,14 +135,15 @@ async function pollMailbox(mailbox: string): Promise<number> {
   if (!res.ok) throw new Error(`inbox read failed (${res.status})`);
   const { value } = (await res.json()) as { value: { id: string; subject: string; hasAttachments?: boolean; from?: { emailAddress: { address: string } }; body: { content: string } }[] };
   let handled = 0;
+  const headersOf = async (id: string) => { try { const hr = await fetch(`https://graph.microsoft.com/v1.0/users/${box}/messages/${id}?$select=internetMessageHeaders`, { headers: auth }); if (hr.ok) return ((await hr.json()) as { internetMessageHeaders?: { name: string; value: string }[] }).internetMessageHeaders ?? []; } catch { /* no headers: not confirmed */ } return []; };
   const markRead = (id: string) => fetch(`https://graph.microsoft.com/v1.0/users/${box}/messages/${id}`, { method: "PATCH", headers: { ...auth, "content-type": "application/json" }, body: JSON.stringify({ isRead: true }) });
   for (const m of value) {
     const addr = m.from?.emailAddress.address?.toLowerCase() ?? "", who = senderKind(addr);
     if (who === "self") { audit({ type: "mail_from_self_ignored", mailbox }); await markRead(m.id); handled++; continue; } // our own mail read back: never a client
     if (who === "owner") { // the owner: approve / decline with the code, or a "not understood" reply. Never Instinct, never a quote request.
       if (dedupe("em:" + m.id)) continue;
-      let hd: { name: string; value: string }[] = []; try { const hr = await fetch(`https://graph.microsoft.com/v1.0/users/${box}/messages/${m.id}?$select=internetMessageHeaders`, { headers: auth }); if (hr.ok) hd = ((await hr.json()) as { internetMessageHeaders?: { name: string; value: string }[] }).internetMessageHeaders ?? []; } catch { /* no headers: not confirmed */ }
-      const g = ownerMailGenuine(hd); audit({ type: "owner_mail_auth", ok: g.ok, how: g.how, mailbox });
+      if (AUTO.test(m.subject ?? "")) { audit({ type: "owner_auto_reply_ignored", mailbox }); await markRead(m.id); handled++; continue; } // his out-of-office: never answered, so no mail loop
+      const g = ownerMailGenuine(await headersOf(m.id)); audit({ type: "owner_mail_auth", ok: g.ok, how: g.how, mailbox });
       const r = g.ok ? await ownerMailReply(addr, m.subject ?? "", stripQuoted(m.body.content)) : OWNER_MAIL_UNVERIFIED;
       audit({ type: !g.ok ? "owner_mail_unverified" : r === OWNER_MAIL_HELP ? "owner_mail_not_understood" : "owner_mail_command", mailbox });
       try { await sendMail({ to: addr, subject: /^re:/i.test(m.subject ?? "") ? m.subject ?? "" : `Re: ${m.subject ?? ""}`, body: r, kind: "report", ref: "owner-mail", from: mailbox }); } catch (e) { audit({ type: "owner_mail_reply_failed", error: String(e).slice(0, 120) }); }
@@ -154,7 +157,9 @@ async function pollMailbox(mailbox: string): Promise<number> {
       }
       const sup = supplierByEmail(addr);
       if (sup) { // a supplier we know: its prices are read by the server, never by Instinct (supplier names stay with the owner)
-        if (!dedupe("em:" + m.id)) { try { await handleSupplierMail(sup, m.subject ?? "", stripQuoted(m.body.content)); } catch (e) { audit({ type: "supplier_mail_failed", error: String(e).slice(0, 120) }); } }
+        if (!dedupe("em:" + m.id)) { const g = ownerMailGenuine(await headersOf(m.id)); // the same Microsoft verdict as for the owner: a forged From line cannot set our prices
+          if (!g.ok) { audit({ type: "supplier_mail_unverified", supplier: sup.id, how: g.how }); await tellOwner(`Supplier mail NOT verified: ${sup.name}`, `An email carrying ${sup.name}'s address (${addr}) failed Microsoft's sender check (${g.how}). Nothing in it was recorded. If ${sup.name} really sent prices, enter them yourself after checking with them by phone.\n\nSubject: ${(m.subject ?? "").slice(0, 200)}`, `supunv:${m.id}`).catch(() => undefined); }
+          else { try { await handleSupplierMail(sup, m.subject ?? "", stripQuoted(m.body.content)); } catch (e) { audit({ type: "supplier_mail_failed", error: String(e).slice(0, 120) }); } } }
         await markRead(m.id); handled++; continue;
       }
       const t = `${m.subject ?? ""}\n${stripQuoted(m.body.content)}`, signs = brokerSigns(t);

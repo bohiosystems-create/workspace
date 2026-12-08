@@ -64,6 +64,8 @@ export function priceFor(icao: string, now = new Date()): Row | null {
   return sh.date === day(now) ? r : { ...r, stale: true, note: `last sheet is from ${sh.date}` };
 }
 export const currentSheet = () => st().current;
+/** Scheduler: a fresh sheet once a day, so quotes never run on yesterday's sheet just because nobody pressed Recalculate. */
+export async function dailySheetIfDue(now = new Date()): Promise<void> { if (st().current?.date !== day(now)) computeDailyPrices(now); }
 /** Owner only: pin a sell price and/or floor for an airport for today. Never to or below cost. */
 export function overrideRow(icao: string, o: { sell?: number; floor?: number; note?: string }, actor: Session["actor"]["kind"], now = new Date()): string {
   if (actor !== "internal") return "REFUSED: only the owner can override the daily prices.";

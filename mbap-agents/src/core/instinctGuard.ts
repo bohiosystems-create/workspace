@@ -44,7 +44,7 @@ export function noteApiUse(ip: string, method: string, path: string, now = new D
 export function noteApiEvent(line: string, now = new Date()) { const hm = new Date(now.getTime() + 4 * 3_600_000).toISOString().slice(11, 16); bump(now, (d) => { d.events.push(`${hm} ${line.slice(0, 300)}`); }); }
 
 export function dailyReport(day: string): string | null {
-  const d = load().days[day], out = messagesSince(`${day}T00:00:00+04:00`).filter((m) => dubaiDay(new Date(m.ts)) === day);
+  const d = load().days[day], out = messagesSince(new Date(Date.parse(`${day}T00:00:00+04:00`)).toISOString(), 100_000).filter((m) => dubaiDay(new Date(m.ts)) === day);
   if (!d && !out.length) return null;
   const x = d ?? { reads: {}, ips: {}, events: [], badKeys: 0, blocked: [] }, reads = Object.entries(x.reads).map(([p, n]) => `${p.replace("/api/v1/", "")} ${n}`).join(", ") || "none";
   const ips = Object.entries(x.ips).sort((a, b) => b[1] - a[1]).map(([ip, n]) => `${ip} (${n})`).join(", ") || "none";

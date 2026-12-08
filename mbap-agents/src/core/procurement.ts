@@ -249,13 +249,13 @@ async function deliver(m: Msg, s: Store, now: Date) {
   if (m.kind === "acceptance") { const t = s.tasks.find((x) => x.kind === "award" && x.status === "approved" && x.supplierId === m.supplierId && x.quoteId === m.quoteId); if (t) t.used = true; }
   const n = s.negotiations.find((x) => x.id === m.negotiationId); if (n) { n.rounds.push({ ts: now.toISOString(), direction: "out", summary: `${m.kind}: ${m.subject}`.slice(0, 200) }); if (n.status !== "agreed") n.status = "awaiting_supplier"; }
 }
-export async function submitSupplierMessage(a: { supplierId: string; kind: MsgKind; subject: string; body: string; item?: Item; negotiationId?: string; quoteId?: string }, actor: Session["actor"]["kind"], now = new Date()): Promise<string> {
+export async function submitSupplierMessage(a: { supplierId: string; kind: MsgKind; subject: string; body: string; item?: Item; negotiationId?: string; quoteId?: string; /** code-written reminder the owner switched on (late-price chase): goes without a second approval */ ownerSwitchedOn?: boolean }, actor: Session["actor"]["kind"], now = new Date()): Promise<string> {
   const bad = checkMessage(a, actor, now); if (bad) return `REFUSED: ${bad}.`;
   const s = st(), sup = s.suppliers.find((x) => x.id === a.supplierId)!;
   let neg = a.negotiationId; if (!neg && a.item && a.kind !== "acceptance") { const n = s.negotiations.find((x) => x.supplierId === a.supplierId && x.item === a.item && !["agreed", "closed_no_deal"].includes(x.status)); if (n) neg = n.id; else { const r = openNegotiation({ supplierId: a.supplierId, item: a.item }, now); if (r.ok) { neg = r.id; } } }
   const s2 = st(), m: Msg = { id: nid(s2, "M"), supplierId: a.supplierId, to: sup.email!, kind: a.kind, subject: a.subject.trim(), body: a.body.trim(), item: a.item, negotiationId: neg, quoteId: a.quoteId, created: day(now), status: "pending" };
   s2.messages.push(m);
-  if (getSettings().procurement.autoSend || (a.kind === "price_update" && getSettings().pricing.requestAutoSend)) { await deliver(m, s2, now); save(s2); audit({ type: "supplier_message_sent", id: m.id, supplierId: m.supplierId, kind: m.kind }); return `Sent ${m.kind} ${m.id} to ${sup.name}.`; }
+  if (getSettings().procurement.autoSend || (a.kind === "price_update" && getSettings().pricing.requestAutoSend) || (a.ownerSwitchedOn === true && actor === "system")) { await deliver(m, s2, now); save(s2); audit({ type: "supplier_message_sent", id: m.id, supplierId: m.supplierId, kind: m.kind }); return `Sent ${m.kind} ${m.id} to ${sup.name}.`; }
   save(s2); audit({ type: "supplier_message_queued", id: m.id, supplierId: m.supplierId, kind: m.kind });
   return `Draft ${m.id} (${m.kind} to ${sup.name}) saved for the owner's approval in the Procurement tab. It has NOT been sent.`;
 }

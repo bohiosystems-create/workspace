@@ -212,12 +212,14 @@ export function reviewQuote(id: string, verdict: "ok" | "issues", issues: string
 }
 type Reviewer = (q: Quote) => Promise<void>; let reviewer: Reviewer | null = null; export const registerReviewer = (fn: Reviewer | null) => { reviewer = fn; };
 /** The owner is warned before a promised time passes (once), and once more if it does. */
+const CHASE_MAX = 8;
 export async function slaNudges(now = new Date()): Promise<string[]> {
   const s = st(), out: string[] = []; if (chasesPaused(now)) return out;
   for (const q of s.quotes.filter((x) => x.status === "pending_owner" && x.dueBy && !isTestQuote(x))) { // a TEST quote is never chased or called about
     { const t0 = Date.parse(q.dueBy!) - cfg().slaMinutes * 60_000; if (!q.called && now.getTime() - t0 >= cfg().callAfterMinutes * 60_000) { q.called = true; save(s); try { await callOwner(`m.b.a.p. here. Quotation ${q.id.replace("-", " ")} is waiting for your decision. Please check WhatsApp.`); audit({ type: "owner_called", id: q.id }); } catch (e) { audit({ type: "owner_call_failed", id: q.id, error: String(e).slice(0, 100) }); } } }
-    // the owner is chased every nudgeMinutes from nudgeMinutes after the request, until he decides
-    const every = Math.max(1, cfg().nudgeMinutes) * 60_000, start = Date.parse(q.dueBy!) - cfg().slaMinutes * 60_000, due = Math.floor((now.getTime() - start) / every), left = (Date.parse(q.dueBy!) - now.getTime()) / 60_000;
+    // the owner is chased 3 times, every nudgeMinutes, then once an hour, 8 reminders at most: never a flood
+    const every = Math.max(1, cfg().nudgeMinutes) * 60_000, start = Date.parse(q.dueBy!) - cfg().slaMinutes * 60_000, el = now.getTime() - start, left = (Date.parse(q.dueBy!) - now.getTime()) / 60_000;
+    const due = Math.min(CHASE_MAX, el < 3 * every ? Math.floor(el / every) : 3 + Math.floor((el - 3 * every) / 3_600_000));
     if (due < 1 || due <= (q.chases ?? 0)) continue; q.chases = due; out.push(`${q.id}: ${left > 0 ? `due to the customer in ${Math.max(1, Math.round(left))} minutes` : `${Math.max(1, Math.round(-left))} minutes past the time we promised`}. Approve or decline.`);
   }
   if (out.length) { save(s); const n = (process.env.OWNER_WHATSAPP ?? "").split(",").map((v) => v.trim()).filter(Boolean)[0], to = ownerMailbox(); for (const t of out) { if (n && waConfigured()) await sendWhatsAppText(n, `${t}\nReply "approve ${t.slice(0, 6)}" or "decline ${t.slice(0, 6)}".`).catch(() => undefined); if (to) await sendMail({ to, subject: `Quote deadline: ${t.slice(0, 6)}`, body: t, kind: "report", ref: t.slice(0, 6) }).catch(() => undefined); } audit({ type: "quote_sla_nudge", n: out.length }); }

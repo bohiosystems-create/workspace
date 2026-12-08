@@ -29,7 +29,7 @@ await P.recordQuote({ supplierId: M.id, item: "fuel", airport: "HKJK", value: 0.
 const st = C.supplierStatusList(T0); const a = st.find((x) => x.id === A.id)!, m = st.find((x) => x.id === M.id)!;
 assert.equal(a.lateSince, "2026-12-13", "daily supplier with no price: late since yesterday"); assert.equal(m.lateSince, undefined, "monthly supplier sent on the 1st: not late"); assert.equal(m.schedule, "monthly on day 1");
 assert.deepEqual(await C.chaseLatePrices(T0), [], "chasing is off until the owner switches it on");
-getSettings().pricing.chaseLate = true; getSettings().procurement.autoSend = true;
+getSettings().pricing.chaseLate = true; assert.equal(getSettings().procurement.autoSend, false, "the chase goes even though other supplier mail waits for approval");
 assert.deepEqual(await C.chaseLatePrices(new Date("2026-12-14T02:00:00Z")), [], "not before 08:00 Dubai");
 const n0 = outbox().length; const ch = await C.chaseLatePrices(T0); assert.equal(ch.length, 1, "only the late, cleared supplier: never the prospect"); assert.match(ch[0], /Kilimanjaro Fuels: prices due 2026-12-13/);
 const sent = outbox().slice(n0); assert.ok(sent.some((x) => x.to === "prices@kilifuels.example" && /2026-12-13/.test(x.subject))); assert.ok(sent.every((x) => x.to !== "x@prospect.example"));

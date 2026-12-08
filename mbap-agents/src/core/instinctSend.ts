@@ -3,7 +3,7 @@ import { sendMail } from "./mail.js";
 import { mailboxOf } from "./mailboxes.js";
 import { isSuppressed } from "./outreach.js";
 import { loadJson, saveJson } from "./persist.js";
-import { relayMsg, markRelaySent, inboundSince } from "./instinctRelay.js";
+import { relayMsg, markRelaySent, inboundById } from "./instinctRelay.js";
 import { noteApiEvent } from "./instinctGuard.js";
 import { tellOwner } from "./ownerNotify.js";
 import * as Q from "./quoting.js";
@@ -46,7 +46,7 @@ export function clientTextProblem(t: string): string | null {
 const DAY_CAP = 10, TOTAL_CAP = 30;
 export async function clientMessage(b: any, now = new Date()): Promise<R> {
   const text = typeof b?.text === "string" ? b.text.trim() : ""; if (!text || text.length > 2000) return { status: 400, body: { error: "text is required, at most 2000 characters" } };
-  const q = typeof b?.quoteId === "string" ? Q.getQuote(b.quoteId.trim().toUpperCase()) : undefined, inb = typeof b?.inboundId === "string" ? inboundSince().find((m) => m.id === b.inboundId.trim()) : undefined;
+  const q = typeof b?.quoteId === "string" ? Q.getQuote(b.quoteId.trim().toUpperCase()) : undefined, inb = typeof b?.inboundId === "string" ? inboundById(b.inboundId.trim()) : undefined;
   const to = (q?.contact.email ?? (inb?.channel === "email" || inb?.channel === "web" ? inb.from : undefined))?.toLowerCase();
   if (!q && !inb) return { status: 400, body: { error: "quoteId or inboundId is required: a note only goes to a client who wrote to us" } };
   if (!to || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(to)) return { status: 400, body: { error: "this client has no email address" } };

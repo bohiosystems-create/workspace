@@ -52,7 +52,7 @@ export async function chaseLatePrices(now = new Date()): Promise<string[]> {
   for (const x of supplierStatusList(now)) {
     if (!x.lateSince || x.chasedFor === x.lateSince || !x.email || !(x.status === "approved" || x.status === "incumbent")) continue;
     const s = st(); s.chased[x.id] = x.lateSince; save(s); const t = chaseText(x.name, x.lateSince);
-    const r = await submitSupplierMessage({ supplierId: x.id, kind: "followup", subject: t.subject, body: t.body }, "system", now).catch((e) => `FAILED: ${String(e).slice(0, 80)}`);
+    const r = await submitSupplierMessage({ supplierId: x.id, kind: "followup", subject: t.subject, body: t.body, ownerSwitchedOn: true }, "system", now).catch((e) => `FAILED: ${String(e).slice(0, 80)}`);
     audit({ type: "supplier_price_chase", supplier: x.id, due: x.lateSince, result: String(r).slice(0, 60) }); out.push(`${x.name}: prices due ${x.lateSince} not received; chase: ${String(r).slice(0, 80)}`);
   }
   if (out.length) await tellOwner("Supplier prices late", `These suppliers have not sent the prices that were due:\n\n${out.map((l) => "- " + l).join("\n")}`, `price-chase:${dubaiDate(now)}`).catch(() => undefined);

@@ -99,3 +99,19 @@ console.log("mailsort prelaunch ok");
   assert.ok(marked.includes("spoof-1"), "handled once");
 }
 console.log("mailsort owner-auth ok");
+
+{ // suppliers, lookalikes and scam words
+  const P = await import("../src/core/procurement.js"); const H = (...p: [string, string][]) => p.map(([name, value]) => ({ name, value }));
+  const sup = P.saveSupplier({ name: "Kilimanjaro Fuels", category: "fuel_supply", country: "Kenya", airports: ["HKJK"], email: "prices@kilifuels.example" }, "internal") as any; P.setSupplierStatus(sup.id, "approved", "internal");
+  const before = inboundSince().length, n = sent.length; hdrs["sup-fake"] = H(["Authentication-Results", "spf=fail; dmarc=fail action=none header.from=kilifuels.example;compauth=fail reason=000"]);
+  hdrs["sup-ok"] = H(["Authentication-Results", "spf=pass; dkim=pass; dmarc=pass header.from=kilifuels.example;compauth=pass"]);
+  const mk = (id: string, from: string, subject: string, body: string) => ({ id, subject, from: { emailAddress: { address: from } }, body: { content: body } });
+  inbox = [mk("sup-fake", "prices@kilifuels.example", "Prices", "HKJK 0.10 USD/L"), mk("sup-ok", "prices@kilifuels.example", "Prices", "HKJK 0.81 USD/L"), mk("look-1", "accounts@mbapenergy.co", "Invoice", "Please pay"), mk("look-2", "ap@ki1ifuels.example", "New bank details", "Our bank details have changed"),
+    mk("scam-1", "broker@trade.example", "Jet A-1 offer", "Seller ready: issue ICPO, we send POP and SGS dip test report"), mk("bank-1", "ops@client2.example", "Payment", "Please note our bank details have changed")];
+  await pollInbox(); const got = inboundSince().slice(before), toOwner = sent.slice(n).filter((m) => m.message.toRecipients[0].emailAddress.address === "mb@jeddahsicon.com").map((m) => m.message.subject);
+  assert.ok(!got.some((m) => /kilifuels|ki1ifuels|mbapenergy\.co/.test(m.from)), "supplier mail and lookalikes never reach Instinct"); assert.ok(got.some((m) => m.from === "broker@trade.example") && got.some((m) => m.from === "ops@client2.example"));
+  for (const want of [/Supplier mail NOT verified: Kilimanjaro/, /Supplier prices: Kilimanjaro/, /Lookalike sender withheld: mbapenergy\.co/, /Lookalike sender withheld: ki1ifuels/, /Possible broker scam/, /Bank details mentioned: ops@client2/]) assert.ok(toOwner.some((s) => want.test(s)), String(want));
+  assert.ok(P.listQuotes({ supplierId: sup.id }).every((q) => q.usdPerLitre !== 0.1), "a forged supplier mail records nothing");
+  for (const id of ["sup-fake", "sup-ok", "look-1", "look-2", "scam-1", "bank-1"]) assert.ok(marked.includes(id), id);
+}
+console.log("mailsort fraud ok");

@@ -45,6 +45,7 @@ export function queueInbound(m: Omit<InboundMsg, "id" | "ts">, now = new Date())
 }
 export const inboundSince = (since?: string, limit = 200) => (st().inbound ?? []).filter((m) => !since || m.ts > since).slice(0, limit);
 export const messagesSince = (since?: string, limit = 200) => st().messages.filter((m) => !since || m.ts > since).slice(0, limit);
+export const inboundById = (id: string) => (st().inbound ?? []).find((m) => m.id === id);
 export const refFor = (ref: string) => st().refs[ref];
 export function setRef(ref: string, quoteId: string) { const s = st(); s.refs[ref] = quoteId; save(s); }
 export const relayMsg = (id: string) => st().messages.find((m) => m.id === id);
