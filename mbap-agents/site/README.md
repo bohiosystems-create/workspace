@@ -4,7 +4,7 @@ MBAP Systems Consulting – FZCO, Dubai. Contract jet-fuel supply for underserve
 Plain HTML/CSS/JS, no build step. Open `index.html`, or serve the folder (`python3 -m http.server`).
 
 ## Structure
-- `index.html` – home (header, flyover plane, hero, About, How it works, Geographies, Team, posters, Contact, footer)
+- `index.html` – home (header, flyover plane, hero, About, How it works, Geographies, posters, Contact, footer)
 - `quote.html` – request-a-quote form (own page; linked from the header's "Request a quote" button)
 - `assets/css/style.css` – all styles (shared by both pages)
 - `assets/fonts/` – `mbap-pixel-italic.woff2` (headings, "MBAP Pixel"), `mbap-button.woff2` (buttons/labels, "MBAP Button"). Body text uses EB Garamond italic from Google Fonts; form inputs use Verdana.
