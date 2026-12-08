@@ -48,7 +48,7 @@ export async function handleSupplierMail(sup: Supplier, subject: string, body: s
     if (!/^[A-Z]{4}$/.test(icao) || (sup.airports.length && !sup.airports.includes(icao))) { lines.push(`skipped ${raw}: airport ${icao || "?"} is not one ${sup.name} serves on file`); continue; }
     const value = Number(raw.replace(/,/g, "")); const unit = ["USD/L", "USD/gal", "USD/bbl", "USD/MT"].includes(p?.unit) ? p.unit : "USD/L";
     const validUntil = /^\d{4}-\d{2}-\d{2}$/.test(String(p?.validUntil ?? "")) ? p.validUntil : undefined;
-    const r = await recordQuote({ supplierId: sup.id, item, airport: icao, value, unit, receivedDate: dubaiDate(now), validUntil, source: "email", needsApproval: true, evidence: lineOf(raw) }, "system", now);
+    const r = await recordQuote({ supplierId: sup.id, item, airport: icao, value, unit, receivedDate: now.toISOString().slice(0, 10) /* UTC, same as recordQuote */, validUntil, source: "email", needsApproval: true, evidence: lineOf(raw) }, "system", now);
     lines.push(r.ok ? `${icao} ${item}: ${r.usdPerLitre} USD/L waiting for your approval${r.vsCurrent ? ` (${r.vsCurrent.pct > 0 ? "+" : ""}${r.vsCurrent.pct}% vs the price used now)` : ""}` : `${icao} ${item} ${raw}: not recorded (${r.error})`);
   }
   if (read?.noChange && !lines.length) lines.push("says prices are unchanged: nothing new recorded; check the price sheet if the old prices have expired");

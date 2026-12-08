@@ -82,3 +82,10 @@ assert.ok(F.releaseWords("Attached the fuel release for 5Y-ABC")); assert.ok(!F.
   assert.match(rr, /sourcing reply/); const off = SO.pendingOffers().find((o) => o.email === "sales@kinfuel.example")!; assert.equal(off.priceUsdPerL, 1.02); assert.equal(off.validUntil, "2026-12-30");
 }
 console.log("fraud ok");
+{ // a price emailed between 00:00 and 04:00 Dubai (still the previous day in UTC) is recorded, dated in UTC
+  const late = new Date("2026-12-21T22:30:00Z"); // 02:30 on the 22nd in Dubai
+  const r = await SI.handleSupplierMail(SI.supplierByEmail("prices@kilifuels.example")!, "Night prices", "HKJK 0.8333 USD/L valid until 2026-12-31", reader({ prices: [{ airport: "HKJK", value: "0.8333", unit: "USD/L", validUntil: "2026-12-31" }] }), late);
+  assert.doesNotMatch(r, /future/); assert.match(r, /0.8333 USD\/L waiting for your approval/);
+  assert.equal(P.pendingPrices().find((q) => q.usdPerLitre === 0.8333)?.receivedDate, "2026-12-21", "received date is the UTC date");
+}
+console.log("midnight supplier price ok");
