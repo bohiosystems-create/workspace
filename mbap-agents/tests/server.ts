@@ -90,6 +90,9 @@ assert.equal((await fetch(base + "/webhooks/whatsapp", { method: "POST", headers
     assert.equal((await v1("/api/v1/reports", { title: "x" })).status, 400); const rl = await (await call("/api/reports")).json() as any; assert.equal(rl.reports[0].id, rid); assert.equal("body" in rl.reports[0], false);
     { const sp = await (await call("/api/suppliers/prices")).json() as any; assert.ok(Array.isArray(sp.suppliers)); assert.equal(sp.chaseLate, false);
       assert.equal((await call("/api/suppliers/cadence", { id: "SUP-9999", every: "daily" })).status, 400, "unknown supplier");
+      { const sv = await (await call("/api/suppliers/save", { name: "Test Fuel", country: "Kenya", airports: "hkjk, FAOR x", email: "Prices@TestFuel.example", status: "approved" })).json() as any; assert.match(sv.result, /Test Fuel saved as approved/);
+        const l = (await (await call("/api/suppliers/prices")).json() as any).suppliers.find((x: any) => x.id === sv.id); assert.deepEqual([l.status, l.airports, l.email], ["approved", ["HKJK", "FAOR"], "prices@testfuel.example"]);
+        assert.equal((await call("/api/suppliers/status", { id: sv.id, status: "boss" })).status, 400); assert.equal((await call("/api/suppliers/status", { id: sv.id, status: "blocked" })).status, 200); assert.equal((await call("/api/suppliers/save", { name: "" })).status, 400); }
       { const pp = await (await call("/api/prices/pending")).json() as any; for (const k of ["prices", "offers", "messages", "sourcing"]) assert.ok(Array.isArray(pp[k]), k);
         assert.equal((await call("/api/prices/decide", { id: "Q-9999", approve: true })).status, 400); assert.equal((await call("/api/procurement/resolve", { id: "M-9999", send: true })).status, 400);
         assert.equal((await call("/api/prices/pending", undefined, false)).status, 401); const sv = await v1("/api/v1/sourcing"); assert.equal(sv.status, 200); assert.ok(Array.isArray(((await sv.json()) as any).cases));

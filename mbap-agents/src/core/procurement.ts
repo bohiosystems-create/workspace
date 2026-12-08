@@ -58,7 +58,7 @@ export function saveSupplier(i: { name: string; category: Supplier["category"]; 
     let note: string | undefined;
     const sensitive = hit.status !== "prospect"; // cleared (or blocked) counterparties: contact details are the owner's to change
     if ((i.email || i.phone || i.contactName) && sensitive && actor !== "internal") note = "contact details of a cleared supplier can only be changed by the owner: ignored";
-    else { hit.contactName = i.contactName ?? hit.contactName; hit.email = i.email ?? hit.email; hit.phone = i.phone ?? hit.phone; }
+    else { hit.contactName = i.contactName ?? hit.contactName; hit.email = i.email?.toLowerCase() ?? hit.email; hit.phone = i.phone ?? hit.phone; }
     hit.airports = [...new Set([...hit.airports, ...(i.airports ?? []).map((a) => a.toUpperCase())])]; hit.sourceUrl = i.sourceUrl ?? hit.sourceUrl; if (i.notes) hit.notes = (hit.notes ? hit.notes + " | " : "") + i.notes.slice(0, 300);
     save(s); return { ok: true, id: hit.id, created: false, note };
   }

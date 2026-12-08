@@ -121,6 +121,12 @@ details.past{margin-top:22px}details.past summary{cursor:pointer;font-weight:700
       <div class="row"><button id="pCompute">Recalculate prices</button></div>
       <div id="pBox"></div>
       <div class="k" style="margin-top:18px">Suppliers: when each one sends its prices</div>
+      <button id="spPlus" class="plus" title="Add a supplier" aria-label="Add a supplier" aria-expanded="false">+</button>
+      <div class="item hide" id="spBox">
+        <div class="k">Add a supplier you already work with</div>
+        <div class="row"><input id="spName" placeholder="Name"><input id="spCountry" placeholder="Country" style="width:120px"><input id="spAir" placeholder="Airports (ICAO, e.g. HKJK FAOR)" style="min-width:220px"><input id="spEmail" placeholder="Email for prices" style="min-width:200px"></div>
+        <div class="row"><select id="spCat"><option value="fuel_supply">fuel supplier</option><option value="depot_into_plane">depot / into-plane</option><option value="logistics">logistics</option><option value="other">other</option></select><select id="spStatus"><option value="approved">approved (cleared)</option><option value="incumbent">incumbent (current supplier)</option><option value="prospect">prospect (not cleared)</option></select><button id="spAdd" class="primary">Add</button></div>
+      </div>
       <div class="note">The day after a due day with no price, a short reminder goes to that supplier (if switched on in Settings) and you are told. Only approved suppliers are chased.</div>
       <div id="supBox"></div>
       <div class="k" style="margin-top:22px">Supplier emails waiting to send</div>
@@ -208,6 +214,9 @@ function render() {
   $("msg").disabled = $("send").disabled = !a.enabled;
 }
 async function update(id, body) { try { await post("/api/agents/" + id, body); await load(); } catch (e) { alert(e.message); } }
+const plus = (btn, box) => { $(btn).onclick = () => { const open = $(box).classList.toggle("hide") === false; $(btn).textContent = open ? "\u2212" : "+"; $(btn).setAttribute("aria-expanded", String(open)); }; };
+plus("spPlus", "spBox");
+$("spAdd").onclick = async () => { try { const r = await post("/api/suppliers/save", { name: $("spName").value, country: $("spCountry").value, airports: $("spAir").value, email: $("spEmail").value, category: $("spCat").value, status: $("spStatus").value }); if (r.error) throw new Error(r.error); say("pMsg", r.result); for (const k of ["spName", "spCountry", "spAir", "spEmail"]) $(k).value = ""; loadPrices(); } catch (e) { say("pMsg", e.message); } };
 $("lpPlus").onclick = () => { const open = $("lpBox").classList.toggle("hide") === false; $("lpPlus").textContent = open ? "\u2212" : "+"; $("lpPlus").setAttribute("aria-expanded", String(open)); };
 $("picker").onchange = () => { sel = $("picker").value; render(); };
 $("mode").onchange = () => update(sel, { emailMode: $("mode").value });
@@ -326,7 +335,8 @@ async function loadPrices() {
     ev.value = x.cadence?.every || ""; wd.value = String(x.cadence?.weekday || 1); dm.value = x.cadence?.dayOfMonth || ""; const vis = () => { wd.style.display = ev.value === "weekly" ? "" : "none"; dm.style.display = ev.value === "monthly" ? "" : "none"; }; ev.onchange = vis; vis();
     b.onclick = () => act("/api/suppliers/cadence", ev.value ? { id: x.id, every: ev.value, weekday: +wd.value, dayOfMonth: +dm.value } : { id: x.id, clear: true }, x.name + " saved");
     const info = el("span", x.lateSince ? "late" : "note", x.status !== "approved" && x.status !== "incumbent" ? `${x.status}: never chased` : x.lateSince ? `LATE: prices due ${x.lateSince} not received${x.chasedFor === x.lateSince ? " (chased)" : ""}` : x.cadence ? `last price ${x.lastPrice || "none"} · next due ${x.nextDue}` : `last price ${x.lastPrice || "none"}`);
-    row.append(el("b", "", x.name), ev, wd, dm, b, info); sb.append(row); }
+    const stSel = el("select"); for (const v of ["approved", "incumbent", "prospect", "blocked"]) { const o = el("option", "", v); o.value = v; stSel.append(o); } stSel.value = x.status; stSel.title = "Status"; stSel.onchange = () => act("/api/suppliers/status", { id: x.id, status: stSel.value }, x.name + " is now " + stSel.value);
+    row.append(el("b", "", x.name), el("span", "note", (x.airports || []).join(" ") + (x.email ? " · " + x.email : " · no email")), stSel, ev, wd, dm, b, info); sb.append(row); }
 }
 $("qSave").onclick = async () => { try { const template = {}; for (const [k] of QT_FIELDS) template[k] = $("qt_" + k).value; const a = await post("/api/quotes/settings", { slaMinutes: Number($("qSla").value), nudgeMinutes: Number($("qNudge").value), enabled: $("qOn").checked, ackInstantly: $("qAck").checked, autoSend: $("qAuto").checked, autoSendKnownOnly: $("qKnown").checked, maxAutoLitres: +$("qMax").value, validityDays: +$("qDays").value, template }); if (a.error) throw new Error(a.error); const b = await post("/api/prices/settings", { chaseLate: $("pChase").checked, feeUsdPerL: $("pFees").value.split(/[ ,;]+/).filter(Boolean).map(Number), salesStart: $("pYear").value, quoteMaxAgeDays: +$("pAge").value, spikePct: +$("pSpike").value, maxCounters: +$("pCtr").value }); if (b.error) throw new Error(b.error); say("qMsg", "Saved"); loadQuoteSettings(); } catch (e) { say("qMsg", e.message); } };
 $("pCompute").onclick = async () => { try { const r = await post("/api/prices/compute", {}); say("pMsg", r.error || "Prices recalculated"); loadPrices(); } catch (e) { say("pMsg", e.message); } };

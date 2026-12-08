@@ -46,6 +46,13 @@ export const supplierPricesTool = betaZodTool({
     if (i.action === "list") return JSON.stringify(P.pendingPrices().map((q) => ({ id: q.id, supplier: q.supplier, airport: q.airport, item: q.item, usdPerLitre: q.usdPerLitre, current: q.current, pct: q.pct, received: q.receivedDate, validUntil: q.validUntil })));
     if (!i.id) return "REFUSED: which price (Q-xxxx from list)?"; const r = await P.decidePrice(i.id, i.action === "approve", "internal"); if (i.action === "approve" && !r.startsWith("REFUSED")) (await import("../core/dailyPrice.js")).computeDailyPrices(); return r; },
 });
+export const manageSupplierTool = betaZodTool({
+  name: "manage_supplier", description: "OWNER ONLY. Add a supplier m.b.a.p. already works with (name, country, airports as ICAO codes, email, category) or change a supplier's status: approved / incumbent (cleared: may be written to and its prices read), prospect (not cleared), blocked. Only when the owner says so in this conversation.",
+  inputSchema: z.object({ action: z.enum(["add", "status"]), id: z.string().optional(), name: z.string().optional(), country: z.string().optional(), airports: z.array(z.string()).optional(), email: z.string().optional(), category: z.enum(["fuel_supply", "depot_into_plane", "logistics", "other"]).optional(), status: z.enum(["approved", "incumbent", "prospect", "blocked"]).optional() }),
+  run: async (i: any) => { if (kind() !== "internal") return "REFUSED: only the owner manages suppliers."; const P = await import("../core/procurement.js");
+    if (i.action === "status") return i.id && i.status ? P.setSupplierStatus(i.id, i.status, "internal") : "REFUSED: id and status are needed";
+    if (!i.name) return "REFUSED: name is needed"; const r = P.saveSupplier({ name: i.name, country: i.country ?? "unknown", category: i.category ?? "fuel_supply", airports: (i.airports ?? []).filter((a: string) => /^[A-Za-z]{4}$/.test(a)), email: i.email }, "internal"); if (!r.ok) return `REFUSED: ${r.error}`; if (i.status) P.setSupplierStatus(r.id, i.status, "internal"); return `${i.name} saved (${r.id})${i.status ? " as " + i.status : " as a prospect: say 'approve it' to clear it"}.`; },
+});
 export const instinctAcceptTool = betaZodTool({
   name: "decide_instinct_acceptance", description: "OWNER ONLY. Confirm or refuse a client's acceptance that Instinct reported (it waits in 'list' until the owner decides). Confirming records the sale and starts the fuel arrangements. Only when the owner says so in this conversation.",
   inputSchema: z.object({ action: z.enum(["list", "confirm", "refuse"]), quoteId: z.string().optional() }),
