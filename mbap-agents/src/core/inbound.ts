@@ -11,6 +11,7 @@ import { speechToText, voiceEnabled } from "./voice.js";
 import { suppress } from "./outreach.js";
 import { handleQuoteMail, QUOTE_INTENT, quoteMailbox } from "./quoteJobs.js";
 import { queueInbound } from "./instinctRelay.js";
+import { acceptEmail, acceptCommand } from "./instinctGuard.js";
 import { ownerCommand, emailApproval, openQuotesFor } from "./quoting.js";
 import { ownerMailbox } from "./outreach.js";
 import { ownerLogisticsCommand } from "./logistics.js";
@@ -46,7 +47,7 @@ const dedupe = (id: string) => { if (seen.has(id)) return true; seen.add(id); if
 export async function handleSms(from: string, text: string, msgId: string, run: typeof runAgent = runAgent) { if (dedupe("sms:" + msgId)) return; if (OPT_OUT.test(text) || isQuoteText(text) || openQuotesFor({ phone: from.replace(/\D/g, "") }).length) await handleQuoteText({ channel: "sms", from, id: msgId, text }, run); }
 export async function handleWhatsApp(from: string, text: string, msgId: string, opts: { phoneId?: string; mediaId?: string; file?: { name: string; mime: string }; run?: typeof runAgent } = {}) {
   if (dedupe(msgId)) return;
-  const cmd = (await ownerCommand(from, text)) ?? (await ownerLogisticsCommand(from, text)) ?? (await ceilingCommand(from, text)) ?? (await sourcingCommand(from, text)) ?? (await lifecycleCommand(from, text)); if (cmd !== null) { for (const part of chunk(cmd)) await sendWhatsAppText(from, part, opts.phoneId); return; } // "approve Q-0003": code, instantly
+  const cmd = (await acceptCommand(from, text)) ?? (await ownerCommand(from, text)) ?? (await ownerLogisticsCommand(from, text)) ?? (await ceilingCommand(from, text)) ?? (await sourcingCommand(from, text)) ?? (await lifecycleCommand(from, text)); if (cmd !== null) { for (const part of chunk(cmd)) await sendWhatsAppText(from, part, opts.phoneId); return; } // "approve Q-0003": code, instantly
   const run = opts.run ?? runAgent, phoneId = opts.phoneId, owner = isOwnerNumber(from);
   const reply = async (t: string) => { for (const part of chunk(t)) await sendWhatsAppText(from, part, phoneId); };
   if (opts.file && opts.mediaId && !owner) { // a picture or document from a client: proof of payment if they owe us money
@@ -96,7 +97,7 @@ export function ownerMailGenuine(headers: { name: string; value: string }[]): { 
   return { ok: false, how: top ? top.match(/\b(dmarc|compauth)=\w+/gi)?.join(" ") ?? "no verdict" : "no authentication header" };
 }
 export const OWNER_MAIL_UNVERIFIED = "Not done: this email carries your address, but Microsoft could not confirm it really came from you, so nothing was changed. If you sent it, use the Quotes tab in tellus instead. If you did not, someone tried to pass as you: nothing happened.";
-export const OWNER_MAIL_HELP = "Not understood, so nothing was done and nothing was passed on.\n\nThis mailbox only takes your answer to a \"Quote waiting\" email: reply to that email with \"approve CODE\" or \"decline CODE reason\" (the code is in the email). For anything else, use WhatsApp or the panel.";
+export const OWNER_MAIL_HELP = "Not understood, so nothing was done and nothing was passed on.\n\nThis mailbox only takes your answer to a \"Quote waiting\" email: reply to that email with \"approve CODE\" or \"decline CODE reason\", or to a \"Confirm acceptance\" email with \"confirm CODE\" or \"refuse CODE\" (the code is in the email). For anything else, use WhatsApp or the panel.";
 
 /** Poll the shared sender plus every agent mailbox. */
 export async function pollInbox(): Promise<number> {
@@ -120,7 +121,7 @@ async function pollMailbox(mailbox: string): Promise<number> {
       if (dedupe("em:" + m.id)) continue;
       let hd: { name: string; value: string }[] = []; try { const hr = await fetch(`https://graph.microsoft.com/v1.0/users/${box}/messages/${m.id}?$select=internetMessageHeaders`, { headers: auth }); if (hr.ok) hd = ((await hr.json()) as { internetMessageHeaders?: { name: string; value: string }[] }).internetMessageHeaders ?? []; } catch { /* no headers: not confirmed */ }
       const g = ownerMailGenuine(hd); audit({ type: "owner_mail_auth", ok: g.ok, how: g.how, mailbox });
-      const r = g.ok ? (await emailApproval(addr, m.subject ?? "", stripQuoted(m.body.content))) ?? OWNER_MAIL_HELP : OWNER_MAIL_UNVERIFIED;
+      const r = g.ok ? (await acceptEmail(m.subject ?? "", stripQuoted(m.body.content))) ?? (await emailApproval(addr, m.subject ?? "", stripQuoted(m.body.content))) ?? OWNER_MAIL_HELP : OWNER_MAIL_UNVERIFIED;
       audit({ type: !g.ok ? "owner_mail_unverified" : r === OWNER_MAIL_HELP ? "owner_mail_not_understood" : "owner_mail_command", mailbox });
       try { await sendMail({ to: addr, subject: /^re:/i.test(m.subject ?? "") ? m.subject ?? "" : `Re: ${m.subject ?? ""}`, body: r, kind: "report", ref: "owner-mail", from: mailbox }); } catch (e) { audit({ type: "owner_mail_reply_failed", error: String(e).slice(0, 120) }); }
       await markRead(m.id); handled++; continue;

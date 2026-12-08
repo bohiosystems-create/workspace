@@ -34,3 +34,8 @@ export const setAircraftTankTool = betaZodTool({
   run: async (i: any) => (kind() !== "internal" ? "REFUSED: only the owner can change the aircraft table." : setTank(i.aircraft, i.litres, i.usGallons, i.cargo ? "cargo" : "private")),
 });
 export const salesTools = [salesYtdTool, logPaymentProofTool, setLitresSoldTool, aircraftTankTool, setAircraftTankTool];
+export const instinctAcceptTool = betaZodTool({
+  name: "decide_instinct_acceptance", description: "OWNER ONLY. Confirm or refuse a client's acceptance that Instinct reported (it waits in 'list' until the owner decides). Confirming records the sale and starts the fuel arrangements. Only when the owner says so in this conversation.",
+  inputSchema: z.object({ action: z.enum(["list", "confirm", "refuse"]), quoteId: z.string().optional() }),
+  run: async (i: any) => { if (kind() !== "internal") return "REFUSED: only the owner decides on an acceptance."; const G = await import("../core/instinctGuard.js"); if (i.action === "list") return JSON.stringify(G.pendingAccepts()); if (!i.quoteId) return "REFUSED: which quote (Q-xxxx)?"; return G.decideAccept(String(i.quoteId).toUpperCase(), i.action === "confirm"); },
+});

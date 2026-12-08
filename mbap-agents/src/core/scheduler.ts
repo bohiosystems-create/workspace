@@ -1,6 +1,7 @@
 import { audit } from "./audit.js";
 import { slaNudges } from "./quoting.js";
 import { securityDigestIfDue } from "./securityDigest.js";
+import { instinctReportIfDue } from "./instinctGuard.js";
 import { sweepSourcing } from "./sourcing.js";
 import { clientChases } from "./lifecycle.js";
 import { volumeAlert } from "./volumeWatch.js";
@@ -20,7 +21,7 @@ let busy = false;
 export async function tick(): Promise<string[]> {
   if (busy) return []; busy = true; const done: string[] = [];
   try {
-    for (const [name, job] of [["inbox", pollInbox], ["sla", slaNudges], ["volume", volumeAlert], ["sourcing", sweepSourcing], ["client chases", clientChases], ["security", securityDigestIfDue]] as [string, () => Promise<unknown>][]) {
+    for (const [name, job] of [["inbox", pollInbox], ["sla", slaNudges], ["volume", volumeAlert], ["sourcing", sweepSourcing], ["client chases", clientChases], ["security", securityDigestIfDue], ["instinct report", instinctReportIfDue]] as [string, () => Promise<unknown>][]) {
       try { await job(); done.push(name); } catch (e) { audit({ type: "scheduler_job_failed", job: name, error: String(e).slice(0, 150) }); console.error(`scheduler ${name}:`, e); }
     }
   } finally { busy = false; }

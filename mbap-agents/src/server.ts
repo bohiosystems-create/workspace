@@ -21,6 +21,7 @@ import { awaitingPrices } from "./core/procurement.js";
 import * as LG from "./core/logistics.js";
 import { apiEnabled, authOk } from "./core/instinctRelay.js";
 import { quotesSince, messagesApi, inboundApi, handleEvent } from "./core/instinctApi.js";
+import { apiLockedOut, noteApiFail, noteApiUse, clearApiFails, decideAccept, pendingAccepts } from "./core/instinctGuard.js";
 import { getAirport } from "./data/airports.js";
 import { llmConfigured, provider } from "./core/models.js";
 import { route, runAgent } from "./core/agent.js";
@@ -52,7 +53,7 @@ const fails = new Map<string, number[]>();
 /** The visitor's address. Behind Cloudflare (TRUST_PROXY=1) it is CF-Connecting-IP, which Cloudflare sets itself. Never the first X-Forwarded-For entry: a visitor can write that one. */
 const ipOf = (req: IncomingMessage) => String((process.env.TRUST_PROXY === "1" ? req.headers["cf-connecting-ip"] || String(req.headers["x-forwarded-for"] ?? "").split(",").at(-1) : "") || req.socket.remoteAddress || "").trim();
 export const lockedOut = (ip: string, now = Date.now()) => (fails.get(ip) ?? []).filter((t) => now - t < 900_000).length >= 10;
-export const clearFails = () => fails.clear();
+export const clearFails = () => { fails.clear(); clearApiFails(); };
 export const noteFail = (ip: string, now = Date.now()) => { const l = (fails.get(ip) ?? []).filter((t) => now - t < 900_000); l.push(now); fails.set(ip, l); };
 const SEC_HEADERS: Record<string, string> = { "x-content-type-options": "nosniff", "x-frame-options": "DENY", "referrer-policy": "no-referrer", "permissions-policy": "camera=(), geolocation=(), payment=()", "strict-transport-security": "max-age=31536000; includeSubDomains", "content-security-policy": "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'", "cache-control": "no-store" };
 const bearerOk = (req: IncomingMessage): boolean => {
@@ -128,7 +129,10 @@ createServer(async (req, res) => {
       json(res, 200, { ok: true }); let p: unknown; try { p = JSON.parse(raw); } catch { return; } void handlePostCall(p).catch((e) => console.error("post-call:", e)); return;
     }
     if (path.startsWith("/api/v1/")) { // Instinct: its own key, never the panel token
-      if (!apiEnabled()) return json(res, 404, { error: "not enabled" }); if (!authOk(String(req.headers.authorization ?? ""))) return json(res, 401, { error: "unauthorized" });
+      if (!apiEnabled()) return json(res, 404, { error: "not enabled" }); const ip = ipOf(req);
+      if (apiLockedOut(ip)) return json(res, 429, { error: "too many failed attempts: try again in 15 minutes" });
+      if (!authOk(String(req.headers.authorization ?? ""))) { await noteApiFail(ip, path); return json(res, 401, { error: "unauthorized" }); }
+      noteApiUse(ip, req.method ?? "GET", path);
       const since = url.searchParams.get("since") || undefined; if (since && Number.isNaN(Date.parse(since))) return json(res, 400, { error: "since must be an ISO timestamp" });
       if (req.method === "GET" && path === "/api/v1/quotes") return json(res, 200, quotesSince(since)); if (req.method === "GET" && path === "/api/v1/messages") return json(res, 200, messagesApi(since)); if (req.method === "GET" && path === "/api/v1/inbound") return json(res, 200, inboundApi(since));
       if (req.method === "POST" && path === "/api/v1/events") { let b: unknown; try { b = JSON.parse((await readBody(req, 100_000)).toString() || "{}"); } catch { return json(res, 400, { error: "invalid JSON" }); } const r = await handleEvent(b); return json(res, r.status, r.body); }
@@ -182,6 +186,8 @@ createServer(async (req, res) => {
       saveSettings(); return json(res, 200, { settings: c, templateMissing: QT.templateMissing() });
     }
     if (req.method === "POST" && path === "/api/quotes/client-price") { const b = JSON.parse((await readBody(req, 5_000)).toString() || "{}") as Record<string, any>, r = await QT.setClientPrice(String(b.id ?? ""), Number(b.usdPerL)); return r.startsWith("REFUSED") || r === "unknown quote" ? json(res, 400, { error: r }) : json(res, 200, { result: r }); }
+    if (req.method === "GET" && path === "/api/instinct/accepts") return json(res, 200, { accepts: pendingAccepts() });
+    if (req.method === "POST" && path === "/api/instinct/accept") { const b = JSON.parse((await readBody(req, 5_000)).toString() || "{}") as Record<string, any>; if (b.decision !== "confirm" && b.decision !== "refuse") return json(res, 400, { error: "decision must be confirm or refuse" }); const r = await decideAccept(String(b.quoteId ?? "").toUpperCase(), b.decision === "confirm"); return /no acceptance is waiting|not recorded/.test(r) ? json(res, 400, { error: r }) : json(res, 200, { result: r }); }
     if (req.method === "POST" && path === "/api/quotes/decision") {
       const b = JSON.parse((await readBody(req, 20_000)).toString() || "{}") as Record<string, any>, id = String(b.id ?? "");
       if (b.decision === "decline") { const r = QT.declineQuote(id, b.note, "internal"); return r.startsWith("REFUSED") ? json(res, 400, { error: r }) : json(res, 200, { result: r }); }

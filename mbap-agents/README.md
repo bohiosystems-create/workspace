@@ -51,6 +51,11 @@ Plain HTTPS REST with JSON, one API key (`INSTINCT_API_KEY`, 24+ characters, `Au
 
 m.b.a.p. still prices, checks and waits for your approval; Instinct only talks to the client. Tested against mocks only.
 
+Guards on Instinct's key (`src/core/instinctGuard.ts`):
+- **Wrong keys:** 10 wrong keys in 15 minutes from one address block that address for 15 minutes (429), and you get an alert email at once. The panel is not affected.
+- **Daily report:** after 08:00 Dubai time you get an email listing what Instinct did through the API the day before: reads, the addresses that used the key (an unknown address means the key may have leaked), wrong-key attempts, every request, reply and acceptance, and every message m.b.a.p. gave Instinct to send to clients. No email for a day with no activity.
+- **Acceptances wait for you:** an `accept` from Instinct returns 202 `awaiting_owner` and records nothing. You get a "Confirm acceptance" email: reply `confirm CODE` or `refuse CODE`, or tell the owner desk in tellus. Only then is the sale, booking and logistics job created. Once confirmed, further flight details from Instinct go straight in.
+
 ## Phone agent: answers the calls you miss
 
 Your mobile forwards calls you don't take (no answer, busy, phone off) to the Twilio number. There, an ElevenLabs agent answers and holds the conversation: listening, voice, interruptions and turn-taking. For every reply, ElevenLabs asks this server (`POST /api/voice/llm/chat/completions`), which asks the model through OpenRouter.
