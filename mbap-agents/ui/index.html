@@ -42,6 +42,19 @@ textarea{width:100%;min-height:240px;resize:vertical}
 body.nomenu main{grid-template-columns:1fr}body.nomenu #agents{display:none}body.nomenu #picker{display:inline-block}body.nomenu #who{display:none}
 .hide{display:none!important}
 
+
+/* login page only: the public site's vintage look (navy, silver bevels, pixel heading); the panel itself stays black on white */
+@font-face{font-family:'MBAP Pixel';src:url(/assets/fonts/mbap-pixel-italic.woff2) format('woff2');font-weight:100 900;font-style:italic;font-display:swap}
+@font-face{font-family:'MBAP Button';src:url(/assets/fonts/mbap-button.woff2) format('woff2');font-weight:100 900;font-style:normal;font-display:swap}
+#login{background:#13224A;font:14px/1.45 Verdana,Tahoma,Geneva,sans-serif;color:#13224A}
+#login form{background:#C9C3B6;padding:22px 22px 18px;border:2px solid;border-color:#FFFDF6 #0B0F1F #0B0F1F #FFFDF6;box-shadow:inset -1px -1px 0 #5C574C,inset 1px 1px 0 #ECE7DA,4px 4px 0 #0B0F1F}
+#login h1{font-family:'MBAP Pixel','Helvetica Neue',Helvetica,Arial,sans-serif;font-style:italic;font-size:22px;letter-spacing:0;color:#13224A}
+#login input{background:#FFFDF6;color:#13224A;border:2px solid;border-color:#5C574C #FFFDF6 #FFFDF6 #5C574C;box-shadow:inset 1px 1px 0 rgba(0,0,0,.15)}
+#login input:focus{outline:2px dotted #1B1BD0;outline-offset:2px}
+#login button{font-family:'MBAP Button',Verdana,Tahoma,sans-serif;font-weight:700;font-size:12.5px;text-transform:uppercase;letter-spacing:0;font-kerning:none;background:#1B1BD0;color:#fff;text-shadow:1px 1px 0 rgba(0,0,0,.55);border:2px solid;border-color:#6F6FE8 #0B0F1F #0B0F1F #6F6FE8}
+#login button:hover{filter:brightness(1.12)}
+#login button:active,#login button:focus-visible{border-color:#0B0F1F #6F6FE8 #6F6FE8 #0B0F1F;outline:none}
+#loginErr{color:#8a1010;font-weight:700;min-height:1em}
 </style>
 </head>
 <body>
