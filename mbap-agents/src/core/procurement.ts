@@ -26,7 +26,7 @@ export const CATEGORIES = ["fuel_supply", "depot_into_plane", "logistics", "othe
 export type SupplierStatus = "incumbent" | "approved" | "prospect" | "blocked";
 export interface Supplier { id: string; name: string; category: (typeof CATEGORIES)[number]; country: string; airports: string[]; contactName?: string; email?: string; phone?: string; status: SupplierStatus; sourceUrl?: string; notes: string; created: string; lastContacted?: string }
 export interface Contract { id: string; supplierId: string; item: Item; airport?: string; usdPerLitre: number; startDate: string; endDate?: string; status: "active" | "ended"; notes?: string; fromQuote?: string }
-export interface Quote { id: string; supplierId: string; item: Item; airport?: string; usdPerLitre: number; original: { value: number; unit: string }; terms?: string; validUntil?: string; receivedDate: string; source: "email" | "web" | "call" | "tender"; sourceUrl?: string; status: "open" | "superseded" | "awarded" | "rejected" }
+export interface Quote { id: string; supplierId: string; item: Item; airport?: string; usdPerLitre: number; original: { value: number; unit: string }; terms?: string; validUntil?: string; receivedDate: string; source: "email" | "web" | "call" | "tender"; sourceUrl?: string; status: "open" | "superseded" | "awarded" | "rejected" | "pending_approval" | "declined"; /** the line of the supplier's mail the figure came from */ evidence?: string; decided?: { at: string; approve: boolean } }
 export interface Round { ts: string; direction: "out" | "in"; summary: string; usdPerLitre?: number }
 export interface Negotiation { id: string; supplierId: string; item: Item; airport?: string; opened: string; status: "open" | "awaiting_supplier" | "awaiting_human" | "stalled" | "agreed" | "closed_no_deal"; /** confidential: never put in a message */ targetUsdPerLitre?: number; rounds: Round[] }
 export interface Task { id: string; kind: "award" | "price_increase" | "new_supplier" | "contract_expiry" | "decision" | "help"; title: string; details: string; urgency: "normal" | "high" | "urgent"; supplierId?: string; quoteId?: string; contractId?: string; savingsUsdYear?: number; termEnd?: string; status: "open" | "approved" | "rejected"; created: string; resolved?: string; note?: string; used?: boolean }
@@ -96,9 +96,9 @@ export function currentPrice(item: Item, airport?: string): { usdPerLitre: numbe
 // ---------------------------------------------------------------- quotes
 export const listQuotes = (f: { supplierId?: string; item?: Item; status?: Quote["status"] } = {}) => st().quotes.filter((q) => (!f.supplierId || q.supplierId === f.supplierId) && (!f.item || q.item === f.item) && (!f.status || q.status === f.status));
 export const quoteIsLive = (q: Quote, now = new Date()) => q.status === "open" && (q.validUntil ? q.validUntil >= day(now) : daysBetween(q.receivedDate, day(now)) <= 7);
-export interface QuoteInput { supplierId: string; item: Item; airport?: string; value: number; unit: "USD/L" | "USD/gal" | "USD/bbl" | "USD/MT"; currency?: string; receivedDate: string; validUntil?: string; terms?: string; source: Quote["source"]; sourceUrl?: string }
+export interface QuoteInput { /** waits for the owner before it is used (default: yes unless the owner entered it) */ needsApproval?: boolean; evidence?: string; supplierId: string; item: Item; airport?: string; value: number; unit: "USD/L" | "USD/gal" | "USD/bbl" | "USD/MT"; currency?: string; receivedDate: string; validUntil?: string; terms?: string; source: Quote["source"]; sourceUrl?: string }
 
-export async function recordQuote(i: QuoteInput, actor: Session["actor"]["kind"], now = new Date()): Promise<{ ok: true; id: string; usdPerLitre: number; duplicate?: boolean; vsCurrent: { current: number; diff: number; pct: number } | null; escalated?: string } | { ok: false; error: string }> {
+export async function recordQuote(i: QuoteInput, actor: Session["actor"]["kind"], now = new Date()): Promise<{ ok: true; id: string; usdPerLitre: number; duplicate?: boolean; pending?: boolean; vsCurrent: { current: number; diff: number; pct: number } | null; escalated?: string } | { ok: false; error: string }> {
   if (actor === "external") return { ok: false, error: "not available in customer conversations" };
   const s = st(), sup = s.suppliers.find((x) => x.id === i.supplierId); if (!sup) return { ok: false, error: "unknown supplier: save_supplier first" };
   if ((i.currency ?? "USD").toUpperCase() !== "USD") return { ok: false, error: "only USD quotes can be recorded: ask the human (involve_human) to convert other currencies" };
@@ -111,6 +111,12 @@ export async function recordQuote(i: QuoteInput, actor: Session["actor"]["kind"]
   if (!(price >= lo && price <= hi)) return { ok: false, error: `${price} USD/L is outside the plausible range for ${i.item} (${lo} to ${hi}): check the unit and the figure with the supplier` };
   const dup = s.quotes.find((q) => q.supplierId === i.supplierId && sameScope(q, i) && q.usdPerLitre === price && q.receivedDate === i.receivedDate);
   if (dup) return { ok: true, id: dup.id, usdPerLitre: price, duplicate: true, vsCurrent: null };
+  const cur0 = currentPrice(i.item, i.airport), vs0 = cur0 ? { current: cur0.usdPerLitre, diff: +(price - cur0.usdPerLitre).toFixed(5), pct: +(((price - cur0.usdPerLitre) / cur0.usdPerLitre) * 100).toFixed(2) } : null;
+  if (i.needsApproval ?? actor !== "internal") { // every new supplier price waits for the owner: nothing is priced from it until he approves it in the Prices tab
+    for (const q of s.quotes) if (q.status === "pending_approval" && q.supplierId === i.supplierId && sameScope(q, i)) q.status = "superseded"; // only the newest waits
+    const q: Quote = { id: nid(s, "Q"), supplierId: i.supplierId, item: i.item, airport: i.airport?.toUpperCase(), usdPerLitre: price, original: { value: i.value, unit: i.unit }, terms: i.terms?.slice(0, 300), validUntil: i.validUntil, receivedDate: i.receivedDate, source: i.source, sourceUrl: i.sourceUrl, status: "pending_approval", evidence: i.evidence?.slice(0, 300) };
+    s.quotes.push(q); save(s); audit({ type: "quote_pending_approval", id: q.id, supplierId: q.supplierId, usdPerLitre: price }); return { ok: true, id: q.id, usdPerLitre: price, vsCurrent: vs0, pending: true };
+  }
   for (const q of s.quotes) if (q.status === "open" && q.supplierId === i.supplierId && sameScope(q, i)) q.status = "superseded";
   const q: Quote = { id: nid(s, "Q"), supplierId: i.supplierId, item: i.item, airport: i.airport?.toUpperCase(), usdPerLitre: price, original: { value: i.value, unit: i.unit }, terms: i.terms?.slice(0, 300), validUntil: i.validUntil, receivedDate: i.receivedDate, source: i.source, sourceUrl: i.sourceUrl, status: "open" };
   s.quotes.push(q); save(s); audit({ type: "quote_recorded", id: q.id, supplierId: q.supplierId, usdPerLitre: price });
@@ -121,6 +127,21 @@ export async function recordQuote(i: QuoteInput, actor: Session["actor"]["kind"]
     escalated = t.id;
   }
   return { ok: true, id: q.id, usdPerLitre: price, vsCurrent: vs, escalated };
+}
+
+/** Supplier prices waiting for the owner, newest first, with the current price they would replace. */
+export function pendingPrices() { const s = st(); return s.quotes.filter((q) => q.status === "pending_approval").map((q) => { const cur = currentPrice(q.item, q.airport); return { ...q, supplier: s.suppliers.find((x) => x.id === q.supplierId)?.name ?? q.supplierId, current: cur?.usdPerLitre ?? null, pct: cur ? +(((q.usdPerLitre - cur.usdPerLitre) / cur.usdPerLitre) * 100).toFixed(2) : null }; }).reverse(); }
+/** The owner approves or declines one supplier price. Approved: it replaces that supplier's earlier price for the same item and airport and enters the price sheet. */
+export async function decidePrice(id: string, approve: boolean, actor: Session["actor"]["kind"], now = new Date()): Promise<string> {
+  if (actor !== "internal") return "REFUSED: only the owner approves supplier prices.";
+  const s = st(), q = s.quotes.find((x) => x.id.toUpperCase() === id.toUpperCase()); if (!q || q.status !== "pending_approval") return `REFUSED: no price ${id} is waiting for approval.`;
+  const sup = s.suppliers.find((x) => x.id === q.supplierId);
+  if (!approve) { q.status = "declined"; q.decided = { at: now.toISOString(), approve: false }; save(s); audit({ type: "supplier_price_declined", id: q.id }); return `${q.id} declined: ${sup?.name ?? q.supplierId} ${q.airport ?? ""} ${q.usdPerLitre} USD/L is not used.`; }
+  const cur = currentPrice(q.item, q.airport);
+  for (const x of s.quotes) if (x.status === "open" && x.supplierId === q.supplierId && sameScope(x, q)) x.status = "superseded";
+  q.status = "open"; q.decided = { at: now.toISOString(), approve: true }; save(s); audit({ type: "supplier_price_approved", id: q.id, usdPerLitre: q.usdPerLitre });
+  if (cur && cur.supplierId === q.supplierId && q.usdPerLitre > cur.usdPerLitre * 1.005) await addTask({ kind: "price_increase", title: `${sup?.name} raised ${q.item} to ${q.usdPerLitre} USD/L from ${cur.usdPerLitre}`, details: `You approved ${q.id}. Decide whether to push back or tender the business.`, urgency: "normal", supplierId: q.supplierId, quoteId: q.id } as any, now);
+  return `${q.id} approved: ${sup?.name ?? q.supplierId} ${q.airport ?? ""} ${q.item} ${q.usdPerLitre} USD/L is now used.`;
 }
 
 // ---------------------------------------------------------------- savings

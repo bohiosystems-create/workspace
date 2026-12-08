@@ -17,7 +17,8 @@ import { mailboxOf } from "./core/mailboxes.js";
 import { parseInbound, verifyHandshake, verifySignature, waConfigured } from "./core/whatsapp.js";
 import * as QT from "./core/quoting.js";
 import { computeDailyPrices, currentSheet, overrideRow, raiseFlags } from "./core/dailyPrice.js";
-import { awaitingPrices } from "./core/procurement.js";
+import { awaitingPrices, pendingPrices, decidePrice, pendingMessages, resolveMessage as resolveSupplierMessage, getSupplier } from "./core/procurement.js";
+import { pendingOffers, sourcingView, decideOutreach, sourcingForInstinct, sendEnquiry } from "./core/sourcing.js";
 import * as LG from "./core/logistics.js";
 import { apiEnabled, authOk } from "./core/instinctRelay.js";
 import { quotesSince, messagesApi, inboundApi, handleEvent } from "./core/instinctApi.js";
@@ -138,6 +139,12 @@ createServer(async (req, res) => {
       noteApiUse(ip, req.method ?? "GET", path);
       const since = url.searchParams.get("since") || undefined; if (since && Number.isNaN(Date.parse(since))) return json(res, 400, { error: "since must be an ISO timestamp" });
       if (req.method === "GET" && path === "/api/v1/quotes") return json(res, 200, quotesSince(since)); if (req.method === "GET" && path === "/api/v1/messages") return json(res, 200, messagesApi(since)); if (req.method === "GET" && path === "/api/v1/inbound") return json(res, 200, inboundApi(since));
+      if (req.method === "GET" && path === "/api/v1/sourcing") return json(res, 200, { cases: sourcingForInstinct() });
+      { const sc = /^\/api\/v1\/sourcing\/(S-\d{4})\/candidates$/.exec(path); if (req.method === "POST" && sc) { let b: any; try { b = JSON.parse((await readBody(req, 20_000)).toString() || "{}"); } catch { return json(res, 400, { error: "invalid JSON" }); }
+        const name = typeof b?.name === "string" ? b.name.trim().slice(0, 100) : "", email = typeof b?.email === "string" ? b.email.trim().toLowerCase().slice(0, 120) : "", src = typeof b?.sourceUrl === "string" ? b.sourceUrl.trim().slice(0, 300) : "";
+        if (!name || !email) return json(res, 400, { error: "name and email are required" }); if (!/^https:\/\/\S+$/.test(src)) return json(res, 400, { error: "sourceUrl (https) is required: the page where you found this supplier" });
+        const r = await sendEnquiry(sc[1], { name, email, sourceUrl: src, foundBy: "instinct" }); noteApiEvent(`sourcing ${sc[1]}: candidate ${email.split("@")[1]} -> ${r.split("\n")[0].slice(0, 80)}`);
+        return json(res, r.startsWith("REFUSED") ? 400 : 200, r.startsWith("REFUSED") ? { error: r } : { result: r.startsWith("TEST") ? "test_only" : r.startsWith("already") ? "duplicate" : "sent", detail: r.split("\n")[0] }); } }
       { const sm = /^\/api\/v1\/messages\/(M-\d{5})\/send$/.exec(path); if (req.method === "POST" && sm) { const r = await sendQueued(sm[1]); return json(res, r.status, r.body); } }
       if (req.method === "POST" && path === "/api/v1/reports") { let b: unknown; try { b = JSON.parse((await readBody(req, 1_000_000)).toString() || "{}"); } catch { return json(res, 400, { error: "invalid JSON" }); } const r = addReport(b); if (r.status === 200) noteApiEvent(`report ${(r.body as any).id}: ${String((b as any).title ?? "").slice(0, 100)}`); return json(res, r.status, r.body); }
       if (req.method === "POST" && path === "/api/v1/events") { let b: unknown; try { b = JSON.parse((await readBody(req, 100_000)).toString() || "{}"); } catch { return json(res, 400, { error: "invalid JSON" }); } const r = await handleEvent(b); return json(res, r.status, r.body); }
@@ -211,6 +218,10 @@ createServer(async (req, res) => {
       if (b.actualLitres !== undefined) { const v = b.actualLitres; if (!Array.isArray(v) || v.length !== 12 || v.some((x: unknown) => x !== null && !(Number.isFinite(Number(x)) && Number(x) >= 0))) return json(res, 400, { error: "actualLitres needs 12 entries (quarters 1 to 12): litres invoiced, or null if not entered yet" }); c.actualLitres = v.map((x: unknown) => (x === null ? null : Number(x))); }
       saveSettings(); const sh = computeDailyPrices(); return json(res, 200, { pricing: c, sheet: sh });
     }
+    if (req.method === "GET" && path === "/api/prices/pending") return json(res, 200, { prices: pendingPrices(), offers: pendingOffers(), messages: pendingMessages().map((m) => ({ id: m.id, supplier: getSupplier(m.supplierId)?.name ?? m.supplierId, to: m.to, kind: m.kind, subject: m.subject, body: m.body, created: m.created })), sourcing: sourcingView() });
+    if (req.method === "POST" && path === "/api/prices/decide") { const b = JSON.parse((await readBody(req, 5_000)).toString() || "{}") as Record<string, any>; const id = String(b.id ?? ""), ok = b.approve === true;
+      const r = /^S-\d{4}\.\d+$/i.test(id) ? await decideOutreach(id, ok) : await decidePrice(id, ok, "internal"); if (/^(REFUSED|no enquiry)/.test(r)) return json(res, 400, { error: r }); if (ok && !/^S-/i.test(id)) computeDailyPrices(); return json(res, 200, { result: r }); }
+    if (req.method === "POST" && path === "/api/procurement/resolve") { const b = JSON.parse((await readBody(req, 5_000)).toString() || "{}") as Record<string, any>; try { return json(res, 200, { result: await resolveSupplierMessage(String(b.id ?? ""), b.send === true) }); } catch (e) { return json(res, 400, { error: String((e as Error).message ?? e).slice(0, 200) }); } }
     if (req.method === "GET" && path === "/api/suppliers/prices") return json(res, 200, { suppliers: supplierStatusList(), chaseLate: s.pricing.chaseLate });
     if (req.method === "POST" && path === "/api/suppliers/cadence") { const b = JSON.parse((await readBody(req, 5_000)).toString() || "{}") as Record<string, any>; const r = setCadence(String(b.id ?? ""), b.clear ? null : { every: b.every, weekday: b.weekday === undefined ? undefined : Number(b.weekday), dayOfMonth: b.dayOfMonth === undefined ? undefined : Number(b.dayOfMonth) }, "owner"); return r === "saved" || r === "cleared" ? json(res, 200, { result: r }) : json(res, 400, { error: r }); }
     if (req.method === "POST" && path === "/api/prices/compute") { const sh = computeDailyPrices(); await raiseFlags(sh); return json(res, 200, sh); }

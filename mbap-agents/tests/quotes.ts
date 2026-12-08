@@ -32,7 +32,7 @@ const A = P.saveSupplier({ name: "Savanna Fuels", category: "fuel_supply", count
 const B = P.saveSupplier({ name: "Depot Co", category: "depot_into_plane", country: "Kenya", email: "ops@depot.example" }, "internal", NOW) as any;
 const C = P.saveSupplier({ name: "Unknown Traders", category: "fuel_supply", country: "UAE", email: "x@unknown.example" }, "internal", NOW) as any;
 assert.match(P.setSupplierStatus(A.id, "incumbent", "internal"), /is now incumbent/); P.setSupplierStatus(B.id, "approved", "internal");
-const q = async (supplierId: string, item: any, airport: string | undefined, value: number, date = "2026-12-15") => P.recordQuote({ supplierId, item, airport, value, unit: "USD/L", receivedDate: date, source: "email" }, "system", NOW) as Promise<any>;
+const q = async (supplierId: string, item: any, airport: string | undefined, value: number, date = "2026-12-15") => P.recordQuote({ supplierId, item, airport, value, unit: "USD/L", receivedDate: date, source: "email" }, "internal", NOW) as Promise<any>;
 await q(A.id, "fuel", "HKJK", 1.1); await q(B.id, "depot", undefined, 0.035); await q(C.id, "fuel", "HKJK", 0.9); // a prospect's cheap price is ignored: never cleared
 const sh = DP.computeDailyPrices(NOW); const row = (ic: string) => sh.rows.find((r) => r.icao === ic)!;
 assert.deepEqual([row("HKJK").costUsdPerL, row("HKJK").sellUsdPerL, row("HKJK").floorUsdPerL, row("HKJK").stale], [1.135, 1.15, 1.149, false], "1.100 fuel + 0.035 depot = 1.135; sell = 1.135 + the quarter 2 fee 0.0145 = 1.1495 rounded up; floor = 1.135 + the floor in force 0.013146 = 1.148146 rounded up; the prospect's 0.900 is ignored");
@@ -124,7 +124,7 @@ assert.deepEqual(await P.sendPriceRequests(D1), { sent: 0, queued: 0, refused: [
 assert.equal(getSettings().procurement.autoSend, false); S.pricing.requestAutoSend = false; assert.deepEqual(await P.sendPriceRequests(plus(2)), { sent: 0, queued: 2, refused: [] }, "with the switch off they wait for the owner"); S.pricing.requestAutoSend = true; S.pricing.requestDaily = false; assert.equal(P.dailyPlan(plus(3)).priceUpdateDue.length, 0); S.pricing.requestDaily = true;
 assert.deepEqual(P.awaitingPrices(D1).map((x) => x.name), ["Savanna Fuels", "Depot Co"]);
 // replies are read and recorded, then the CFO sheet is recomputed by code; a big move goes to a human
-let ran = 0; const collect = (async () => { ran++; await P.recordQuote({ supplierId: A.id, item: "fuel", airport: "HKJK", value: 1.15, unit: "USD/L", receivedDate: "2026-12-16", source: "email" }, "system", D1); await P.recordQuote({ supplierId: B.id, item: "depot", value: 0.035, unit: "USD/L", receivedDate: "2026-12-16", source: "email" }, "system", D1); return { text: "recorded 2" }; }) as any;
+let ran = 0; const collect = (async () => { ran++; await P.recordQuote({ supplierId: A.id, item: "fuel", airport: "HKJK", value: 1.15, unit: "USD/L", receivedDate: "2026-12-16", source: "email" }, "internal", D1); await P.recordQuote({ supplierId: B.id, item: "depot", value: 0.035, unit: "USD/L", receivedDate: "2026-12-16", source: "email" }, "internal", D1); return { text: "recorded 2" }; }) as any;
 await collect(); { const sh = DP.computeDailyPrices(D1); await DP.raiseFlags(sh, D1); assert.ok(sh.flags.some((f) => /HKJK: cost moved \+4.41%/.test(f))); assert.match(P.listTasks("open").at(-1)!.title, /Fuel cost move/); }
 const h = DP.priceFor("HKJK", D1)!; assert.deepEqual([h.costUsdPerL, h.sellUsdPerL, h.floorUsdPerL, h.stale, h.changePct], [1.185, 1.2, 1.199, false, 4.41]); assert.deepEqual(DP.priceFor("FAOR", D1)!.changePct, 0);
 assert.deepEqual([DP.priceFor("HKJK", plus(3))!.stale, DP.priceFor("HKJK", plus(3))!.note], [true, "last sheet is from 2026-12-16"], "an old sheet is never passed off as today's");
@@ -177,7 +177,7 @@ const k2 = Q.draftQuote({ airport: "HKJK", litres: 7000 }, { channel: "email", e
 // ---------------------------------------------------------------- the fee, the floor and the day a quotation is for
 {
   // a supplier that delivers onto the aircraft: its price IS the landed cost (no depot added); the fee is the smaller of 4% and 0.045
-  assert.ok((await P.recordQuote({ supplierId: A.id, item: "all_in", airport: "FZAA", value: 0.9, unit: "USD/L", receivedDate: "2026-12-15", validUntil: "2026-12-18", source: "email" }, "system", NOW) as any).ok);
+  assert.ok((await P.recordQuote({ supplierId: A.id, item: "all_in", airport: "FZAA", value: 0.9, unit: "USD/L", receivedDate: "2026-12-15", validUntil: "2026-12-18", source: "email" }, "internal", NOW) as any).ok);
   const z = DP.computeDailyPrices(NOW).rows.find((r) => r.icao === "FZAA")!;
   assert.deepEqual([z.costUsdPerL, z.sellUsdPerL, z.floorUsdPerL, z.absoluteFloorUsdPerL, z.validThrough], [0.9, 0.915, 0.914, 0.9006, "2026-12-18"], "0.9 + min(4% = 0.036, 0.045); floor fee 195,500 / 15,000,000 = 0.01303; absolute floor + 0.0006");
   { const PM = await import("../src/core/pricingModel.js"); const fl = (start: string) => { S.pricing.salesStart = start; const keepA = S.pricing.actualLitres.slice(); S.pricing.actualLitres = PM.PLAN_LITRES_Q.slice(); try { return DP.computeDailyPrices(NOW).rows.find((r) => r.icao === "FZAA")!.floorUsdPerL; } finally { S.pricing.actualLitres = keepA; } };

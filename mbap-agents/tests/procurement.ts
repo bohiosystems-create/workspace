@@ -53,7 +53,7 @@ P.addContract({ supplierId: "S-0001", item: "fuel", airport: "hkjk", usdPerLitre
 P.addContract({ supplierId: "S-0001", item: "fuel", usdPerLitre: 1.09, startDate: "2026-01-01", endDate: iso(plus(40)) }, "internal", NOW); assert.equal(P.listContracts().filter((c) => c.item === "fuel" && !c.airport).length, 1); assert.equal(P.listContracts(false).filter((c) => c.status === "ended").length, 1);
 
 // ---------------------------------------------------------------- quotes: normalised and checked in code
-const q = async (o: any, now = NOW) => P.recordQuote({ supplierId: "S-0002", item: "fuel", value: 1.05, unit: "USD/L", receivedDate: iso(now), source: "email", ...o }, "system", now) as any;
+const q = async (o: any, now = NOW) => P.recordQuote({ supplierId: "S-0002", item: "fuel", value: 1.05, unit: "USD/L", receivedDate: iso(now), source: "email", ...o }, "internal", now) as any;
 near((await q({ value: 3, unit: "USD/gal", receivedDate: iso(plus(-1)) })).usdPerLitre, 3 / 3.785411784, 1e-5);
 near((await q({ value: 900, unit: "USD/MT", receivedDate: iso(plus(-2)) })).usdPerLitre, 0.72, 1e-5);   // 900 USD per tonne at 0.8 kg/L = 0.72 USD/L
 assert.equal(P.listQuotes({ supplierId: "S-0002", status: "open" }).length, 1, "a supplier's newer quote supersedes its older one for the same item");
@@ -133,9 +133,9 @@ cfg.autoSend = false;
 // ---------------------------------------------------------------- awards: the agent recommends, the owner decides, then (and only then) acceptance
 const live = P.listQuotes({ supplierId: "S-0002", item: "fuel", status: "open" }).filter((x) => !x.airport)[0]; assert.equal(live.usdPerLitre, 1.05, "the latest quote from this supplier");
 assert.match(String(P.recommendAward({ quoteId: "Q-9999", rationale: "x" }, NOW)), /unknown quote/);
-P.setSupplierStatus("S-0004", "prospect", "internal"); const pq = await P.recordQuote({ supplierId: "S-0004", item: "fuel", value: 1.0, unit: "USD/L", receivedDate: iso(NOW), source: "web", sourceUrl: "https://steppefuel.example/prices" }, "system", NOW) as any;
+P.setSupplierStatus("S-0004", "prospect", "internal"); const pq = await P.recordQuote({ supplierId: "S-0004", item: "fuel", value: 1.0, unit: "USD/L", receivedDate: iso(NOW), source: "web", sourceUrl: "https://steppefuel.example/prices" }, "internal", NOW) as any;
 assert.match(String(P.recommendAward({ quoteId: pq.id, rationale: "cheap" }, NOW)), /REFUSED: Steppe Fuel Trading is prospect: the owner must clear this supplier first/, "no award to an uncleared supplier, however cheap");
-const best = await P.recordQuote({ supplierId: "S-0002", item: "fuel", value: 1.05, unit: "USD/L", receivedDate: iso(NOW), validUntil: iso(plus(30)), terms: "Delivered, 30 days", source: "email" }, "system", NOW) as any;
+const best = await P.recordQuote({ supplierId: "S-0002", item: "fuel", value: 1.05, unit: "USD/L", receivedDate: iso(NOW), validUntil: iso(plus(30)), terms: "Delivered, 30 days", source: "email" }, "internal", NOW) as any;
 const rec = await P.recommendAward({ quoteId: best.id, rationale: "Lowest delivered price, 30 day terms, same product spec, two supply points", contractEnd: "2027-12-15" }, NOW) as any; assert.equal(rec.isNew, true);
 const aw = P.listTasks("open").find((x) => x.kind === "award")!; assert.deepEqual([aw.urgency, aw.savingsUsdYear, aw.supplierId, aw.termEnd], ["high", 48000, "S-0002", "2027-12-15"], "48,000 USD a year is above the 25,000 threshold: high priority");
 assert.match(aw.details, /Estimated saving 48000 USD a year on 100000 L a month/); assert.match(aw.details, /nothing is signed or ordered by the agent/i);
@@ -154,12 +154,12 @@ assert.match(await acc({ body: "We accept 1.05 per litre and will place the orde
 assert.match(await acc(), /^Draft M-/); await P.resolveMessage(P.pendingMessages().at(-1)!.id, true, NOW); assert.equal(outbox().at(-1).to, "trade@savanna.example");
 assert.match(await acc({}, plus(5)), /an acceptance can only follow an award/, "one approval, one acceptance");
 // rejecting: quote is rejected and nothing is recorded
-const q2 = await P.recordQuote({ supplierId: "S-0003", item: "depot", value: 0.018, unit: "USD/L", receivedDate: iso(NOW), validUntil: iso(plus(30)), source: "email" }, "system", NOW) as any;
+const q2 = await P.recordQuote({ supplierId: "S-0003", item: "depot", value: 0.018, unit: "USD/L", receivedDate: iso(NOW), validUntil: iso(plus(30)), source: "email" }, "internal", NOW) as any;
 await P.recommendAward({ quoteId: q2.id, rationale: "cheaper" }, NOW); const t2 = P.listTasks("open").find((x) => x.kind === "award")!; assert.deepEqual([t2.urgency, t2.savingsUsdYear], ["normal", 14400], "0.012 x 100,000 x 12 = 14,400: below the 25,000 threshold");
 assert.match(P.resolveTask(t2.id, false, "keep current", "internal", NOW), /rejected\. Quote Q-\d+ rejected/); assert.equal(P.currentPrice("depot")!.usdPerLitre, 0.03);
 // an award for a quote that has since gone stale is refused at decision time too
-const q3 = await P.recordQuote({ supplierId: "S-0003", item: "depot", value: 0.017, unit: "USD/L", receivedDate: iso(NOW), validUntil: iso(plus(30)), source: "email" }, "system", NOW) as any; await P.recommendAward({ quoteId: q3.id, rationale: "cheaper still" }, NOW);
-await P.recordQuote({ supplierId: "S-0003", item: "depot", value: 0.019, unit: "USD/L", receivedDate: iso(plus(1)), source: "email" }, "system", plus(1)); // supersedes q3
+const q3 = await P.recordQuote({ supplierId: "S-0003", item: "depot", value: 0.017, unit: "USD/L", receivedDate: iso(NOW), validUntil: iso(plus(30)), source: "email" }, "internal", NOW) as any; await P.recommendAward({ quoteId: q3.id, rationale: "cheaper still" }, NOW);
+await P.recordQuote({ supplierId: "S-0003", item: "depot", value: 0.019, unit: "USD/L", receivedDate: iso(plus(1)), source: "email" }, "internal", plus(1)); // supersedes q3
 const t3 = P.listTasks("open").find((x) => x.quoteId === q3.id)!; assert.match(P.resolveTask(t3.id, true, "", "internal", plus(1)), /REFUSED: quote .* is superseded/); assert.equal(P.currentPrice("depot")!.usdPerLitre, 0.03); assert.equal(P.listTasks("open").some((x) => x.id === t3.id), true, "the decision stays open");
 
 // ---------------------------------------------------------------- new suppliers wait for the owner's clearance

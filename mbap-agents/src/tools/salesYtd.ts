@@ -39,6 +39,13 @@ export const supplierCadenceTool = betaZodTool({
   inputSchema: z.object({ action: z.enum(["list", "set", "clear"]), supplierId: z.string().optional(), every: z.enum(["daily", "weekdays", "weekly", "monthly"]).optional(), weekday: z.number().int().optional(), dayOfMonth: z.number().int().optional() }),
   run: async (i: any) => { if (kind() !== "internal") return "REFUSED: only the owner manages supplier schedules."; const C = await import("../core/supplierCadence.js"); if (i.action === "list") return JSON.stringify(C.supplierStatusList().map(({ email, ...x }) => x)); if (!i.supplierId) return "REFUSED: which supplier (id from list)?"; return C.setCadence(i.supplierId, i.action === "clear" ? null : { every: i.every, weekday: i.weekday, dayOfMonth: i.dayOfMonth }, "owner"); },
 });
+export const supplierPricesTool = betaZodTool({
+  name: "supplier_prices", description: "OWNER ONLY. New supplier prices wait for the owner's approval before they are used. 'list' shows them (id, supplier, airport, item, USD/L, % against the price used now); 'approve' or 'decline' one by id (Q-xxxx), only when the owner says so in this conversation. Approving puts it in the price sheet.",
+  inputSchema: z.object({ action: z.enum(["list", "approve", "decline"]), id: z.string().optional() }),
+  run: async (i: any) => { if (kind() !== "internal") return "REFUSED: only the owner approves supplier prices."; const P = await import("../core/procurement.js");
+    if (i.action === "list") return JSON.stringify(P.pendingPrices().map((q) => ({ id: q.id, supplier: q.supplier, airport: q.airport, item: q.item, usdPerLitre: q.usdPerLitre, current: q.current, pct: q.pct, received: q.receivedDate, validUntil: q.validUntil })));
+    if (!i.id) return "REFUSED: which price (Q-xxxx from list)?"; const r = await P.decidePrice(i.id, i.action === "approve", "internal"); if (i.action === "approve" && !r.startsWith("REFUSED")) (await import("../core/dailyPrice.js")).computeDailyPrices(); return r; },
+});
 export const instinctAcceptTool = betaZodTool({
   name: "decide_instinct_acceptance", description: "OWNER ONLY. Confirm or refuse a client's acceptance that Instinct reported (it waits in 'list' until the owner decides). Confirming records the sale and starts the fuel arrangements. Only when the owner says so in this conversation.",
   inputSchema: z.object({ action: z.enum(["list", "confirm", "refuse"]), quoteId: z.string().optional() }),

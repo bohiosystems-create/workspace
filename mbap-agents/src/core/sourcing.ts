@@ -14,6 +14,7 @@ import { cfg, closeQuote, draftQuote, getQuote, isJetA1, notifyAfter, registerSo
 import { priceFor, computeDailyPrices } from "./dailyPrice.js";
 import { FAST_MODEL } from "./models.js";
 import { blockSupplierMail } from "./supplierGuard.js";
+import { lookalikeOf } from "./fraudGuard.js";
 import type { AgentDef, Session } from "./types.js";
 
 /**
@@ -25,7 +26,7 @@ import type { AgentDef, Session } from "./types.js";
  *  5. the client hears "still working on it" after an hour; if the owner does not answer for 6 hours the client is told we cannot help this time.
  */
 export const MAX_OUTREACH = 5;
-export interface Outreach { id: string; name: string; email: string; supplierId?: string; sentAt: string; reply?: { at: string; text: string; summary: string; priceUsdPerL?: number; basis: "all_in" | "fuel"; validUntil?: string; paymentTerms?: string; supplyTerms?: string }; approved?: boolean; rejected?: boolean }
+export interface Outreach { id: string; name: string; email: string; supplierId?: string; sentAt: string; /** test quote or before launch: recorded, NOT sent */ testOnly?: boolean; foundBy?: "instinct" | "owner" | "agent"; sourceUrl?: string; reply?: { at: string; text: string; summary: string; priceUsdPerL?: number; basis: "all_in" | "fuel"; validUntil?: string; paymentTerms?: string; supplyTerms?: string }; approved?: boolean; rejected?: boolean }
 export interface Case { id: string; quoteId: string; airport: string; upliftDate?: string; started: string; status: "searching" | "open" | "priced" | "closed"; outreaches: Outreach[]; extraApproved: boolean; extraAskedAt?: string; ownerSince?: string; ownerChases: number; workingNoteSent?: boolean; closedNote?: string }
 interface Store { n: number; cases: Case[] }
 const st = () => loadJson<Store>("sourcing", { n: 0, cases: [] }), save = (s: Store) => saveJson("sourcing", s);
@@ -38,22 +39,23 @@ export async function openCase(q: Quote, now = new Date(), run: typeof runAgent 
   if (!q.airport || !isJetA1(q.product) || q.priceUsdPerL !== undefined || priceFor(q.airport, now)) return "not needed";
   const s = st(), have = s.cases.find((c) => c.quoteId === q.id && c.status !== "closed"); if (have) return `case ${have.id} already open`;
   const c: Case = { id: `S-${String(++s.n).padStart(4, "0")}`, quoteId: q.id, airport: q.airport, upliftDate: q.upliftDate, started: now.toISOString(), status: "searching", outreaches: [], extraApproved: false, ownerChases: 0 }; s.cases.push(c); save(s); audit({ type: "sourcing_opened", id: c.id, quote: q.id, airport: q.airport });
-  await tellOwner(`No supplier at ${q.airport}: sourcing ${c.id}`, `${q.id} (${q.airportName ?? q.airport}, ${q.litres?.toLocaleString("en-US") ?? "?"} L, uplift ${q.upliftDate ?? "?"}) has no supplier account and no price. Suppliers have to be found and written to (up to ${MAX_OUTREACH} enquiries). Nothing is quoted or bought before you approve a supplier and its price.`, `sourcing:${c.id}`);
+  await tellOwner(`No supplier at ${q.airport}: sourcing ${c.id}`, `${q.id} (${q.airportName ?? q.airport}, ${q.litres?.toLocaleString("en-US") ?? "?"} L, uplift ${q.upliftDate ?? "?"}) has no supplier account and no price. Instinct searches for suppliers there and sends their contacts; code writes the enquiry (up to ${MAX_OUTREACH}; for a TEST quote or before launch nothing is sent, you see what would have been sent in tellus, Prices tab). Nothing is quoted or bought before you approve a supplier and its price.`, `sourcing:${c.id}`);
   const s2 = st(), c2 = s2.cases.find((x) => x.id === c.id)!; if (c2.status === "searching") { c2.status = "open"; save(s2); } return `sourcing ${c.id} started: ${c2.outreaches.length} enquiries sent`;
 }
 registerSourcing((q, now) => openCase(q, now));
 
 const enquiryText = (c: Case) => ({ subject: `Jet A-1 enquiry: ${getAirport(c.airport)?.name ?? c.airport} (${c.airport})${c.upliftDate ? `, uplift ${c.upliftDate}` : ""}`, body: `Good day,\n\nWe are looking to buy Jet A-1 (ASTM D1655 / DEF STAN 91-091) into-plane at ${getAirport(c.airport)?.name ?? c.airport} (${c.airport})${c.upliftDate ? ` for an uplift on ${c.upliftDate}` : ""}. Could you please send us:\n\n- your price per litre in USD, delivered into-plane, and what it includes (taxes, fees, into-plane service);\n- the date until which that price holds;\n- your payment terms;\n- your terms of supply (minimum quantity, notice needed, release documents, any restrictions).\n\nThis is an enquiry only and commits neither side. Thank you.\n\nKind regards,\nm.b.a.p. procurement` });
 /** One enquiry. Code enforces the limit and the wording. */
-export async function sendEnquiry(caseId: string, to: { name: string; email: string; sourceUrl?: string }, now = new Date()): Promise<string> {
+export async function sendEnquiry(caseId: string, to: { name: string; email: string; sourceUrl?: string; foundBy?: Outreach["foundBy"] }, now = new Date()): Promise<string> {
   const s = st(), c = s.cases.find((x) => x.id.toUpperCase() === caseId.toUpperCase()); if (!c || c.status === "closed") return "REFUSED: no open case with that id";
-  if (blockSupplierMail(c.quoteId, "sourcing_enquiry", to.email)) return "REFUSED: this is a test quote, or m.b.a.p. has not started operations: no supplier is contacted.";
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to.email)) return "REFUSED: that is not an email address"; if (c.outreaches.some((o) => o.email.toLowerCase() === to.email.toLowerCase())) return "already asked: that address got an enquiry";
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to.email)) return "REFUSED: that is not an email address";
+  { const fake = lookalikeOf(to.email); if (fake) return `REFUSED: ${to.email.split("@")[1]} imitates ${fake}`; } if (c.outreaches.some((o) => o.email.toLowerCase() === to.email.toLowerCase())) return "already asked: that address got an enquiry";
   if (c.outreaches.length >= MAX_OUTREACH && !c.extraApproved) { if (!c.extraAskedAt) { c.extraAskedAt = now.toISOString(); c.ownerSince ??= now.toISOString(); save(s); await tellOwner(`More outreach needs your approval: ${c.id}`, `${c.id} (${c.airport}): ${MAX_OUTREACH} suppliers have been asked and I found more (${to.name}). Reply "approve more ${c.id}" to allow further enquiries.`, `sourcing:${c.id}:more`); } return `REFUSED: ${MAX_OUTREACH} enquiries are the limit; the owner was asked to approve more`; }
-  const sup = saveSupplier({ name: to.name, category: "fuel_supply", country: "unknown", airports: [c.airport], email: to.email, sourceUrl: to.sourceUrl, notes: `found for sourcing ${c.id}` }, "system", now), t = enquiryText(c);
-  await sendMail({ to: to.email, subject: t.subject, body: t.body, kind: "procurement", ref: `${c.id}`, from: mailboxOf("procurement") });
-  const o: Outreach = { id: `${c.id}.${c.outreaches.length + 1}`, name: to.name.slice(0, 80), email: to.email.toLowerCase(), supplierId: sup.ok ? sup.id : undefined, sentAt: now.toISOString() }; c.outreaches.push(o); c.status = "open"; save(s); audit({ type: "sourcing_enquiry", id: o.id, to: o.email });
-  return `Enquiry ${o.id} sent to ${o.name}.`;
+  const testOnly = blockSupplierMail(c.quoteId, "sourcing_enquiry", to.email), t = enquiryText(c); // test quote or before launch: recorded as "would have been sent", nothing leaves
+  const sup = testOnly ? { ok: false as const } : saveSupplier({ name: to.name, category: "fuel_supply", country: "unknown", airports: [c.airport], email: to.email, sourceUrl: to.sourceUrl, notes: `found for sourcing ${c.id}` }, "system", now);
+  if (!testOnly) await sendMail({ to: to.email, subject: t.subject, body: t.body, kind: "procurement", ref: `${c.id}`, from: mailboxOf("procurement") });
+  const o: Outreach = { id: `${c.id}.${c.outreaches.length + 1}`, name: to.name.slice(0, 80), email: to.email.toLowerCase(), supplierId: sup.ok ? (sup as any).id : undefined, sentAt: now.toISOString(), testOnly: testOnly || undefined, foundBy: to.foundBy, sourceUrl: to.sourceUrl?.slice(0, 300) }; c.outreaches.push(o); c.status = "open"; save(s); audit({ type: testOnly ? "sourcing_enquiry_test_only" : "sourcing_enquiry", id: o.id, to: o.email });
+  return testOnly ? `TEST: enquiry ${o.id} to ${o.name} (${o.email}) was recorded but NOT sent (test quote, or before launch). This is what would have gone:\n\nSubject: ${t.subject}\n\n${t.body}` : `Enquiry ${o.id} sent to ${o.name}.`;
 }
 /** A supplier's answer, recorded as it was stated. The owner gets the full text and a summary and decides. */
 export async function logReply(caseId: string, who: { outreachId?: string; email?: string }, r: { fullReply: string; summary: string; priceUsdPerL?: number; basis?: "all_in" | "fuel"; validUntil?: string; paymentTerms?: string; supplyTerms?: string }, now = new Date()): Promise<string> {
@@ -99,5 +101,13 @@ export async function sweepSourcing(now = new Date()): Promise<string[]> {
   return out;
 }
 async function clientNote(q: Quote, text: string) { const { sendClientNote } = await import("./lifecycle.js"); return sendClientNote(q, `Re: your fuel request (${q.id})`, text); }
+/** For Instinct: what to search for. No client, no price, no supplier names it did not find itself. */
+export const sourcingForInstinct = () => cases(true).filter((c) => c.status !== "priced").map((c) => ({ caseId: c.id, airport: c.airport, airportName: getAirport(c.airport)?.name ?? null, city: (getAirport(c.airport) as any)?.city ?? null, country: (getAirport(c.airport) as any)?.country ?? null, upliftDate: c.upliftDate ?? null, enquiries: c.outreaches.length, limit: c.extraApproved ? null : MAX_OUTREACH, alreadyAsked: c.outreaches.map((o) => o.email.split("@")[1]) }));
+/** For tellus: every case with its enquiries (sent or test-only) and replies. */
+export const sourcingView = () => cases().slice(-30).reverse().map((c) => ({ id: c.id, airport: c.airport, quoteId: c.quoteId, status: c.status, started: c.started, outreaches: c.outreaches.map((o) => ({ id: o.id, name: o.name, email: o.email, testOnly: !!o.testOnly, foundBy: o.foundBy, sourceUrl: o.sourceUrl, sentAt: o.sentAt, replied: !!o.reply, priceUsdPerL: o.reply?.priceUsdPerL, approved: !!o.approved, rejected: !!o.rejected })) }));
+/** Offers from sourcing replies that wait for the owner (approve = the supplier is cleared at that price). */
+export const pendingOffers = () => cases(true).flatMap((c) => c.outreaches.filter((o) => o.reply && !o.approved && !o.rejected).map((o) => ({ id: o.id, caseId: c.id, airport: c.airport, supplier: o.name, email: o.email, priceUsdPerL: o.reply!.priceUsdPerL ?? null, basis: o.reply!.basis, validUntil: o.reply!.validUntil ?? null, paymentTerms: o.reply!.paymentTerms ?? null, summary: o.reply!.summary, at: o.reply!.at })));
+/** The outreach a sender's address belongs to, in an open case. */
+export const outreachFor = (email: string) => { const e = email.trim().toLowerCase(); for (const c of cases(true)) { const o = c.outreaches.find((x) => x.email === e && !x.testOnly); if (o) return { caseId: c.id, airport: c.airport, outreachId: o.id }; } return null; };
 export const openSourcing = () => cases(true).map((c) => ({ id: c.id, airport: c.airport, quote: c.quoteId, asked: c.outreaches.length, replies: c.outreaches.filter((o) => o.reply).length, awaitingOwner: !!c.ownerSince }));
 void supplyOk;

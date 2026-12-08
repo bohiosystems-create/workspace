@@ -394,7 +394,7 @@ export async function ownerCommand(from: string, text: string): Promise<string |
 }
 /** The owner answers a "Quote waiting" email: "approve 3FA9C1" or "decline 3FA9C1 too low". The sender must be the owner's address AND quote the code that only the notification carried, so a forged From line alone cannot send anything. */
 export async function emailApproval(from: string, subject: string, body: string, now = new Date()): Promise<string | null> {
-  const owner = ownerMailbox()?.toLowerCase(); if (!owner || from.toLowerCase() !== owner) return null;
+  const owners = [ownerMailbox(), ...(process.env.REPORT_TO ?? "").split(",")].map((x) => (x ?? "").trim().toLowerCase()).filter(Boolean); if (!owners.includes(from.trim().toLowerCase())) return null; // any of the owner's addresses (e.g. a new @mbapenergy.com one)
   const m = /^\s*(approve|yes|send|decline|reject|no)\b[ \t]*([A-Fa-f0-9]{6})?[ \t]*(.*)$/im.exec(body.trim().split(/\r?\n/).find((l) => l.trim()) ?? ""); if (!m) return null;
   const id = (/\bQ-\d{4}\b/i.exec(subject) ?? /\bQ-\d{4}\b/i.exec(body))?.[0].toUpperCase(); if (!id) return null; const q = getQuote(id); if (!q) return null;
   if (!q.emailCode || (m[2] ?? "").toUpperCase() !== q.emailCode) return `${id}: not changed. Reply with the approval code from the notification email (for example "approve ${q.emailCode ?? "CODE"}"), or use WhatsApp or the Quotes tab.`;
