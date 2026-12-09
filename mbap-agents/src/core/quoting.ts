@@ -1,3 +1,4 @@
+import { chaseOwner } from "./ownerNotify.js";
 import { prelaunchTester } from "./prelaunch.js";
 import { utcDay } from "./clock.js";
 import type { Extraction } from "./extract.js";
@@ -226,7 +227,7 @@ export async function slaNudges(now = new Date()): Promise<string[]> {
     const due = Math.min(CHASE_MAX, el < 3 * every ? Math.floor(el / every) : 3 + Math.floor((el - 3 * every) / 3_600_000));
     if (due < 1 || due <= (q.chases ?? 0)) continue; q.chases = due; out.push(`${q.id}: ${left > 0 ? `due to the customer in ${Math.max(1, Math.round(left))} minutes` : `${Math.max(1, Math.round(-left))} minutes past the time we promised`}. Approve or decline.`);
   }
-  if (out.length) { save(s); const n = (process.env.OWNER_WHATSAPP ?? "").split(",").map((v) => v.trim()).filter(Boolean)[0], to = ownerMailbox(); for (const t of out) { if (n && waConfigured()) await sendWhatsAppText(n, `${t}\nReply "approve ${t.slice(0, 6)}" or "decline ${t.slice(0, 6)}".`, { audience: "owner" }).catch(() => undefined); if (to) await sendMail({ to, subject: `Quote deadline: ${t.slice(0, 6)}`, body: t, kind: "report", ref: t.slice(0, 6), gate: { audience: "owner" } }).catch(() => undefined); } audit({ type: "quote_sla_nudge", n: out.length }); }
+  if (out.length) { save(s); for (const t of out) await chaseOwner(`${t}\nReply "approve ${t.slice(0, 6)}" or "decline ${t.slice(0, 6)}".`, t.slice(0, 6)); audit({ type: "quote_sla_nudge", n: out.length }); } // chases: WhatsApp only
   return out;
 }
 

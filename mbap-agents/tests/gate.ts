@@ -98,7 +98,7 @@ console.log("clock ok");
   for (let i = 0; i < 7; i++) assert.match(await SO.sendEnquiry(c.id, { name: `Sup ${i}`, email: `s${i}@sup${i}.example` }, NOW), /^TEST: enquiry/, "test-only enquiries do not use up the limit of 5");
   const n = outbox().length; assert.deepEqual((await SO.sweepSourcing(new Date(NOW.getTime() + 23 * 36e5))).filter((x) => /keep looking/.test(x)), []);
   assert.ok((await SO.sweepSourcing(new Date(NOW.getTime() + 25 * 36e5))).some((x) => /keep looking or close/.test(x)), "after 24 hours without an offer the owner is asked");
-  assert.ok(outbox().slice(n).some((m) => m.to === "owner@mbap.example" && /No supplier offer yet/.test(m.subject)));
+  assert.ok(!outbox().slice(n).some((m) => m.to === "owner@mbap.example" && /No supplier offer yet/.test(m.subject)), "a chase: WhatsApp only, never by email");
   assert.ok(!outbox().slice(n).some((m) => m.to === "ops@real2.example"), "before launch the client gets no 'still working' note");
   assert.match(await SO.keepOrClose(c.id, true, new Date(NOW.getTime() + 26 * 36e5)), /still looking/);
   assert.deepEqual((await SO.sweepSourcing(new Date(NOW.getTime() + 40 * 36e5))).filter((x) => /keep looking/.test(x)), [], "kept: not asked again for another 24 hours");

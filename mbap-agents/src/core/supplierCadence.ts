@@ -2,7 +2,7 @@ import { addDays, dubaiDay, dubaiHour } from "./clock.js";
 import { audit } from "./audit.js";
 import { loadJson, saveJson } from "./persist.js";
 import { getSettings } from "./settings.js";
-import { tellOwner } from "./ownerNotify.js";
+import { tellOwner, chaseOwner } from "./ownerNotify.js";
 import { prelaunch } from "./prelaunch.js";
 import { listSuppliers, listQuotes, getSupplier, submitSupplierMessage } from "./procurement.js";
 
@@ -59,6 +59,6 @@ export async function chaseLatePrices(now = new Date()): Promise<string[]> {
     const r = await submitSupplierMessage({ supplierId: x.id, kind: "followup", subject: t.subject, body: t.body, ownerSwitchedOn: true }, "system", now).catch((e) => `FAILED: ${String(e).slice(0, 80)}`);
     audit({ type: "supplier_price_chase", supplier: x.id, due: x.lateSince, result: String(r).slice(0, 60) }); out.push(`${x.name}: prices due ${x.lateSince} not received; chase: ${String(r).slice(0, 80)}`);
   }
-  if (out.length) await tellOwner("Supplier prices late", `These suppliers have not sent the prices that were due:\n\n${out.map((l) => "- " + l).join("\n")}`, `price-chase:${dubaiDate(now)}`).catch(() => undefined);
+  if (out.length) await chaseOwner(`These suppliers have not sent the prices that were due:\n\n${out.map((l) => "- " + l).join("\n")}`, `price-chase:${dubaiDate(now)}`).catch(() => undefined);
   return out;
 }

@@ -5,7 +5,7 @@ import { audit } from "./audit.js";
 import { loadJson, saveJson } from "./persist.js";
 import { sendMail } from "./mail.js";
 import { mailboxOf } from "./mailboxes.js";
-import { tellOwner } from "./ownerNotify.js";
+import { tellOwner, chaseOwner } from "./ownerNotify.js";
 import { isOwnerNumber } from "./lines.js";
 import { chasesPaused } from "./pause.js";
 import { getSettings, saveSettings } from "./settings.js";
@@ -108,13 +108,13 @@ export async function sweepSourcing(now = new Date()): Promise<string[]> {
       if (!c.ownerSince && !c.quietAskedAt && !waiting && c.status !== "priced" && now.getTime() - quietFrom >= QUIET_HOURS * 3_600_000) {
         const s = st(), x = s.cases.find((y) => y.id === c.id)!; x.quietAskedAt = x.ownerSince = now.toISOString(); save(s); c.ownerSince = x.ownerSince;
         const asked = realSent(c), tests = c.outreaches.length - asked;
-        await tellOwner(`No supplier offer yet: ${c.id} ${c.airport}`, `${c.id} (${c.airport}, quote ${c.quoteId}) has had no supplier offer for ${QUIET_HOURS} hours. ${asked} enquir${asked === 1 ? "y was" : "ies were"} sent${tests ? ` (${tests} more recorded as test only, not sent)` : ""}.\n\nReply "keep ${c.id}" to keep looking for another ${QUIET_HOURS} hours, or "close ${c.id}" to tell the client we cannot help this time. You can also do this in tellus (Prices, Sourcing). Without an answer it is closed in 6 hours.`, `sourcing:${c.id}:quiet:${c.keptAt ?? ""}`);
+        await chaseOwner(`${c.id} (${c.airport}, quote ${c.quoteId}) has had no supplier offer for ${QUIET_HOURS} hours. ${asked} enquir${asked === 1 ? "y was" : "ies were"} sent${tests ? ` (${tests} more recorded as test only, not sent)` : ""}.\n\nReply "keep ${c.id}" to keep looking for another ${QUIET_HOURS} hours, or "close ${c.id}" to tell the client we cannot help this time. You can also do this in tellus (Prices, Sourcing). Without an answer it is closed in 6 hours.`, `sourcing:${c.id}:quiet:${c.keptAt ?? ""}`);
         out.push(`${c.id}: owner asked to keep looking or close`);
       } }
     if (c.ownerSince) {
       const waited = now.getTime() - Date.parse(c.ownerSince), s = st(), x = s.cases.find((y) => y.id === c.id)!;
       if (waited >= 6 * 3_600_000) { x.status = "closed"; x.closedNote = "owner did not answer for 6 hours"; save(s); await closeQuote(q.id, `sourcing ${c.id}: the owner did not answer for 6 hours`, now); await tellOwner(`Closed ${c.id}`, `${c.id} (${c.airport}) was closed after 6 hours without your answer. The client was told we cannot help this time.`, `sourcing:${c.id}:closed`); out.push(`${c.id}: closed`); continue; }
-      const due = Math.floor(waited / 3_600_000); if (due >= 1 && due > x.ownerChases && !chasesPaused(now)) { x.ownerChases = due; save(s); await tellOwner(`Waiting for you: ${c.id}`, `${c.id} (${c.airport}) is waiting for your approval (${due} hour${due > 1 ? "s" : ""}). Reply "recap" to see everything pending. After 6 hours the client is told we cannot help.`, `sourcing:${c.id}:chase${due}`); out.push(`${c.id}: owner chased`); }
+      const due = Math.floor(waited / 3_600_000); if (due >= 1 && due > x.ownerChases && !chasesPaused(now)) { x.ownerChases = due; save(s); await chaseOwner(`${c.id} (${c.airport}) is waiting for your approval (${due} hour${due > 1 ? "s" : ""}). Reply "recap" to see everything pending. After 6 hours the client is told we cannot help.`, `sourcing:${c.id}:chase${due}`); out.push(`${c.id}: owner chased`); }
     }
   }
   return out;

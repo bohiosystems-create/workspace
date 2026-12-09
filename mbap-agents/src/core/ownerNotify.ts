@@ -11,3 +11,11 @@ export async function tellOwner(subject: string, text: string, ref: string): Pro
   if (n && channelReady("whatsapp")) await sendWhatsAppText(n, text, { audience: "owner" }).catch((e) => audit({ type: "owner_wa_failed", error: String(e).slice(0, 100) }));
   if (to) await sendMail({ to, subject, body: text, kind: "report", ref, gate: { audience: "owner" } }).catch((e) => audit({ type: "owner_mail_failed", error: String(e).slice(0, 100) }));
 }
+
+/** A chase (a reminder that something still waits for the owner): WhatsApp only, never email, so the owner's inbox is not clogged.
+ *  Without WhatsApp connected the chase is not sent anywhere: it stays visible in tellus and is recorded. */
+export async function chaseOwner(text: string, ref: string): Promise<boolean> {
+  const n = ownerNumbers()[0];
+  if (!n || !channelReady("whatsapp")) { audit({ type: "owner_chase_not_sent", ref, why: "WhatsApp not connected (chases never go by email)" }); return false; }
+  try { await sendWhatsAppText(n, text, { audience: "owner" }); return true; } catch (e) { audit({ type: "owner_wa_failed", error: String(e).slice(0, 100) }); return false; }
+}

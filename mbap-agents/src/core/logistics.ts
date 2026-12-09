@@ -1,3 +1,4 @@
+import { chaseOwner } from "./ownerNotify.js";
 import { parseUtc } from "./clock.js";
 import { utcDay } from "./clock.js";
 import { costInUse, listQuotes, quoteIsLive } from "./procurement.js";
@@ -165,7 +166,7 @@ async function addMessage(s: Store, j: Job, p: Party, kind: MKind, b: { subject:
   if (cfg().autoSend || awayJob(j.quoteId)) { save(s); try { await deliverMsg(s, m, now); } catch (e) { if (!String(e).includes("UNPAID")) throw e; } } // unpaid: it waits for the payment
   return true;
 }
-function alert(s: Store, jobId: string | undefined, text: string, urgent: boolean, now: Date) { s.alerts.push({ ts: now.toISOString(), jobId, text, urgent }); if (s.alerts.length > 100) s.alerts.shift(); audit({ type: "logistics_alert", jobId, urgent }); const to = ownerMailbox(); if (urgent && to) void sendMail({ to, subject: `Logistics: ${jobId ?? ""} needs you`.trim(), body: text, kind: "logistics", ref: jobId ?? "alert", gate: { audience: "owner" } }).catch(() => undefined); }
+function alert(s: Store, jobId: string | undefined, text: string, urgent: boolean, now: Date) { s.alerts.push({ ts: now.toISOString(), jobId, text, urgent }); if (s.alerts.length > 100) s.alerts.shift(); audit({ type: "logistics_alert", jobId, urgent }); if (urgent) void chaseOwner(`Logistics ${jobId ?? ""}: ${text}`, jobId ?? "alert").catch(() => undefined); } // a chase: WhatsApp only, the alert stays in tellus
 async function deliverMsg(s: Store, m: JMsg, now: Date) {
   const j = s.jobs.find((x) => x.id === m.jobId)!, owner = ownerMailbox();
   if (m.role !== "customer" && blockSupplierMail(j.quoteId, `logistics_${m.kind}`, m.to)) { m.status = "rejected"; m.resolved = now.toISOString(); j.events.push({ ts: now.toISOString(), text: `${m.kind} to ${m.to} NOT sent: test quote or before launch` }); save(s); return; }

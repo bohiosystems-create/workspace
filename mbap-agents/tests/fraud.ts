@@ -33,7 +33,7 @@ getSettings().pricing.chaseLate = true; assert.equal(getSettings().procurement.a
 assert.deepEqual(await C.chaseLatePrices(new Date("2026-12-14T02:00:00Z")), [], "not before 08:00 Dubai");
 const n0 = outbox().length; const ch = await C.chaseLatePrices(T0); assert.equal(ch.length, 1, "only the late, cleared supplier: never the prospect"); assert.match(ch[0], /Kilimanjaro Fuels: prices due 2026-12-13/);
 const sent = outbox().slice(n0); assert.ok(sent.some((x) => x.to === "prices@kilifuels.example" && /2026-12-13/.test(x.subject))); assert.ok(sent.every((x) => x.to !== "x@prospect.example"));
-assert.ok(sent.some((x) => x.to === "owner@mbap.example" && /Supplier prices late/.test(x.subject)), "the owner is told");
+assert.ok(!sent.some((x) => x.to === "owner@mbap.example" && /Supplier prices late/.test(x.subject)), "the owner is chased on WhatsApp only, never by email");
 assert.deepEqual(await C.chaseLatePrices(new Date("2026-12-14T10:00:00Z")), [], "one chase per due day");
 
 // ---------------------------------------------------------------- a supplier's price email, read by the server
