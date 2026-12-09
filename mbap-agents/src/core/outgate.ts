@@ -1,5 +1,5 @@
 import { audit } from "./audit.js";
-import { prelaunch } from "./prelaunch.js";
+import { prelaunch, prelaunchTester } from "./prelaunch.js";
 import { getSettings } from "./settings.js";
 import { pollTargets } from "./mailboxes.js";
 import { isTestQuote, supplierMailBlocked } from "./supplierGuard.js";
@@ -24,6 +24,8 @@ export interface Gate {
   ownerDesk?: boolean;
   /** the fixed "we start in January 2027" note: the only thing a client may get before launch */
   prelaunchThanks?: boolean;
+  /** the "received" note on the owner's own TEST request: before launch it may go only to an address in PRELAUNCH_TESTERS */
+  testRequest?: boolean;
 }
 export type Channel = "email" | "whatsapp" | "sms";
 export class GateBlocked extends Error { constructor(public why: string) { super(`HELD: ${why}`); this.name = "GateBlocked"; } }
@@ -50,6 +52,7 @@ export function gateProblem(g: Gate, to: string, ch: Channel): string | null {
   const audience: Audience = g.audience === "owner" && !isInternal(to, ch) ? "client" : g.audience; // "owner" mail to an outside address is client mail
   if (audience === "owner") return g.ownerDesk && !getSettings().agents["owner-desk"]?.enabled ? "the owner desk is switched off" : null;
   if (audience === "supplier") return supplierMailBlocked(g.quoteId) ? `${isTestQuote(quoteOf(g.quoteId)) ? "TEST quote" : "before launch"}: nothing goes to suppliers or airport parties about this quote` : null;
+  if (prelaunch() && g.testRequest && ch === "email" && prelaunchTester(to)) return null; // the owner's own TEST request: his acknowledgment, to his own listed address only
   if (prelaunch() && !g.prelaunchThanks && !isTestQuote(quoteOf(g.quoteId))) return "before launch: nothing goes to clients except the thank-you note and TEST quotes";
   return null;
 }

@@ -36,7 +36,8 @@ import type { AgentDef } from "./types.js";
 import { prelaunch, PRELAUNCH_TEXT } from "./prelaunch.js";
 export { prelaunch, PRELAUNCH_TEXT };
 /** Before launch, addresses the owner tests from (PRELAUNCH_TESTERS, comma-separated). Only their emails that START with "TEST" pass the thank-you wall, as TEST quotes. */
-export const prelaunchTester = (addr?: string) => !!addr && (process.env.PRELAUNCH_TESTERS ?? "").toLowerCase().split(/[\s,;]+/).filter(Boolean).includes(addr.toLowerCase());
+export { prelaunchTester } from "./prelaunch.js";
+import { prelaunchTester } from "./prelaunch.js";
 const PRELAUNCH_GAP = 24 * 3600_000;
 async function prelaunchReply(to: string, subject: string, from: string): Promise<boolean> {
   const st = loadJson<Record<string, number>>("prelaunch-replies", {}), now = Date.now(), key = to.toLowerCase();

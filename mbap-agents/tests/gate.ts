@@ -28,6 +28,8 @@ const mail = (to: string, gate: any) => sendMail({ to, subject: "s", body: "b", 
 await assert.rejects(mail("ops@realair.example", { audience: "client", quoteId: real.quote.id }), /HELD: before launch/, "before launch nothing goes to a real client");
 await assert.rejects(mail("ops@realair.example", { audience: "owner" }), /HELD: before launch/, "calling client mail 'owner' does not get it through");
 await mail("me@gmail.example", { audience: "client", quoteId: test.quote.id }); assert.equal(outbox().at(-1).to, "me@gmail.example", "a TEST quote reaches the tester");
+process.env.PRELAUNCH_TESTERS = "me@gmail.example"; await mail("me@gmail.example", { audience: "client", testRequest: true }); assert.equal(outbox().at(-1).to, "me@gmail.example", "the tester's TEST request gets its acknowledgment");
+await assert.rejects(mail("ops@realair.example", { audience: "client", testRequest: true }), /HELD: before launch/, "the TEST flag alone gets nothing to an address not listed"); delete process.env.PRELAUNCH_TESTERS;
 await mail("ops@realair.example", { audience: "client", prelaunchThanks: true }); assert.equal(outbox().at(-1).to, "ops@realair.example", "the thank-you note does go");
 await mail("owner@mbap.example", { audience: "owner" }); await mail("rfq@mbapenergy.com", { audience: "owner" });
 await assert.rejects(mail("sales@supplier.example", { audience: "supplier", quoteId: real.quote.id }), /HELD: before launch/);
