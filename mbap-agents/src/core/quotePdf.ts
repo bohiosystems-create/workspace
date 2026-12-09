@@ -12,7 +12,7 @@ export function quotePdf(i: PdfInput): Promise<Buffer> {
     doc.rect(0, 0, W, H).fill(NAVY); doc.rect(14, 14, W - 28, H - 28).fill("#ffffff"); doc.rect(14, 14, W - 28, H - 28).lineWidth(3).stroke("#b9b9b9");
     // header
     doc.rect(L, 34, IW, 62).fill(NAVY); doc.fillColor("#ffffff").font("Helvetica-BoldOblique").fontSize(30).text("m.b.a.p.", L + 14, 48, { lineBreak: false });
-    doc.font("Helvetica-BoldOblique").fontSize(24).fillColor("#f5ecd8").text("Quotation", L, 42, { width: IW - 14, align: "right", lineBreak: false }); doc.font("Helvetica-Bold").fontSize(6.5).fillColor("#d8d2c0").text("CONTRACT JET FUEL FOR UNDERSERVED AIRFIELDS", L, 76, { width: IW - 14, align: "right", characterSpacing: 1, lineBreak: false });
+    doc.font("Helvetica-BoldOblique").fontSize(24).fillColor("#f5ecd8").text("Quotation", L, 42, { width: IW - 14, align: "right", lineBreak: false });
     let y = 108;
     const bar = (t: string) => { doc.rect(L, y, IW, 14).fill(NAVY); doc.fillColor("#ffffff").font("Helvetica-Bold").fontSize(7).text(t.toUpperCase(), L + 6, y + 4, { characterSpacing: 1, lineBreak: false }); y += 14; };
     const panel = (h: number) => { doc.rect(L, y, IW, h).fill(PALE); doc.rect(L, y, IW, h).lineWidth(0.8).stroke(LINE); };
@@ -22,7 +22,7 @@ export function quotePdf(i: PdfInput): Promise<Buffer> {
     // operator
     bar("Operator"); panel(54); { const w = (IW - 20) / 2; field("Operator name", q.contact.company ?? "", L + 8, y + 4, w); field("Contact person", q.contact.name ?? "", L + 12 + w, y + 4, w); field("Email", q.contact.email ?? "", L + 8, y + 28, w); field("Phone", q.contact.phone ? "+" + q.contact.phone.replace(/^\+/, "") : "", L + 12 + w, y + 28, w); } y += 54 + 8;
     // flight details (what is known now; the rest is completed at acceptance)
-    bar("Flight details"); panel(100); { const w = (IW - 24) / 3; field("Plane type", q.aircraft ?? "", L + 8, y + 4, w); field("Registration", "", L + 12 + w, y + 4, w); field("Location (airfield / ICAO)", i.airportLabel, L + 16 + 2 * w, y + 4, w); field("Date and ETD", "", L + 8, y + 28, w); field("Date and ETA", q.upliftDate ?? "", L + 12 + w, y + 28, w); field("Fuel product", q.product, L + 16 + 2 * w, y + 28, w); field("Itinerary", "", L + 8, y + 52, IW - 16, 38); } y += 100 + 8;
+    bar("Flight details"); panel(100); { const w = (IW - 24) / 3; field("Plane type", q.aircraft ?? "", L + 8, y + 4, w); field("Registration", q.registration ?? "", L + 12 + w, y + 4, w); field("Location (airfield / ICAO)", i.airportLabel, L + 16 + 2 * w, y + 4, w); field("Date and ETD", "", L + 8, y + 28, w); field("Date and ETA", q.upliftDate ?? "", L + 12 + w, y + 28, w); field("Fuel product", q.product, L + 16 + 2 * w, y + 28, w); field("Itinerary", "", L + 8, y + 52, IW - 16, 38); } y += 100 + 8;
     // pricing
     bar("Pricing (USD)"); const ph = 128; panel(ph); {
       const cols = [IW - 16 - 3 * 78, 78, 78, 78], x0 = L + 8; let cx = x0; ["Description", "Quantity", "Unit price (USD)", "Amount (USD)"].forEach((t, k) => { doc.rect(cx, y + 5, cols[k], 12).fill("#c9c5b8"); doc.fillColor(NAVY).font("Helvetica-Bold").fontSize(5.8).text(t.toUpperCase(), cx + 3, y + 9, { characterSpacing: 0.5, lineBreak: false }); cx += cols[k]; });

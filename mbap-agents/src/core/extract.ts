@@ -185,6 +185,21 @@ export function airportFromText(text: string, given?: string): { icao?: string; 
   if (cand.length > 1) { const city = cand.map((a) => a.city ?? "").sort((x, y) => x.length - y.length)[0]; return { question: `${city ? `${city} has more than one airport we serve` : "Your message could mean more than one airport"}: ${cand.map(label).join(" or ")}. Which one is the uplift at?` }; }
   return given ? { icao: given } : {};
 }
+/** An aircraft registration (tail number) written in the message: "N123TS", "5Y-ABC", "ZS-XYZ", or after "reg"/"registration". Only one clear answer. */
+export function scanRegistration(text: string): string | undefined {
+  const lab = /\b(?:reg(?:istration)?|tail(?:\s*(?:no|number))?)\.?\s*[:#-]?\s*([A-Z0-9]{1,2}-?[A-Z0-9]{2,5})\b/i.exec(text)?.[1];
+  if (lab && /[A-Z]/i.test(lab) && /\d|-/.test(lab) || (lab && /^N/i.test(lab))) return lab.toUpperCase();
+  const found = new Set<string>();
+  for (const m of text.matchAll(/(?<![A-Za-z0-9-])(N[1-9]\d{0,4}[A-HJ-NP-Z]{0,2}|[A-Z][A-Z0-9]?-[A-Z]{3,4}|[0-9][A-Z]-[A-Z]{3,4})(?![A-Za-z0-9-])/g)) found.add(m[1]);
+  return found.size === 1 ? [...found][0] : undefined;
+}
+/** The aircraft type written in the message, as the client wrote it ("G650", "Gulfstream G650ER"), when the aircraft table knows it. Only one clear answer. */
+export function scanAircraft(text: string): string | undefined {
+  const reg = scanRegistration(text), toks = text.split(/[\s,;:()/]+/).filter(Boolean), found = new Map<string, string>();
+  for (let i = 0; i < toks.length; i++) { const t = toks[i].replace(/[.]+$/, ""); if (!/[A-Za-z]/.test(t) || !/\d/.test(t) || t.length < 3 || t.toUpperCase() === reg || /^[QU]-\d/i.test(t) || /^\d/.test(t) || /^jet$/i.test(t)) continue;
+    const tk = findTank(t); if (tk) found.set(tk.name, /^[A-Za-z]+$/.test(toks[i - 1] ?? "") && findTank(`${toks[i - 1]} ${t}`)?.name === tk.name ? `${toks[i - 1]} ${t}` : t); }
+  return found.size === 1 ? [...found.values()][0] : undefined;
+}
 /** Served airport codes written in the message (upper case ICAO or IATA). */
 export function scanAirports(text: string): string[] {
   const s = new Set<string>(); for (const m of text.matchAll(/(?<![A-Za-z])[A-Z]{3,4}(?![A-Za-z])/g)) { const a = getAirport(m[0]); if (a && served().includes(a.icao) && (m[0] === a.icao || m[0] === a.iata)) s.add(a.icao); } return [...s];

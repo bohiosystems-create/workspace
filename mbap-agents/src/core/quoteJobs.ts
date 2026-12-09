@@ -6,7 +6,7 @@ import { audit } from "./audit.js";
 import { sendMail } from "./mail.js";
 import { mailboxOf } from "./mailboxes.js";
 import { suppress, isSuppressed } from "./outreach.js";
-import { ackText, cfg, markProcessed, mayWrite, openQuotesFor, recordPromise, registerReviewer, type Quote } from "./quoting.js";
+import { ackText, cfg, markProcessed, mayWrite, unwrite, openQuotesFor, recordPromise, registerReviewer, type Quote } from "./quoting.js";
 import { touchClient } from "./lifecycle.js";
 import { buildAck } from "./ackModel.js";
 import { queueInbound } from "./instinctRelay.js";
@@ -38,7 +38,7 @@ export async function handleQuoteMail(m: { id: string; subject: string; from: st
   if (isSuppressed(addr)) return "skipped";
   const subject = (m.subject || "your fuel request").replace(/[\r\n|]+/g, " ").slice(0, 150);
   const dueBy = new Date(Math.ceil((now.getTime() + cfg().slaMinutes * 60_000) / 60_000) * 60_000); recordPromise(addr, dueBy, m.body, now);
-  if (cfg().ackInstantly && mayWrite(addr, now)) { try { await sendMail({ to: addr, subject: /^re:/i.test(subject) ? subject : `Re: ${subject}`, body: await withCostRef(contactRef({ email: addr }), () => buildAck(m.echo ?? m.body, run)), kind: "care", ref: "quote-ack", from: mailbox, gate: { audience: "client", testRequest: /^\s*TEST\b/.test(m.body) } }); } catch (e) { audit({ type: "quote_ack_failed", error: String(e).slice(0, 120) }); } }
+  if (cfg().ackInstantly && mayWrite(addr, now)) { try { await sendMail({ to: addr, subject: /^re:/i.test(subject) ? subject : `Re: ${subject}`, body: await withCostRef(contactRef({ email: addr }), () => buildAck(m.echo ?? m.body, run)), kind: "care", ref: "quote-ack", from: mailbox, gate: { audience: "client", testRequest: /^\s*TEST\b/.test(m.body) } }); } catch (e) { unwrite(addr, now); audit({ type: "quote_ack_failed", error: String(e).slice(0, 120) }); } }
   queueInbound({ channel: "email", from: addr, subject, text: m.body, openQuotes: openQuotesFor({ email: addr }).map((q) => q.id) }, now); audit({ type: "quote_mail_handed_to_instinct", from: addr });
   return "handled";
 }

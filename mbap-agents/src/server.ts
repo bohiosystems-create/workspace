@@ -1,5 +1,6 @@
+import { withCostRef } from "./core/usage.js";
 import { analytics } from "./core/analytics.js";
-import { aiCosts, openRouterAccount, instinctUsage, requestCosts } from "./core/aiCosts.js";
+import { requestRefIn, aiCosts, openRouterAccount, instinctUsage, requestCosts } from "./core/aiCosts.js";
 import { audit } from "./core/audit.js";
 import { passwordMode, verifyLogin, panelUsername, startSession, readSession, endSession, sessionCookie, clearCookie, csrfOk } from "./core/panelAuth.js";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
@@ -273,8 +274,7 @@ createServer(async (req, res) => {
       if (sess.actor.kind === "external") pool = pool.filter((a) => !INTERNAL_ONLY.has(a.id));
       if (!pool.length) return json(res, 503, { error: "no agents available" });
       if (want && !pool.find((a) => a.id === want)) return json(res, 409, { error: `agent ${want} is switched off` });
-      const agent = pool.find((a) => a.id === want) ?? (await route(pool, message));
-      const out = await runAgent(agent, sess, message);
+      const out = await withCostRef(requestRefIn(message), async () => { const agent = pool.find((a) => a.id === want) ?? (await route(pool, message)); return runAgent(agent, sess, message); }); // owner-desk work about one request is counted on it
       return json(res, 200, { agent: out.agent, text: out.text });
     }
     json(res, 404, { error: "not found" });

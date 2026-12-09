@@ -18,6 +18,13 @@ const r4 = (n: number) => Math.round(n * 1e4) / 1e4;
 
 /** Instinct is a fixed subscription, booked as a separate expense: its calls never count in the AI cost figures. */
 const metered = (u: Usage) => u.agent !== "instinct";
+/** The one request an owner-desk message is about ("payment received for Q-0006", "U-0001 fuelled"), so its cost lands on that request. None when it names no request or several. */
+export function requestRefIn(text: string): string | undefined {
+  const jobs = loadJson<{ jobs: Job[] }>("logistics", { jobs: [] } as any).jobs ?? [], ids = new Set<string>();
+  for (const m of text.matchAll(/\bQ-\d{4,}\b/gi)) ids.add(m[0].toUpperCase());
+  for (const m of text.matchAll(/\bU-\d{4,}\b/gi)) { const j = jobs.find((x) => x.id === m[0].toUpperCase()); if (j) ids.add(j.quoteId); }
+  return ids.size === 1 ? [...ids][0] : undefined;
+}
 export function aiCosts(o: { from?: string; to?: string; group?: Group }, names: Record<string, string> = {}, now = new Date(), usage: Usage[] = readUsage()) {
   usage = usage.filter(metered);
   const g: Group = ["day", "week", "month", "year"].includes(o.group as string) ? o.group! : "day", ok = (s?: string) => !!s && /^\d{4}-\d{2}-\d{2}$/.test(s);
@@ -100,7 +107,7 @@ export function instinctUsage(b: unknown, now = new Date()): { status: number; b
  * within 6 hours), otherwise to their latest earlier request (within 60 days: a payment proof, a later question).
  * "Answer and quote" is everything until the client accepted (the logistics job opened); "fulfil" is everything after.
  * Messages without a provider price are counted, and priced from MSG_PRICE_USD ("sms=0.05,whatsapp_template=0.04,...") when set.
- * Costs with no request (the owner's own chats, supplier price mail, untagged Instinct work) are quoting costs too: spread evenly over the period's requests.
+ * Costs tied to no request (the owner's general chats, supplier price mail) are not put on any request: they show in the period totals only.
  */
 const msgPrices = (): Record<string, number> => Object.fromEntries((process.env.MSG_PRICE_USD ?? "").split(",").map((x) => x.split("=").map((y) => y.trim())).filter(([k, v]) => k && Number(v) >= 0).map(([k, v]) => [k, Number(v)]));
 export function requestCosts(o: { from?: string; to?: string }, now = new Date(), usage: Usage[] = readUsage()) {
@@ -131,10 +138,8 @@ export function requestCosts(o: { from?: string; to?: string }, now = new Date()
     return { quoteId: q.id, created: q.created, test: isTestQuote(q), client: q.contact?.company || q.contact?.name || "", airport: q.airport ?? "", litres: q.litres ?? null,
       stage: j?.status === "fuelled" ? "fulfilled" : j ? "accepted" : q.status, quoteUsd: r4(a.quoteUsd), fulfilUsd: r4(a.fulfilUsd), totalUsd: r4(a.quoteUsd + a.fulfilUsd), aiCalls: a.aiCalls, estimatedAiCalls: a.estAi, unpricedAiCalls: a.unpricedAi, messages: a.messages, unpricedMessages: a.unpriced }; })
     .sort((a, b) => b.created.localeCompare(a.created));
-  // the owner's rule: every cost is a quoting cost unless the client buys and the request moves on to fulfilment. Costs tied to no single request
-  // (the owner's own chats, supplier price mail) are spread evenly over the requests of the period, inside their quote cost.
-  const share = rows.length ? shared.usd / rows.length : 0;
-  for (const x of rows) { (x as any).ownQuoteUsd = x.quoteUsd; (x as any).sharedShareUsd = r4(share); x.quoteUsd = r4(x.quoteUsd + share); x.totalUsd = r4(x.quoteUsd + x.fulfilUsd); }
+  // Quote = only what producing and sending that quote cost; Fulfil = everything after the client accepted. Costs tied to no request
+  // (the owner's general chats, supplier price mail) stay in the period totals and are not spread over requests.
   const avg = (xs: number[]) => (xs.length ? r4(xs.reduce((s, x) => s + x, 0) / xs.length) : null), done = rows.filter((r) => r.stage === "fulfilled");
   return { from: ok(o.from) ? from : rows.at(-1)?.created.slice(0, 10) ?? utcDay(now), to,
     summary: { requests: rows.length, fulfilled: done.length, avgAnswerQuoteUsd: avg(rows.map((r) => r.quoteUsd)), avgFulfilUsd: avg(done.map((r) => r.fulfilUsd)), avgFullUsd: avg(done.map((r) => r.totalUsd)),

@@ -403,4 +403,7 @@ const k2 = Q.draftQuote({ airport: "HKJK", litres: 7000 }, { channel: "email", e
   assert.equal(at("ZZZZ", "2026-12-17T23:30:00Z"), "2026-12-17", "unknown airport: UTC");
   const a2 = outbox().length; void a2;
 }
+{ const T = new Date("2026-12-09T15:00:00Z"); for (let i = 0; i < 3; i++) assert.equal(Q.mayWrite("cap@x.example", T), true); assert.equal(Q.mayWrite("cap@x.example", T), false, "3 automatic messages a day");
+  Q.unwrite("cap@x.example", T); assert.equal(Q.mayWrite("cap@x.example", T), true, "a message that did not go out gives its place back");
+  process.env.PRELAUNCH_TESTERS = "me@gmail.example"; for (let i = 0; i < 6; i++) assert.equal(Q.mayWrite("me@gmail.example", T), true, "a listed tester is never limited"); delete process.env.PRELAUNCH_TESTERS; }
 console.log("quotes ok"); process.exit(0);

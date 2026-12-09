@@ -17,3 +17,4 @@
 15. Logistics job: fill the confirmed slot and the litres delivered automatically, from the refueller's confirmation and the fuel delivery ticket (email/WhatsApp). The owner only checks them; manual entry stays as a fallback.
 16. Every served airport needs a refueller on file (People at the airfields) before launch, or jobs there cannot be arranged.
 17. Cost per request: owner-desk work about one quote (e.g. "payment received for Q-0006") is counted on that quote (fulfil stage), not spread as shared cost.
+18. tellus Chat: smaller message bubbles with rounded corners.

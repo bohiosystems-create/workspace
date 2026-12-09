@@ -79,10 +79,10 @@ console.log("ai costs ok");
   const r = requestCosts({ from: "2026-12-09", to: "2026-12-11" }, new Date("2026-12-11T12:00:00Z"), usage);
   const a = r.requests.find((x) => x.quoteId === "Q-0001")!, b = r.requests.find((x) => x.quoteId === "Q-0003")!;
   assert.equal(r.requests.length, 2, "a revision is not a separate request");
-  assert.deepEqual([a.test, a.stage, (a as any).ownQuoteUsd, (a as any).sharedShareUsd, a.quoteUsd, a.fulfilUsd, a.totalUsd, a.aiCalls, a.unpricedMessages], [true, "fulfilled", 0.16, 0.21, 0.37, 0.33, 0.7, 5, 1], "shared costs (0.42 over 2 requests) are quoting costs");
+  assert.deepEqual([a.test, a.stage, a.quoteUsd, a.fulfilUsd, a.totalUsd, a.aiCalls, a.unpricedMessages], [true, "fulfilled", 0.16, 0.33, 0.49, 5, 1], "quote = that quote's own cost; total = quote + fulfil; shared costs are not spread");
   assert.deepEqual(a.messages, { email_sent: 1, sms: 2, whatsapp_template: 1 });
-  assert.deepEqual([b.stage, b.quoteUsd, b.fulfilUsd], ["sent", 0.28, 0]);
-  assert.deepEqual([r.summary.requests, r.summary.fulfilled, r.summary.avgAnswerQuoteUsd, r.summary.avgFulfilUsd, r.summary.avgFullUsd, r.summary.sharedUsd, r.summary.sharedAiCalls], [2, 1, 0.325, 0.33, 0.7, 0.42, 2]);
+  assert.deepEqual([b.stage, b.quoteUsd, b.fulfilUsd], ["sent", 0.07, 0]);
+  assert.deepEqual([r.summary.requests, r.summary.fulfilled, r.summary.avgAnswerQuoteUsd, r.summary.avgFulfilUsd, r.summary.avgFullUsd, r.summary.sharedUsd, r.summary.sharedAiCalls], [2, 1, 0.115, 0.33, 0.49, 0.42, 2]);
   delete process.env.MSG_PRICE_USD;
   // Instinct can tag its calls with the quote, the job or the client
   const { instinctUsage } = await import("../src/core/aiCosts.js"), t = new Date("2026-12-09T12:00:00Z");
@@ -108,3 +108,8 @@ console.log("ai costs ok");
   const u = [{ ts: "2026-12-09T10:00:00Z", type: "llm", agent: "sdr-ae", model: "m", qty: 1, costUsd: 0.01, inTok: 100, outTok: 10 }, { ts: "2026-12-09T10:00:00Z", type: "llm", agent: "instinct", model: "m", qty: 1, costUsd: 5, inTok: 9000, outTok: 900 }] as any;
   const r = aiCosts({ from: "2026-12-09", to: "2026-12-09" }, {}, t, u); assert.deepEqual([r.totals.costUsd, r.totals.calls, r.byAgent.some((a: any) => /instinct/i.test(JSON.stringify(a)))], [0.01, 1, false], "Instinct (a fixed subscription) is never in the AI cost figures");
   console.log("instinct excluded ok"); }
+{ const { requestRefIn } = await import("../src/core/aiCosts.js"); const { saveJson } = await import("../src/core/persist.js");
+  saveJson("logistics", { n: 1, jobs: [{ id: "U-0001", quoteId: "Q-0006", created: "2026-12-09T10:00:00Z", updated: "2026-12-09T10:00:00Z", status: "fuelled", events: [] }], messages: [], parties: [], alerts: [] });
+  assert.equal(requestRefIn("payment received for Q-0006, USD 9144"), "Q-0006"); assert.equal(requestRefIn("U-0001 fuelled 8000 L"), "Q-0006", "a job names its quote");
+  assert.equal(requestRefIn("compare Q-0005 and Q-0006"), undefined, "two requests: shared"); assert.equal(requestRefIn("how are sales this week?"), undefined);
+  console.log("owner desk tagging ok"); }
