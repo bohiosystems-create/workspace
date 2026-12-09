@@ -4,7 +4,7 @@ import { isHeld } from "./outgate.js";
 import { agents } from "../agents/index.js";
 import { route, runAgent } from "./agent.js";
 import { audit } from "./audit.js";
-import { getSession } from "./sessions.js";
+import { getSession, saveSession } from "./sessions.js";
 import { getSettings } from "./settings.js";
 import { sendMail, graphToken, graphConfigured } from "./mail.js";
 import { mailboxOf, pollTargets } from "./mailboxes.js";
@@ -89,6 +89,7 @@ export async function handleWhatsApp(from: string, text: string, msgId: string, 
     if (!getSettings().agents[agents[0].id]?.enabled) return void (await reply("The owner desk is switched off in tellus Settings, so nothing was done. Turn it on, or use the exact commands (for example \"approve CODE\")."));
     const session = getSession(`wa-owner:${digits(from)}`, { kind: "internal" });
     const out = await withCostRef(requestRefIn(message), () => run(agents[0], session, message)); // counted on the request it is about
+    saveSession(session, { user: message, reply: out.text });
     return void (await reply(out.text.trim() || "(no reply)", true));
   }
   // everyone else is a client or a stranger: no agent here. Opt-outs are honoured by code; a request is acknowledged at once and everything is handed to Instinct.
@@ -143,6 +144,7 @@ export async function ownerMailReply(addr: string, subject: string, body: string
   try {
     const session = getSession(`mail-owner:${addr.toLowerCase()}`, { kind: "internal" });
     const out = await withCostRef(requestRefIn(`${subject}\n${body}`), () => run(agents[0], session, `[The owner wrote this by email. Subject: "${subject.slice(0, 200)}". Treat it exactly like a message from him in tellus: work out what he wants and do it with your tools, then answer briefly, saying what you did.${cut ? " He also forwarded or quoted another email: it was removed and you cannot see it. If he asks about it, tell him to paste the part he means into tellus." : ""}]\n\n${text}`));
+    saveSession(session, { user: `${subject}\n${body}`.slice(0, 4000), reply: out.text });
     return out.text.trim() || "(no reply)";
   } catch (e) { audit({ type: "owner_mail_agent_failed", error: String(e).slice(0, 120) }); return "I could not process this email just now, so nothing was done. Please try again in a few minutes, or use tellus."; }
 }

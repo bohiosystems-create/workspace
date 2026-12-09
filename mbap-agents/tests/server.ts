@@ -128,7 +128,8 @@ assert.equal((await fetch(base + "/webhooks/whatsapp", { method: "POST", headers
   assert.equal((await call("/api/logistics/confirm", { quoteId: "Q-9999" })).status, 400); assert.equal((await call("/api/logistics/job", { id: "U-9999", status: "confirmed" })).status, 400); assert.equal((await call("/api/logistics/message", { id: "UM-9999", approve: true })).status, 400); assert.match(((await (await call("/api/logistics/dispatch", { jobId: "U-9999" })).json()) as any).result, /Nothing is waiting/);
   }
 for (const id of ["tLogi", "lgSave", "lpAdd"]) assert.match(await (await fetch(base + "/tellus1")).text(), new RegExp(`id="${id}"`), id);
-for (const id of ["tQuotes", "qSave", "pCompute", "qTpl"]) assert.match(await (await fetch(base + "/tellus1")).text(), new RegExp(`id="${id}"`), id);
+for (const id of ["tQuotes", "qSave", "qTpl"]) assert.match(await (await fetch(base + "/tellus1")).text(), new RegExp(`id="${id}"`), id);
+assert.doesNotMatch(await (await fetch(base + "/tellus1")).text(), /id="pCompute"|id="mic"/, "no Recalculate prices button and no Mic");
 assert.match(await (await fetch(base + "/tellus1")).text(), /id="tQuotes"/);
 // password login: session cookie, CSRF header, bearer only for the cron route, lockout
 {

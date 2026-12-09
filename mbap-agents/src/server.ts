@@ -9,7 +9,7 @@ import { timingSafeEqual } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { agents } from "./agents/index.js";
-import { getSession } from "./core/sessions.js";
+import { getSession, saveSession, chatLog } from "./core/sessions.js";
 import { handleWhatsApp, handleSms } from "./core/inbound.js";
 import { handleWebRfq, corsHeaders } from "./core/webForm.js";
 import { verifyTwilio, parseTwilio } from "./core/twilio.js";
@@ -270,15 +270,18 @@ createServer(async (req, res) => {
     if (req.method === "POST" && (path === "/api/chat" || path === "/chat")) {
       const { session: sid, message, agent: want, external } = JSON.parse((await readBody(req, 1_000_000)).toString()) as { session: string; message: string; agent?: string; external?: boolean };
       if (!sid || !message) return json(res, 400, { error: "session and message required" });
-      const sess = getSession(sid, external ? { kind: "external" } : { kind: "internal" });
+      // The owner has ONE ongoing conversation per desk, saved on the server (it survives restarts, other tabs and other devices).
+      const sess = external ? getSession(sid, { kind: "external" }) : getSession(`owner:${want ?? "desk"}`, { kind: "internal" });
       // Only agents the owner switched on can answer; external contacts can only ever reach customer-facing ones.
       let pool = agents.filter((a) => s.agents[a.id].enabled);
       if (sess.actor.kind === "external") pool = pool.filter((a) => !INTERNAL_ONLY.has(a.id));
       if (!pool.length) return json(res, 503, { error: "no agents available" });
       if (want && !pool.find((a) => a.id === want)) return json(res, 409, { error: `agent ${want} is switched off` });
       const out = await withCostRef(requestRefIn(message), async () => { const agent = pool.find((a) => a.id === want) ?? (await route(pool, message)); return runAgent(agent, sess, message); }); // owner-desk work about one request is counted on it
+      saveSession(sess, { user: message, reply: out.text });
       return json(res, 200, { agent: out.agent, text: out.text });
     }
+    if (req.method === "GET" && path === "/api/chat/history") { const a = url.searchParams.get("agent") ?? "desk"; return json(res, 200, { lines: chatLog(`owner:${a}`) }); }
     json(res, 404, { error: "not found" });
   } catch (e) { console.error(e); if (!res.headersSent) json(res, 500, { error: "something went wrong" }); else res.end(); } // details stay in the server log, never sent to the caller
 }).listen(Number(process.env.PORT ?? 8787), process.env.HOST ?? "127.0.0.1", () => { console.log("MBAP control panel on :" + (process.env.PORT ?? 8787)); if (!passwordMode()) console.warn("WARNING: MBAP_PASSWORD_HASH is not set, so nobody can sign in to the panel. Run: npm run set-password"); for (const w of configWarnings()) console.warn("WARNING: " + w); startScheduler(); });

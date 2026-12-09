@@ -90,4 +90,13 @@ S.quotes.autoConfirmAccept = false;
 { const before = Q.listQuotes().length; assert.equal(await DI.handleClientReply(Q.getQuote(q2.id)!, "Same as last time but we need a new quote for 6,000 litres at HKJK on 28 December.", W, V, NOW), "new_quote"); assert.equal(Q.listQuotes().length, before + 1); }
 // AI down: nothing is decided, the owner reads it
 RJ.setJudgeRun((async () => { throw new Error("down"); }) as any); assert.equal(await DI.handleClientReply(Q.getQuote(q2.id)!, "Accepted", W, V, NOW), "passed_to_owner"); assert.equal(IG.pendingAccept(q2.id), undefined);
+// tellus chats are saved: an owner conversation survives a restart (memory cleared), a stranger's is never written to disk
+{ const SS = await import("../src/core/sessions.js");
+  const o = SS.getSession("owner:sdr-ae", { kind: "internal" }); o.history.push({ role: "user", content: "hello" }, { role: "assistant", content: "Hi" }); SS.saveSession(o, { user: "hello", reply: "Hi" });
+  const x = SS.getSession("web:1", { kind: "external" }); x.history.push({ role: "user", content: "secret" }); SS.saveSession(x, { user: "secret", reply: "ok" });
+  SS.forgetSessionsInMemory();
+  assert.deepEqual(SS.getSession("owner:sdr-ae", { kind: "internal" }).history.map((h) => h.content), ["hello", "Hi"], "the owner's conversation comes back after a restart");
+  assert.deepEqual(SS.chatLog("owner:sdr-ae").map((l) => l.text), ["hello", "Hi"], "the transcript tellus shows");
+  assert.equal(SS.getSession("web:1", { kind: "external" }).history.length, 0, "a stranger's chat is not saved"); assert.deepEqual(SS.chatLog("web:1"), []);
+  assert.ok(!readFileSync(join(process.env.MBAP_DATA_DIR!, "chats.json"), "utf8").includes("secret")); }
 console.log("intake ok"); process.exit(0);

@@ -154,7 +154,7 @@ table.an{border-collapse:collapse;font-variant-numeric:tabular-nums;font-size:.9
       <div class="note">Nothing here is used in a quotation until you approve it.</div>
       <div id="apprBox"></div>
       <div class="k" style="margin-top:22px">Price sheet</div>
-      <div class="row"><input id="pSearch" type="search" placeholder="Search: IATA, ICAO, city, airport or supplier" aria-label="Search airports or suppliers" style="flex:1;max-width:420px"><span class="note" id="pCount"></span><span class="sp"></span><button id="pCompute">Recalculate prices</button></div>
+      <div class="row"><input id="pSearch" type="search" placeholder="Search: IATA, ICAO, city, airport or supplier" aria-label="Search airports or suppliers" style="flex:1;max-width:420px"><span class="note" id="pCount"></span><span class="sp"></span></div>
       <div id="pBox"></div>
       <div class="k" style="margin-top:18px">Suppliers: when each one sends its prices</div>
       <button id="spPlus" class="plus" title="Add a supplier" aria-label="Add a supplier" aria-expanded="false">+</button>
@@ -243,8 +243,11 @@ async function load() {
   get("/api/prices/pending").then((p) => { const n = p.prices.length + p.offers.length; $("tPrices").textContent = "Prices" + (n ? ` (${n})` : ""); }).catch(() => {});
   $("speak").disabled = !state.voice;
   if (!sel || !state.agents.find((a) => a.id === sel)) sel = (state.agents.find((a) => a.enabled) || state.agents[0]).id;
-  render();
+  render(); if (shownLog !== sel) showLog();
 }
+let shownLog = null;
+/** The saved conversation with the selected desk, from the server (it survives restarts, other tabs and other devices). */
+async function showLog() { const want = sel; shownLog = want; try { const d = await get("/api/chat/history?agent=" + encodeURIComponent(want)); if (sel !== want) return; $("log").textContent = ""; for (const l of d.lines) { const m = add(l.text, l.role === "user" ? "me" : ""); m.title = l.ts.slice(0, 16).replace("T", " ") + " UTC"; if (l.role !== "user") linkFiles(m); } } catch {} }
 
 function check(on, fn) { const i = el("input"); i.type = "checkbox"; i.checked = on; i.onclick = (e) => e.stopPropagation(); i.onchange = () => fn(i.checked); return i; }
 const label = (a) => a.name.replace(" (internal)", "");
@@ -261,7 +264,7 @@ const plus = (btn, box) => { $(btn).onclick = () => { const open = $(box).classL
 plus("spPlus", "spBox");
 $("spAdd").onclick = async () => { try { const r = await post("/api/suppliers/save", { name: $("spName").value, country: $("spCountry").value, airports: $("spAir").value, email: $("spEmail").value, category: $("spCat").value, status: $("spStatus").value }); if (r.error) throw new Error(r.error); say("pMsg", r.result); for (const k of ["spName", "spCountry", "spAir", "spEmail"]) $(k).value = ""; loadPrices(); } catch (e) { say("pMsg", e.message); } };
 $("lpPlus").onclick = () => { const open = $("lpBox").classList.toggle("hide") === false; $("lpPlus").textContent = open ? "\u2212" : "+"; $("lpPlus").setAttribute("aria-expanded", String(open)); };
-$("picker").onchange = () => { sel = $("picker").value; render(); };
+$("picker").onchange = () => { sel = $("picker").value; render(); showLog(); };
 $("mode").onchange = () => update(sel, { emailMode: $("mode").value });
 
 const TABS = { Chat: "chatView", Drafts: "draftsView", Quotes: "quotesView", Prices: "pricesView", Logi: "logiView", Rep: "repView", Ana: "anaView" };
@@ -279,7 +282,7 @@ function add(text, cls) { const d = el("div", "msg " + cls, text); $("log").appe
 async function send(override) {
   const text = (override ?? $("msg").value).trim(); if (!text) return;
   $("msg").value = ""; add(text, "me"); const wait = add("…", "");
-  try { const r = await post("/api/chat", { session: sid + ":" + sel, message: text, agent: sel }); wait.textContent = r.text; linkFiles(wait); await load(); if ($("speak").checked && state.voice) speak(r.text); }
+  try { const r = await post("/api/chat", { session: "owner", message: text, agent: sel }); wait.textContent = r.text; linkFiles(wait); await load(); if ($("speak").checked && state.voice) speak(r.text); }
   catch (e) { wait.textContent = e.message; wait.classList.add("err"); }
 }
 $("send").onclick = () => send(); $("msg").onkeydown = (e) => { if (e.key === "Enter") send(); };
@@ -455,7 +458,7 @@ $("pSearch").oninput = pFilter;
 async function loadPrices() {
   const d = await get("/api/quotes"), box = $("pBox"); box.textContent = "";
   const act = async (path, body, msg) => { try { const r = await post(path, body); if (r.error) throw new Error(r.error); say("pMsg", msg || "Done"); loadPrices(); } catch (e) { say("pMsg", e.message); } };
-  if (!d.sheet) box.append(el("div", "", "No price sheet yet: press Recalculate prices.")); else {
+  if (!d.sheet) box.append(el("div", "", "No price sheet yet: it is built once a day, and again whenever you approve a supplier price.")); else {
     box.append(el("div", "note", `Sheet of ${d.sheet.date}, USD per litre. Press Edit on the right of an airport to change today's sell or floor price yourself.${d.sheet.flags.length ? ` ${d.sheet.flags.length} note${d.sheet.flags.length > 1 ? "s" : ""} at the bottom of this page.` : ""}`));
     { const fb = $("flagBox"); fb.textContent = ""; $("flagSum").textContent = `Price sheet notes (${d.sheet.flags.length})`; if (!d.sheet.flags.length) fb.append(el("div", "note", "None.")); for (const f of d.sheet.flags) fb.append(el("div", "note", f)); }
     pRows = []; for (const r of d.sheet.rows) { const row = el("div", "srow"), txt = el("span", "pval", `${r.iata ? r.iata + "  " : ""}${r.city || r.airportName || ""}  cost ${r.costUsdPerL.toFixed(3)}  sell ${r.sellUsdPerL.toFixed(3)}  floor ${r.floorUsdPerL.toFixed(3)}${r.stale ? "  (not confirmed today)" : ""}${r.overridden ? "  (set by you)" : ""}`), ed = el("button", "edit", "Edit");
@@ -498,7 +501,6 @@ async function loadPrices() {
   pFilter();
 }
 $("qSave").onclick = async () => { try { const template = {}; for (const [k] of QT_FIELDS) template[k] = $("qt_" + k).value; const a = await post("/api/quotes/settings", { slaMinutes: Number($("qSla").value), nudgeMinutes: Number($("qNudge").value), enabled: $("qOn").checked, ackInstantly: $("qAck").checked, autoSend: $("qAuto").checked, autoSendKnownOnly: $("qKnown").checked, autoConfirmAccept: $("qAutoAcc").checked, maxAutoLitres: +$("qMax").value, validityDays: +$("qDays").value, template }); if (a.error) throw new Error(a.error); const b = await post("/api/prices/settings", { chaseLate: $("pChase").checked, feeUsdPerL: $("pFees").value.split(/[ ,;]+/).filter(Boolean).map(Number), salesStart: $("pYear").value, quoteMaxAgeDays: +$("pAge").value, spikePct: +$("pSpike").value, maxCounters: +$("pCtr").value }); if (b.error) throw new Error(b.error); say("qMsg", "Saved"); loadQuoteSettings(); } catch (e) { say("qMsg", e.message); } };
-$("pCompute").onclick = async () => { try { const r = await post("/api/prices/compute", {}); say("pMsg", r.error || "Prices recalculated"); loadPrices(); } catch (e) { say("pMsg", e.message); } };
 async function loadReports() {
   const box = $("repBox"); box.textContent = ""; let d; try { d = await get("/api/reports"); } catch (e) { box.append(el("div", "", e.message)); return; }
   if (!d.reports.length) { box.append(el("div", "", "No reports yet. Instinct sends them to POST /api/v1/reports.")); return; }
