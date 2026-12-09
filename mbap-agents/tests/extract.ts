@@ -123,6 +123,12 @@ assert.deepEqual(reviewAgent().tools.map((t: any) => t.name).sort(), ["quote_con
 // ---------------------------------------------------------------- end to end through the Instinct API: Instinct's fields must match the client's words
 { const IA = await import("../src/core/instinctApi.js"), Q = await import("../src/core/quoting.js"), IR = await import("../src/core/instinctRelay.js");
   X.setReaderRun(reader([{ field: "quantity", kind: "number", source: "45,000 litres" }, { field: "airport", source: "HKJK", code: "HKJK" }])); process.env.EXTRACT_MODELS = "a,b";
+  { const t = "TEST\nCompany: TEST\nAircraft: G650, reg N123TS\nAirport: FAOR Johannesburg\nDate: 20 December 2026\nQuantity: 8,000 litres";
+    assert.deepEqual(IA.fillFromText(t, {}, new Date("2026-12-09T12:00:00Z")), { airport: "FAOR", litres: 8000, upliftDate: "2026-12-20" }, "fields Instinct left out are read from the request text");
+    assert.deepEqual(IA.fillFromText(t, { airport: "HKJK", litres: 500 }, new Date("2026-12-09T12:00:00Z")), { airport: "HKJK", litres: 500, upliftDate: "2026-12-20" }, "fields Instinct sent are kept");
+    assert.equal(IA.fillFromText("5,000 litres or 8,000 litres at HKJK", {}).litres, undefined, "two quantities: nothing guessed");
+    assert.deepEqual(IA.fillFromText("TEST hello, we need about 8000 ltrs jet fuel in Johannesburg OR Tambo on the 21st of December for a G650", {}, new Date("2026-12-09T12:00:00Z")), { airport: "FAOR", litres: 8000, upliftDate: "2026-12-21" }, "natural language");
+    assert.equal(IA.fillFromText("fuel in Nairobi, 8000 litres", {}).airport, "HKJK", "a city name: its main airport (the owner sees every quote)"); }
   const ok = await IA.handleEvent({ type: "request_quote", contact: { email: "a@air.example" }, airport: "HKJK", litres: 45000, requestText: "Please quote 45,000 litres at HKJK" }, NOW) as any;
   const q1 = Q.getQuote(ok.body.quoteId)!; assert.deepEqual([q1.extraction!.values.litres, q1.extraction!.mismatch, Q.extractionBlocker(q1)], [45000, [], null], "fields match the words: nothing blocks auto-send here");
   assert.match(Q.ownerSummary(q1, NOW), /litres: 45,000 \[proven by code\] from "45,000 litres"/, "the owner sees the evidence");
