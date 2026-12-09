@@ -97,7 +97,7 @@ createServer(async (req, res) => {
     const path = url.pathname;
     // The agent's control panel ("tellus"): its own address. It still needs the password (and Cloudflare Access in front of it).
     if (req.method === "GET" && (path === "/tellus1" || path === "/tellus1/")) {
-      res.writeHead(200, { "content-type": "text/html; charset=utf-8", "x-robots-tag": "noindex, nofollow" }); return res.end(readFileSync(join(here, "..", "ui", "index.html")));
+      res.writeHead(200, { "content-type": "text/html; charset=utf-8", "x-robots-tag": "noindex, nofollow", "cache-control": "no-store" }); return res.end(readFileSync(join(here, "..", "ui", "index.html")));
     }
     // The public website (site/): static files, no secrets in them.
     if ((req.method === "GET" || req.method === "HEAD") && !path.startsWith("/api/") && !path.startsWith("/webhooks/")) { const f = sitePage(path); if (f) { res.writeHead(200, f.headers); return res.end(req.method === "HEAD" ? undefined : f.body); } }
