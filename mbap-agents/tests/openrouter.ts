@@ -16,7 +16,7 @@ const { provider, DEFAULT_MODEL, llmConfigured } = await import("../src/core/mod
 
 assert.equal(provider(), "openrouter"); assert.equal(DEFAULT_MODEL(), "openrouter/auto", "OpenRouter picks the model it finds best"); assert.equal(llmConfigured(), true);
 assert.ok(agents.every((a) => a.model === "openrouter/auto"), "agents default to the Auto Router");
-process.env.OR_AUTO = "0"; assert.equal(DEFAULT_MODEL(), "anthropic/claude-opus-5.5", "OR_AUTO=0: the fixed models"); delete process.env.OR_AUTO;
+process.env.OR_AUTO = "0"; process.env.MODEL_FAST = "anthropic/claude-opus-5.5"; process.env.MODEL_ROUTER = "x/y"; { const M = await import("../src/core/models.js"); assert.deepEqual([M.DEFAULT_MODEL(), M.FAST_MODEL(), M.ROUTER_MODEL()], ["openrouter/auto", "openrouter/auto", "openrouter/auto"], "the rule: OpenRouter ALWAYS chooses; no setting pins a model"); } delete process.env.OR_AUTO; delete process.env.MODEL_FAST; delete process.env.MODEL_ROUTER;
 
 const seenActor: (string | undefined)[] = [];
 const add = betaZodTool({ name: "add", description: "Add two numbers", inputSchema: z.object({ a: z.number(), b: z.number() }), run: async ({ a, b }) => { seenActor.push(ctx()?.session.actor.kind); return String(a + b); } });
@@ -43,7 +43,7 @@ assert.equal(reqs.length, 2);
 const q1 = reqs[0];
 assert.equal(q1.url, "https://openrouter.ai/api/v1/chat/completions");
 assert.equal(q1.headers.authorization, "Bearer or-key");
-assert.equal(q1.body.model, "anthropic/claude-opus-5.5"); assert.equal(q1.body.models, undefined);
+assert.equal(q1.body.model, "openrouter/auto", "the agent named a model, OpenRouter still chooses"); assert.equal(q1.body.models, undefined);
 assert.deepEqual(q1.body.provider, { data_collection: "deny", require_parameters: true });
 assert.deepEqual(q1.body.reasoning, { effort: "high" });                                  // xhigh is mapped to what OpenRouter accepts
 assert.equal(q1.body.tool_choice, "auto"); assert.equal(q1.body.max_tokens, 16000);
@@ -76,12 +76,12 @@ assert.equal(reqs.length, 1, "no retry on client errors");
 reqs.length = 0; script = [() => new Response(JSON.stringify({ error: { code: 503, message: "provider down" } }), { status: 200 }), () => ok({ role: "assistant", content: "ok again" })];
 assert.equal((await runAgent(agent as any, session(), "hi")).text, "ok again");
 
-// 4. fallbacks + zero-data-retention are opt-in via env; no web search tool unless the agent asks for it
+// 4. a named model and a fallback list are both replaced by the Auto Router (the rule); zero-data-retention is opt-in via env; no web search tool unless the agent asks for it
 process.env.OR_FALLBACKS = "google/gemini-4-carbon, openai/gpt-6.2-sol-pro"; process.env.OR_ZDR = "1";
 reqs.length = 0; script = [() => ok({ role: "assistant", content: "hi" })];
 await runAgent({ ...agent, webSearch: false, model: "google/gemini-4-hydrogen", customerFacing: true } as any, session(), "hello");
 const b = reqs[0].body;
-assert.deepEqual(b.models, ["google/gemini-4-hydrogen", "google/gemini-4-carbon", "openai/gpt-6.2-sol-pro"]); assert.equal(b.model, undefined);
+assert.equal(b.model, "openrouter/auto", "a pinned model is never sent"); assert.equal(b.models, undefined, "no fallback list");
 assert.deepEqual(b.provider, { data_collection: "deny", require_parameters: true, zdr: true });
 assert.ok(!b.tools.some((t: any) => t.type === "openrouter:web_search")); assert.equal(typeof b.messages[0].content, "string", "cache_control only for Anthropic models"); assert.equal(b.max_tokens, 6000);
 delete process.env.OR_FALLBACKS; delete process.env.OR_ZDR;

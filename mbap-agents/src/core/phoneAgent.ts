@@ -16,7 +16,7 @@
  */
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { audit } from "./audit.js";
-import { FAST_MODEL } from "./models.js";
+import { AUTO_MODEL } from "./models.js";
 import { providerPrefs } from "./openrouter.js";
 import { scrubOutbound, isOwnerRecipient } from "./supplierSecrecy.js";
 import { looksInternal, queueInbound } from "./instinctRelay.js";
@@ -85,7 +85,7 @@ export const SORRY = "Sorry, I'm having trouble on my side. Please leave your na
  * or the whole completion as JSON. Every sentence passes guardSpoken() before it is emitted.
  */
 export async function voiceTurn(body: any, emit: (s: string) => void, f: typeof fetch = fetch): Promise<void> {
-  const t0 = Date.now(), model = process.env.MODEL_VOICE ?? FAST_MODEL(), id = `chatcmpl-v${t0.toString(36)}`, stream = body?.stream !== false;
+  const t0 = Date.now(), model = AUTO_MODEL, id = `chatcmpl-v${t0.toString(36)}`, stream = body?.stream !== false;
   const key = process.env.OPENROUTER_VOICE_API_KEY ?? process.env.OPENROUTER_API_KEY;
   const spoken: string[] = []; let firstAt = 0, blocked = 0, saidNoPrice = false;
   const say = (s: string) => { const g = guardSpoken(s); if (!g.text) return; if (g.blocked) { blocked++; if (saidNoPrice) return; saidNoPrice = true; } if (!firstAt) firstAt = Date.now(); spoken.push(g.text); if (stream) emit(chunk(id, model, (spoken.length > 1 ? " " : "") + g.text)); };

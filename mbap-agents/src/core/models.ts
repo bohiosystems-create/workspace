@@ -6,13 +6,14 @@
 export type Provider = "openrouter" | "anthropic";
 export const provider = (): Provider => (process.env.LLM_PROVIDER === "anthropic" ? "anthropic" : "openrouter");
 /**
- * On OpenRouter every job uses its Auto Router by default: OpenRouter picks the model it finds best for each call, and the model it actually used and
- * its real charge are recorded (Token spend). A MODEL_* variable still pins one job to one model; OR_AUTO=0 goes back to the fixed models below.
+ * RULE: on OpenRouter the Auto Router ALWAYS chooses the model, for every call. No setting (MODEL_*, EXTRACT_MODELS, OR_FALLBACKS) can pin one.
+ * The model OpenRouter actually used and its real charge are recorded (Token spend). Enforced again where requests leave (openrouter.ts, phoneAgent.ts).
  */
 export const AUTO_MODEL = "openrouter/auto";
-const auto = () => provider() === "openrouter" && process.env.OR_AUTO !== "0";
-export const DEFAULT_MODEL = () => (provider() === "anthropic" ? "claude-opus-5-5" : auto() ? AUTO_MODEL : "anthropic/claude-opus-5.5");
+/** The model to send: always the Auto Router on OpenRouter; `direct` is used only on the direct Anthropic API. */
+export const routed = (direct: string): string => (provider() === "openrouter" ? AUTO_MODEL : direct);
+export const DEFAULT_MODEL = () => routed("claude-opus-5-5");
 /** The fastest model: used where a customer is waiting (quotation intake and review). The safety is in code, not in the model. */
-export const FAST_MODEL = () => process.env.MODEL_FAST ?? (provider() === "anthropic" ? "claude-haiku-5-5" : auto() ? AUTO_MODEL : "anthropic/claude-haiku-5.5");
-export const ROUTER_MODEL = () => process.env.MODEL_ROUTER ?? (provider() === "anthropic" ? "claude-haiku-5-5" : auto() ? AUTO_MODEL : "anthropic/claude-haiku-5.5");
+export const FAST_MODEL = () => routed(process.env.MODEL_FAST ?? "claude-haiku-5-5");
+export const ROUTER_MODEL = () => routed(process.env.MODEL_ROUTER ?? "claude-haiku-5-5");
 export const llmConfigured = () => (provider() === "anthropic" ? !!process.env.ANTHROPIC_API_KEY : !!process.env.OPENROUTER_API_KEY);

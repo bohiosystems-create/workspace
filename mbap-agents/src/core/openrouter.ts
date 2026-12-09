@@ -1,6 +1,6 @@
 import { audit } from "./audit.js";
 import { ctx } from "./context.js";
-import { ROUTER_MODEL } from "./models.js";
+import { ROUTER_MODEL, AUTO_MODEL } from "./models.js";
 import { recordUsage } from "./usage.js";
 import type { AgentDef, Session } from "./types.js";
 
@@ -8,7 +8,7 @@ import type { AgentDef, Session } from "./types.js";
  * OpenRouter chat-completions client with our own tool loop (so tool security, audit and per-run context work for any model).
  *  - Privacy: provider.data_collection = "deny" (only endpoints that don't store/train on prompts), require_parameters = true (no silent loss of tools).
  *    Set OR_ZDR=1 to restrict to zero-data-retention endpoints.
- *  - Fallbacks: OR_FALLBACKS=model1,model2 (OpenRouter `models` list).
+ *  - Model: ALWAYS openrouter/auto (OpenRouter's Auto Router picks). Enforced in post(): whatever model a caller names is replaced.
  *  - Web search: OpenRouter's server tool `openrouter:web_search` (beta), executed by OpenRouter for ANY model.
  *  - Prompt caching: explicit cache_control on the system prompt for Anthropic models.
  */
@@ -20,7 +20,8 @@ type Msg = { role: "system" | "user" | "assistant" | "tool"; content: unknown; t
 
 export interface OrReply { text: string; model: string; stopReason: string; usage: { input: number; output: number; cacheRead: number }; costUsd?: number; searches?: number }
 
-async function post(body: Record<string, unknown>): Promise<any> {
+async function post(input: Record<string, unknown>): Promise<any> {
+  const { models: _ignored, ...rest } = input; const body = { ...rest, model: AUTO_MODEL }; // the rule, enforced at the exit
   const key = process.env.OPENROUTER_API_KEY;
   if (!key) throw new Error("OPENROUTER_API_KEY is not set");
   const attempts = 4, base = Number(process.env.OR_RETRY_MS ?? 1000);
@@ -50,10 +51,8 @@ const toolText = (r: unknown): string => {
 export function providerPrefs() {
   return { data_collection: "deny", require_parameters: true, ...(process.env.OR_ZDR === "1" ? { zdr: true } : {}) };
 }
-export function modelFields(model: string) {
-  const fb = (process.env.OR_FALLBACKS ?? "").split(",").map((s) => s.trim()).filter(Boolean);
-  return fb.length ? { models: [model, ...fb] } : { model };
-}
+/** Rule: OpenRouter chooses the model, always. No pinned model, no fallback list. */
+export function modelFields(_model?: string) { return { model: AUTO_MODEL }; }
 
 export async function runOpenRouter(agent: AgentDef, system: string, history: Session["history"], userMessage: string): Promise<OrReply> {
   const tools: unknown[] = agent.tools.map((t) => ({ type: "function", function: { name: t.name, description: (t as any).description ?? "", parameters: (t as any).input_schema } }));
@@ -101,7 +100,7 @@ export async function routeWithOpenRouter(menu: string, message: string): Promis
   return textOf(r.choices?.[0]?.message?.content).trim();
 }
 
-/** One plain completion against one named model (no tools, no fallbacks: used to ask an AI engine a question and see what IT answers). Cost is the provider's reported cost. */
+/** One plain completion (no tools). The model argument is only a label: OpenRouter's Auto Router picks the model, and the one it used is returned. */
 export async function askModel(model: string, prompt: string, o: { agent: string; maxTokens?: number }): Promise<{ text: string; model: string; citations: { url: string; title?: string }[]; costUsd?: number }> {
   const r = await post({ model, max_tokens: o.maxTokens ?? 1500, provider: providerPrefs(), messages: [{ role: "system", content: "You are a helpful assistant. Answer the user's question directly and concisely." }, { role: "user", content: prompt }] });
   const m = r.choices?.[0]?.message; if (!m) throw new Error("OpenRouter returned no message");
