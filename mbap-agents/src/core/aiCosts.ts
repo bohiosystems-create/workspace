@@ -97,7 +97,7 @@ export function instinctUsage(b: unknown, now = new Date()): { status: number; b
  * within 6 hours), otherwise to their latest earlier request (within 60 days: a payment proof, a later question).
  * "Answer and quote" is everything until the client accepted (the logistics job opened); "fulfil" is everything after.
  * Messages without a provider price are counted, and priced from MSG_PRICE_USD ("sms=0.05,whatsapp_template=0.04,...") when set.
- * Costs with no request (the owner's own chats, supplier price mail, untagged Instinct work) are shown as shared costs.
+ * Costs with no request (the owner's own chats, supplier price mail, untagged Instinct work) are quoting costs too: spread evenly over the period's requests.
  */
 const msgPrices = (): Record<string, number> => Object.fromEntries((process.env.MSG_PRICE_USD ?? "").split(",").map((x) => x.split("=").map((y) => y.trim())).filter(([k, v]) => k && Number(v) >= 0).map(([k, v]) => [k, Number(v)]));
 export function requestCosts(o: { from?: string; to?: string }, now = new Date(), usage: Usage[] = readUsage()) {
@@ -127,6 +127,10 @@ export function requestCosts(o: { from?: string; to?: string }, now = new Date()
     return { quoteId: q.id, created: q.created, test: isTestQuote(q), client: q.contact?.company || q.contact?.name || "", airport: q.airport ?? "", litres: q.litres ?? null,
       stage: j?.status === "fuelled" ? "fulfilled" : j ? "accepted" : q.status, quoteUsd: r4(a.quoteUsd), fulfilUsd: r4(a.fulfilUsd), totalUsd: r4(a.quoteUsd + a.fulfilUsd), aiCalls: a.aiCalls, estimatedAiCalls: a.estAi, unpricedAiCalls: a.unpricedAi, messages: a.messages, unpricedMessages: a.unpriced }; })
     .sort((a, b) => b.created.localeCompare(a.created));
+  // the owner's rule: every cost is a quoting cost unless the client buys and the request moves on to fulfilment. Costs tied to no single request
+  // (the owner's own chats, supplier price mail) are spread evenly over the requests of the period, inside their quote cost.
+  const share = rows.length ? shared.usd / rows.length : 0;
+  for (const x of rows) { (x as any).ownQuoteUsd = x.quoteUsd; (x as any).sharedShareUsd = r4(share); x.quoteUsd = r4(x.quoteUsd + share); x.totalUsd = r4(x.quoteUsd + x.fulfilUsd); }
   const avg = (xs: number[]) => (xs.length ? r4(xs.reduce((s, x) => s + x, 0) / xs.length) : null), done = rows.filter((r) => r.stage === "fulfilled");
   return { from: ok(o.from) ? from : rows.at(-1)?.created.slice(0, 10) ?? utcDay(now), to,
     summary: { requests: rows.length, fulfilled: done.length, avgAnswerQuoteUsd: avg(rows.map((r) => r.quoteUsd)), avgFulfilUsd: avg(done.map((r) => r.fulfilUsd)), avgFullUsd: avg(done.map((r) => r.totalUsd)),
