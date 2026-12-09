@@ -39,3 +39,16 @@ export function alternatives(current: string, mix: { inShare: number }, o: { nee
   return cat.filter((m) => m.id !== current && m.inPerM > 0 && m.outPerM > 0 && (o.needTools ?? true ? m.tools : true) && (!o.needReasoning || m.reasoning) && m.ctx >= (o.minCtx ?? 0) && (base - blend(m)) / base >= (o.minSavingPct ?? 0.3))
     .map((m) => ({ id: m.id, name: m.name, ctx: m.ctx, inPerM: m.inPerM, outPerM: m.outPerM, blendedPerM: +blend(m).toFixed(3), savingPct: +(100 * (1 - blend(m) / base)).toFixed(0) })).sort((a, b) => b.savingPct - a.savingPct).slice(0, o.limit ?? 5);
 }
+
+/** A model id as another system writes it ("claude-sonnet-5-5", "anthropic/claude-sonnet-5.5", "Claude Sonnet 5.5") priced from the catalogue or the direct list. */
+export function priceFor(model: string): { id: string; inPerM: number; outPerM: number } | null {
+  const m = model.trim(), low = m.toLowerCase().replace(/\s+/g, "-"), bare = low.replace(/^anthropic\//, "");
+  for (const id of [m, low, `anthropic/${bare.replace(/-(\d+)-(\d+)$/, "-$1.$2")}`, bare.replace(/\.(\d+)$/, "-$1")]) { const p = priceOf(id); if (p) return { id, ...p }; }
+  return null;
+}
+/** Keep the catalogue (OpenRouter's public price list) at most a day old: tellus prices token counts from it when a provider reports no cost. */
+let lastTry = 0;
+export async function modelPricesIfDue(now = Date.now(), f: typeof fetch = fetch): Promise<void> {
+  const c = loadCatalog(); if (c.fetched && now - Date.parse(c.fetched) < 24 * 3600e3) return;
+  if (now - lastTry < 3600e3) return; lastTry = now; await refreshCatalog(f);
+}

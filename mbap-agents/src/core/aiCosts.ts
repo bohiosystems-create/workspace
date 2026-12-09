@@ -2,6 +2,7 @@ import { readUsage, recordUsage, type Usage } from "./usage.js";
 import { utcDay } from "./clock.js";
 import { addDay, keyOf, type Group } from "./analytics.js";
 import { loadJson } from "./persist.js";
+import { priceFor } from "./modelCatalog.js";
 import { isTestQuote } from "./supplierGuard.js";
 import type { Quote } from "./quoting.js";
 import type { Job } from "./logistics.js";
@@ -62,25 +63,32 @@ export const _resetOrCache = () => { cache = null; };
  * Body: one call { model, inputTokens, outputTokens, costUsd, ts?, quoteId? | jobId? | contactEmail? | contactPhone? } or { calls: [up to 200 of those] }.
  * The quote (or job, or the client before the quote exists) puts the call into that request's cost. Figures are checked, never trusted blindly:
  * a cost must be 0..50 USD per call, tokens 0..5M, a time (if given) within the last 7 days and not in the future.
+ * Without a cost (or with 0), the tokens are priced from the model's list price (the OpenRouter catalogue) and marked as estimated.
  */
 export function instinctUsage(b: unknown, now = new Date()): { status: number; body: unknown } {
   const list = Array.isArray((b as any)?.calls) ? (b as any).calls : [b];
   if (!list.length || list.length > 200) return { status: 400, body: { error: "send 1 to 200 calls" } };
+  let estimated = 0; const unpriced = new Set<string>();
   const ok: Omit<Usage, "ts">[] & { ts?: string }[] = [], tok = (v: unknown) => (v === undefined ? 0 : Number.isInteger(v) && (v as number) >= 0 && (v as number) <= 5e6 ? (v as number) : NaN);
   for (const [i, c] of list.entries()) {
     const model = typeof c?.model === "string" ? c.model.trim().slice(0, 100) : "", cost = c?.costUsd, inT = tok(c?.inputTokens), outT = tok(c?.outputTokens);
     if (!model) return { status: 400, body: { error: `call ${i}: model is required` } };
-    if (!(typeof cost === "number" && cost >= 0 && cost <= 50)) return { status: 400, body: { error: `call ${i}: costUsd must be a number from 0 to 50` } };
+    if (cost !== undefined && cost !== null && !(typeof cost === "number" && cost >= 0 && cost <= 50)) return { status: 400, body: { error: `call ${i}: costUsd, if given, must be a number from 0 to 50` } };
     if (Number.isNaN(inT) || Number.isNaN(outT)) return { status: 400, body: { error: `call ${i}: inputTokens and outputTokens must be whole numbers from 0 to 5,000,000` } };
     let ts: string | undefined; if (c?.ts !== undefined) { const t = Date.parse(String(c.ts)); if (Number.isNaN(t) || t > now.getTime() + 5 * 60e3 || t < now.getTime() - 7 * 864e5) return { status: 400, body: { error: `call ${i}: ts must be an ISO time within the last 7 days` } }; ts = new Date(t).toISOString(); }
     let ref: string | undefined; const qid = typeof c?.quoteId === "string" ? c.quoteId.trim() : "", jid = typeof c?.jobId === "string" ? c.jobId.trim() : "";
     if (qid) { if (!/^Q-\d{4,}$/.test(qid)) return { status: 400, body: { error: `call ${i}: quoteId looks like Q-0001` } }; ref = qid; }
     else if (jid) { const j = loadJson<{ jobs: Job[] }>("logistics", { jobs: [] } as any).jobs?.find((x) => x.id === jid); if (!j) return { status: 400, body: { error: `call ${i}: unknown jobId` } }; ref = j.quoteId; }
     else { const e = typeof c?.contactEmail === "string" ? c.contactEmail.trim().toLowerCase().slice(0, 120) : "", ph = typeof c?.contactPhone === "string" ? c.contactPhone.replace(/\D/g, "").slice(0, 20) : ""; if (e || ph) ref = e ? `contact:${e}` : `contact:${ph}`; }
-    ok.push({ type: "llm", agent: "instinct", model, qty: 1, costUsd: cost, inTok: inT, outTok: outT, ...(ts ? { ts } : {}), ...(ref ? { ref } : {}) } as any);
+    // no cost (or 0) with tokens: price the tokens from the model's list price, marked as an estimate; an unknown model is kept unpriced and reported back
+    let usd: number | undefined = typeof cost === "number" && cost > 0 ? cost : undefined, est = false;
+    if (usd === undefined && inT + outT > 0) { const p = priceFor(model); if (p) { usd = +((inT * p.inPerM + outT * p.outPerM) / 1e6).toFixed(6); est = true; } else unpriced.add(model); }
+    else if (usd === undefined && cost === 0) usd = 0;
+    if (est) estimated++;
+    ok.push({ type: "llm", agent: "instinct", model, qty: 1, ...(usd !== undefined ? { costUsd: usd } : {}), ...(est ? { est: true } : {}), inTok: inT, outTok: outT, ...(ts ? { ts } : {}), ...(ref ? { ref } : {}) } as any);
   }
   for (const u of ok) recordUsage(u as any);
-  return { status: 200, body: { recorded: ok.length } };
+  return { status: 200, body: { recorded: ok.length, estimated, ...(unpriced.size ? { unpriced: [...unpriced], note: "No list price for these models: send costUsd, or the model id as OpenRouter writes it (for example anthropic/claude-sonnet-5.5)." } : {}) } };
 }
 
 /**
@@ -103,24 +111,25 @@ export function requestCosts(o: { from?: string; to?: string }, now = new Date()
   const resolve = (u: Usage): Quote | undefined => { if (!u.ref) return undefined; if (/^Q-/.test(u.ref)) return root(u.ref); const l = byContact.get(u.ref) ?? [], t = Date.parse(u.ts);
     return l.find((q) => Date.parse(q.created) >= t && Date.parse(q.created) - t <= 6 * 3600e3) ?? [...l].reverse().find((q) => Date.parse(q.created) <= t && t - Date.parse(q.created) <= 60 * 864e5); };
   const costOf = (u: Usage) => (typeof u.costUsd === "number" && u.costUsd > 0 ? u.costUsd : u.type !== "llm" && price[u.type] !== undefined ? price[u.type] * (u.qty || 1) : 0);
-  type Acc = { quoteUsd: number; fulfilUsd: number; aiCalls: number; messages: Record<string, number>; unpriced: number };
+  type Acc = { quoteUsd: number; fulfilUsd: number; aiCalls: number; messages: Record<string, number>; unpriced: number; unpricedAi: number; estAi: number };
   const acc = new Map<string, Acc>(), shared = { usd: 0, aiCalls: 0 }, ok = (s?: string) => !!s && /^\d{4}-\d{2}-\d{2}$/.test(s);
   const from = ok(o.from) ? o.from! : "0000-00-00", to = ok(o.to) ? o.to! : utcDay(now), inR = (d: string) => d >= from && d <= to;
   for (const u of usage) {
     const q = resolve(u), c = costOf(u);
     if (!q) { if (inR(u.ts.slice(0, 10)) && (c > 0 || u.type === "llm")) { shared.usd += c; if (u.type === "llm") shared.aiCalls += u.qty || 1; } continue; }
-    const a = acc.get(q.id) ?? { quoteUsd: 0, fulfilUsd: 0, aiCalls: 0, messages: {}, unpriced: 0 }, j = jobOf.get(q.id);
+    const a = acc.get(q.id) ?? { quoteUsd: 0, fulfilUsd: 0, aiCalls: 0, messages: {}, unpriced: 0, unpricedAi: 0, estAi: 0 }, j = jobOf.get(q.id);
+    if (u.type === "llm" && !(typeof u.costUsd === "number")) a.unpricedAi += u.qty || 1; if (u.type === "llm" && u.est) a.estAi += u.qty || 1;
     if (j && u.ts >= j.created) a.fulfilUsd += c; else a.quoteUsd += c;
     if (u.type === "llm") a.aiCalls += u.qty || 1; else { a.messages[u.type] = (a.messages[u.type] ?? 0) + (u.qty || 1); if (!(typeof u.costUsd === "number") && price[u.type] === undefined && u.type !== "email_sent") a.unpriced += u.qty || 1; }
     acc.set(q.id, a);
   }
-  const rows = roots.filter((q) => inR(utcDay(new Date(q.created)))).map((q) => { const a = acc.get(q.id) ?? { quoteUsd: 0, fulfilUsd: 0, aiCalls: 0, messages: {}, unpriced: 0 }, j = jobOf.get(q.id);
+  const rows = roots.filter((q) => inR(utcDay(new Date(q.created)))).map((q) => { const a = acc.get(q.id) ?? { quoteUsd: 0, fulfilUsd: 0, aiCalls: 0, messages: {}, unpriced: 0, unpricedAi: 0, estAi: 0 }, j = jobOf.get(q.id);
     return { quoteId: q.id, created: q.created, test: isTestQuote(q), client: q.contact?.company || q.contact?.name || "", airport: q.airport ?? "", litres: q.litres ?? null,
-      stage: j?.status === "fuelled" ? "fulfilled" : j ? "accepted" : q.status, quoteUsd: r4(a.quoteUsd), fulfilUsd: r4(a.fulfilUsd), totalUsd: r4(a.quoteUsd + a.fulfilUsd), aiCalls: a.aiCalls, messages: a.messages, unpricedMessages: a.unpriced }; })
+      stage: j?.status === "fuelled" ? "fulfilled" : j ? "accepted" : q.status, quoteUsd: r4(a.quoteUsd), fulfilUsd: r4(a.fulfilUsd), totalUsd: r4(a.quoteUsd + a.fulfilUsd), aiCalls: a.aiCalls, estimatedAiCalls: a.estAi, unpricedAiCalls: a.unpricedAi, messages: a.messages, unpricedMessages: a.unpriced }; })
     .sort((a, b) => b.created.localeCompare(a.created));
   const avg = (xs: number[]) => (xs.length ? r4(xs.reduce((s, x) => s + x, 0) / xs.length) : null), done = rows.filter((r) => r.stage === "fulfilled");
   return { from: ok(o.from) ? from : rows.at(-1)?.created.slice(0, 10) ?? utcDay(now), to,
     summary: { requests: rows.length, fulfilled: done.length, avgAnswerQuoteUsd: avg(rows.map((r) => r.quoteUsd)), avgFulfilUsd: avg(done.map((r) => r.fulfilUsd)), avgFullUsd: avg(done.map((r) => r.totalUsd)),
-      sharedUsd: r4(shared.usd), sharedAiCalls: shared.aiCalls, sharedPerRequestUsd: rows.length ? r4(shared.usd / rows.length) : null, unpricedMessages: rows.reduce((s, r) => s + r.unpricedMessages, 0) },
+      sharedUsd: r4(shared.usd), sharedAiCalls: shared.aiCalls, sharedPerRequestUsd: rows.length ? r4(shared.usd / rows.length) : null, unpricedMessages: rows.reduce((s, r) => s + r.unpricedMessages, 0), estimatedAiCalls: rows.reduce((s, r) => s + r.estimatedAiCalls, 0), unpricedAiCalls: rows.reduce((s, r) => s + r.unpricedAiCalls, 0) },
     requests: rows.slice(0, 300) };
 }

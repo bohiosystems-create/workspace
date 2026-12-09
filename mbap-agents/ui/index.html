@@ -395,6 +395,8 @@ async function loadAiCosts(from, to) {
     w.append(el("div", "k", "Cost per request"), tiles, sc);
     const msg = (x) => Object.entries(x).map(([k, v]) => `${v} ${({ email_sent: "email", whatsapp_text: "WhatsApp", whatsapp_template: "WhatsApp template", sms: "SMS", voice_call: "call" })[k] || k}`).join(", ") || "–";
     sc.append(p.requests.length ? aTableOf(["Request", "Client", "Airport", "Stage", "Answer + quote", "Fulfil", "Total", "AI calls", "Messages"], p.requests.map((r) => [r.quoteId + (r.test ? " (TEST)" : ""), r.client || "–", r.airport || "–", r.stage, aCents(r.quoteUsd), aCents(r.fulfilUsd), aCents(r.totalUsd), aNum(r.aiCalls), msg(r.messages)])) : el("div", "note", "No requests in this period."));
+    if (m.estimatedAiCalls) w.append(el("div", "note", `${aNum(m.estimatedAiCalls)} AI calls were priced from their token counts at the model's list price (the caller did not report a cost).`));
+    if (m.unpricedAiCalls) w.append(el("div", "note", `${aNum(m.unpricedAiCalls)} AI calls have no price (unknown model), so they are counted but not in the totals.`));
     if (m.unpricedMessages) w.append(el("div", "note", `${aNum(m.unpricedMessages)} WhatsApp/SMS messages have no price yet, so they are counted but not in the totals.`));
     x.append(w); }
   sec("By assistant", d.byAgent); sec("By AI model", d.byModel);
