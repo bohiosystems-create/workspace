@@ -13,7 +13,8 @@ import { suppress } from "./outreach.js";
 import { handleQuoteMail, QUOTE_INTENT, quoteMailbox } from "./quoteJobs.js";
 import { queueInbound } from "./instinctRelay.js";
 import { acceptEmail, acceptCommand } from "./instinctGuard.js";
-import { ownerCommand, emailApproval, openQuotesFor } from "./quoting.js";
+import { ownerCommand, emailApproval, openQuotesFor, getQuote } from "./quoting.js";
+import { isTestQuote } from "./supplierGuard.js";
 import { ownerMailbox, ownerAddressList } from "./outreach.js";
 import { ownerLogisticsCommand } from "./logistics.js";
 import { ceilingCommand } from "./ceilingWatch.js";
@@ -183,7 +184,7 @@ async function pollMailbox(mailbox: string): Promise<number> {
       if (releaseWords(t) && !isLogisticsParty(addr) && !dedupe("rel:" + m.id)) { audit({ type: "release_from_unknown", mailbox }); await tellOwner(`Fuel release from an unknown sender: ${addr}`, `${addr} sent something that looks like a fuel or depot release, but it is not a refueller or depot on file. Do not treat it as a release: confirm with the refueller on the number you have on file.\n\nSubject: ${(m.subject ?? "").slice(0, 200)}`, `rel:${m.id}`).catch(() => undefined); }
       if (bankChangeWords(t) && !dedupe("bank:" + m.id)) { audit({ type: "bank_change_words", mailbox }); await tellOwner(`Bank details mentioned: ${addr}`, `An email from ${addr} talks about new or changed bank or payment details. Nothing was changed. Before paying anything, call them on a number you already have (not one in the email).\n\nSubject: ${(m.subject ?? "").slice(0, 200)}`, `bank:${m.id}`).catch(() => undefined); }
     }
-    const tester = prelaunch() && mailbox.toLowerCase() === quoteMailbox() && prelaunchTester(addr) && /^\s*TEST\b/.test(stripQuoted(m.body.content));
+    const tester = prelaunch() && mailbox.toLowerCase() === quoteMailbox() && prelaunchTester(addr) && (/^\s*TEST\b/.test(stripQuoted(m.body.content)) || [...(m.subject ?? "").matchAll(/\bQ-\d{4,}\b/g)].some((x) => isTestQuote(getQuote(x[0])))); // a TEST request, or the tester's reply on a TEST quote (acceptance, payment proof)
     if (tester) audit({ type: "prelaunch_test_mail", from: addr }); // the owner's own TEST request from an address he listed: goes through as a TEST quote
     if (prelaunch() && mailbox.toLowerCase() === quoteMailbox() && !tester) { // not open yet: a fixed thank-you, nothing else
       if (addr && !ROBOT.test(addr) && !AUTO.test(m.subject ?? "")) { try { await prelaunchReply(addr, m.subject ?? "", mailbox); } catch (e) { audit({ type: "prelaunch_reply_failed", error: String(e).slice(0, 120) }); continue; } }

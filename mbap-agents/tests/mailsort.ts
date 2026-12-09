@@ -94,6 +94,14 @@ console.log("mailsort ok");
   assert.ok(!to("me@gmail.example").some((m) => m.message.body.content === PRELAUNCH_TEXT), "no thank-you for the tester's TEST mail");
   assert.equal(to("stranger@else2.example")[0]?.message.body.content, PRELAUNCH_TEXT, "a stranger writing TEST gets the thank-you only");
   assert.equal(to("other@x.example")[0]?.message.body.content, PRELAUNCH_TEXT, "a tester's ordinary mail (no TEST) gets the thank-you");
+  { const Q = await import("../src/core/quoting.js"), tq = Q.draftQuote({ airport: "FAOR", litres: 8000, company: "TEST" }, { channel: "email", email: "me@gmail.example" }) as any, rq = Q.draftQuote({ airport: "FAOR", litres: 8000, company: "Real Air" }, { channel: "email", email: "third@x.example" }) as any;
+    process.env.PRELAUNCH_TESTERS += ", third@x.example"; sent.length = 0; const b3 = inboundSince().length;
+    inbox = [mail("pl-9", "me@gmail.example", `Re: Quotation ${tq.quote.id}: Jet A-1 at FAOR`, "Accepted. Registration N123TS, G650. Arriving FAOR 21 Dec 10:00 UTC. 8,000 litres."),
+      mail("pl-10", "third@x.example", `Re: Quotation ${rq.quote.id}: Jet A-1 at FAOR`, "Accepted. 8,000 litres.")];
+    await pollInbox();
+    assert.ok(!to("me@gmail.example").some((m) => m.message.body.content === PRELAUNCH_TEXT), "the tester's reply on a TEST quote is not swallowed by the thank-you");
+    assert.ok(inboundSince().slice(b3).some((x) => x.from === "me@gmail.example"), "the acceptance on a TEST quote goes on");
+    assert.equal(to("third@x.example")[0]?.message.body.content, PRELAUNCH_TEXT, "a reply on a real quote still gets the thank-you before launch"); }
   delete process.env.PRELAUNCH_TESTERS;
   delete process.env.PRELAUNCH;
 }
