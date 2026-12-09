@@ -1,6 +1,6 @@
 # Agreed work after the 9 Dec 2026 cost test
 
-1. Server creates quotes straight from the request email (no Instinct hop). Server also handles client replies and acceptance: it recognises an acceptance by the quote number in the email thread, reads registration, aircraft, arrival/departure times and litres with its own readers, and opens the logistics job itself. Instinct moves outside the money flow: sourcing, reports, owner assistant only.
+1. Server creates quotes straight from the request email (no Instinct hop). Server also handles client replies and acceptance: it recognises an acceptance by the quote number in the email thread, reads registration, aircraft, arrival/departure times and litres with its own readers, and opens the logistics job itself. The owner's "Confirm acceptance" email (and WhatsApp) goes out the moment the client's acceptance email arrives, with no wait on Instinct. Instinct moves outside the money flow: sourcing, reports, owner assistant only.
 2. Acknowledgment limit (3 per address per day): count only acknowledgments that actually go out; exempt PRELAUNCH_TESTERS addresses.
 3. Analytics menu opens two pages: "Business dashboard" (today's Analytics) and "Token spend" (today's AI costs).
 4. AI costs: remove the "Quote costs include ... spread evenly ..." note line.
