@@ -3,7 +3,7 @@ import type { Extraction } from "./extract.js";
 import { lineTotalUsd } from "./money.js";
 import { randomBytes } from "node:crypto";
 import { audit } from "./audit.js";
-import { relayToClient } from "./instinctRelay.js";
+import { queueRelay } from "./instinctRelay.js";
 import { loadJson, saveJson } from "./persist.js";
 import { sendMail } from "./mail.js";
 import { mailboxOf } from "./mailboxes.js";
@@ -312,7 +312,11 @@ export function pdfInput(q: Quote, now = new Date()): PdfInput {
   return { q, issued: day(now), preparedBy: tp.signatoryName || "m.b.a.p.", airportLabel: `${shortName(q.airportName)} (${q.airport ?? "?"})`, terms: { payment: tp.paymentTerms, delivery: `${tp.deliveryTerms}${ap?.leadHours ? ` Request uplift at least ${ap.leadHours} hours ahead.` : ""}`, notes, basis: `Fixed price per litre for uplift on ${when}; ${/jet\s*a-?1/i.test(q.product) ? `Jet A-1 (${tp.productSpec})` : q.product}.` }, footer: { entity: tp.legalName || "MBAP Systems Consulting – FZCO", place: tp.address || "Dubai, UAE", email: tp.email || "mb@jeddahsicon.com", phone: tp.phone || "+966 54 836 3683" } };
 }
 async function deliver(q: Quote, subject: string, body: string, attachments?: { name: string; contentType: string; bytes: Buffer }[]): Promise<string> {
-  if (q.channel === "instinct") return await relayToClient({ kind: /^Quotation\b/i.test(subject) ? "quote" : "info", quoteId: q.id, to: { name: q.contact.name, company: q.contact.company, email: q.contact.email, phone: q.contact.phone }, subject, body });
+  if (q.channel === "instinct") { // queued for Instinct; a client with an email address gets it from rfq@ straight away (with the PDF), so nothing waits on Instinct
+    const id = await queueRelay({ kind: /^Quotation\b/i.test(subject) ? "quote" : "info", quoteId: q.id, to: { name: q.contact.name, company: q.contact.company, email: q.contact.email, phone: q.contact.phone }, subject, body });
+    if (!q.contact.email) return "instinct";
+    const { sendQueued } = await import("./instinctSend.js"), r = await sendQueued(id); if (r.status === 200) return "email";
+    audit({ type: "quote_direct_send_failed", id: q.id, msg: id, status: r.status, error: JSON.stringify(r.body).slice(0, 160) }); return "instinct"; }
   if (q.channel === "sms" && q.contact.phone) { await sendSms(q.contact.phone, `${subject}\n\n${body}`, { audience: "client", quoteId: q.id }); return "sms"; }
   if (q.channel === "whatsapp" || (!q.contact.email && q.contact.phone)) { await sendWhatsAppText(q.contact.phone!, `${subject}\n\n${body}`, { audience: "client", quoteId: q.id }); return "whatsapp"; }
   if (!q.contact.email) throw new Error("no email address");
