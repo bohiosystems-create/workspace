@@ -83,6 +83,18 @@ console.log("mailsort ok");
   assert.equal(inboundSince().length, before, "nothing reaches Instinct or the quote pipeline");
   assert.deepEqual(marked.sort(), ["pl-1", "pl-2", "pl-3", "pl-4", "pl-5"], "all marked read, so each is handled once");
   assert.ok(sent.some((m) => m.message.toRecipients[0].emailAddress.address === "mb@jeddahsicon.com" && !/thank you very much for getting in touch/i.test(m.message.body.content)), "the owner's own mail still goes to the owner lane");
+  // the owner's own TEST request from an address he listed goes through; the same words from anyone else get the thank-you
+  process.env.PRELAUNCH_TESTERS = "me@gmail.example, other@x.example"; sent.length = 0; marked.length = 0; const b2 = inboundSince().length;
+  inbox = [mail("pl-6", "Me@Gmail.example", "TEST quote", "TEST\nCompany: TEST\nAirport: OMDB\n8,000 litres Jet A-1 on 20 December"),
+    mail("pl-7", "stranger@else2.example", "TEST quote", "TEST\nAirport: OMDB\n8,000 litres Jet A-1"),
+    mail("pl-8", "other@x.example", "quote", "Please quote 8,000 litres at OMDB")];
+  await pollInbox();
+  const to = (a: string) => sent.filter((m) => m.message.toRecipients[0].emailAddress.address === a);
+  assert.equal(inboundSince().length, b2 + 1, "only the tester's TEST mail goes on");
+  assert.ok(!to("me@gmail.example").some((m) => m.message.body.content === PRELAUNCH_TEXT), "no thank-you for the tester's TEST mail");
+  assert.equal(to("stranger@else2.example")[0]?.message.body.content, PRELAUNCH_TEXT, "a stranger writing TEST gets the thank-you only");
+  assert.equal(to("other@x.example")[0]?.message.body.content, PRELAUNCH_TEXT, "a tester's ordinary mail (no TEST) gets the thank-you");
+  delete process.env.PRELAUNCH_TESTERS;
   delete process.env.PRELAUNCH;
 }
 console.log("mailsort prelaunch ok");
