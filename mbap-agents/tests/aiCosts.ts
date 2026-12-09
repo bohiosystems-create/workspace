@@ -104,3 +104,7 @@ console.log("ai costs ok");
   await modelPricesIfDue(Date.parse("2026-12-09T12:00:00Z"), f); assert.equal(calls, 0, "fresh: no fetch");
   await modelPricesIfDue(Date.parse("2026-12-10T12:00:00Z"), f); assert.equal(calls, 1); assert.deepEqual(loadCatalog().models.map((m) => [m.id, m.inPerM, m.outPerM]), [["a/b", 1, 2]]);
   console.log("instinct pricing ok"); }
+{ const { aiCosts } = await import("../src/core/aiCosts.js"), t = new Date("2026-12-09T12:00:00Z");
+  const u = [{ ts: "2026-12-09T10:00:00Z", type: "llm", agent: "sdr-ae", model: "m", qty: 1, costUsd: 0.01, inTok: 100, outTok: 10 }, { ts: "2026-12-09T10:00:00Z", type: "llm", agent: "instinct", model: "m", qty: 1, costUsd: 5, inTok: 9000, outTok: 900 }] as any;
+  const r = aiCosts({ from: "2026-12-09", to: "2026-12-09" }, {}, t, u); assert.deepEqual([r.totals.costUsd, r.totals.calls, r.byAgent.some((a: any) => /instinct/i.test(JSON.stringify(a)))], [0.01, 1, false], "Instinct (a fixed subscription) is never in the AI cost figures");
+  console.log("instinct excluded ok"); }

@@ -16,7 +16,10 @@ export interface AiBucket { key: string; costUsd: number; calls: number; inTok: 
 interface Row { name: string; calls: number; costUsd: number; inTok: number; outTok: number }
 const r4 = (n: number) => Math.round(n * 1e4) / 1e4;
 
+/** Instinct is a fixed subscription, booked as a separate expense: its calls never count in the AI cost figures. */
+const metered = (u: Usage) => u.agent !== "instinct";
 export function aiCosts(o: { from?: string; to?: string; group?: Group }, names: Record<string, string> = {}, now = new Date(), usage: Usage[] = readUsage()) {
+  usage = usage.filter(metered);
   const g: Group = ["day", "week", "month", "year"].includes(o.group as string) ? o.group! : "day", ok = (s?: string) => !!s && /^\d{4}-\d{2}-\d{2}$/.test(s);
   const llm = usage.filter((u) => u.type === "llm"), today = utcDay(now), first = llm.map((u) => u.ts.slice(0, 10)).sort()[0];
   const from = ok(o.from) ? o.from! : first ?? today, to = ok(o.to) ? o.to! : today;
@@ -101,6 +104,7 @@ export function instinctUsage(b: unknown, now = new Date()): { status: number; b
  */
 const msgPrices = (): Record<string, number> => Object.fromEntries((process.env.MSG_PRICE_USD ?? "").split(",").map((x) => x.split("=").map((y) => y.trim())).filter(([k, v]) => k && Number(v) >= 0).map(([k, v]) => [k, Number(v)]));
 export function requestCosts(o: { from?: string; to?: string }, now = new Date(), usage: Usage[] = readUsage()) {
+  usage = usage.filter(metered);
   const quotes = loadJson<{ quotes: Quote[] }>("quotes", { quotes: [] }).quotes, jobs = loadJson<{ jobs: Job[] }>("logistics", { jobs: [] } as any).jobs ?? [], price = msgPrices();
   const byId = new Map(quotes.map((q) => [q.id, q])), root = (id: string) => { let q = byId.get(id), n = 0; while (q?.revisionOf && byId.get(q.revisionOf) && n++ < 50) q = byId.get(q.revisionOf); return q; };
   const keyOfC = (c: Quote["contact"]) => (c?.email ? `contact:${c.email.toLowerCase()}` : c?.phone ? `contact:${c.phone.replace(/\D/g, "")}` : "");
