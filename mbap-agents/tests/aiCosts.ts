@@ -39,3 +39,14 @@ _resetOrCache();
 const down = (async () => new Response("x", { status: 401 })) as typeof fetch;
 const c = await openRouterAccount(down, Date.now()); assert.equal(c.ok, false); assert.match(c.error!, /OpenRouter 401/);
 console.log("ai costs ok");
+
+// Instinct reports its own calls; bad figures are refused whole
+{ const { instinctUsage } = await import("../src/core/aiCosts.js"); const { readUsage } = await import("../src/core/usage.js");
+  const t = new Date("2026-12-09T12:00:00Z");
+  assert.deepEqual(instinctUsage({ model: "anthropic/claude-sonnet-5.5", inputTokens: 1200, outputTokens: 300, costUsd: 0.011, ts: "2026-12-09T11:00:00Z" }, t), { status: 200, body: { recorded: 1 } });
+  assert.equal(instinctUsage({ calls: [{ model: "m", costUsd: 0.01 }, { model: "m", costUsd: 99 }] }, t).status, 400, "one bad call refuses the batch");
+  assert.equal(instinctUsage({ model: "m", costUsd: 0.01, ts: "2026-11-01T00:00:00Z" }, t).status, 400, "old times refused");
+  assert.equal(instinctUsage({ model: "m", costUsd: 0.01, inputTokens: 1.5 }, t).status, 400);
+  assert.equal(instinctUsage({ costUsd: 0.01 }, t).status, 400);
+  const mine = readUsage().filter((u) => u.agent === "instinct"); assert.equal(mine.length, 1); assert.deepEqual([mine[0].ts, mine[0].inTok, mine[0].outTok, mine[0].costUsd], ["2026-12-09T11:00:00.000Z", 1200, 300, 0.011]);
+  console.log("instinct usage ok"); }

@@ -1,4 +1,4 @@
-import { readUsage, type Usage } from "./usage.js";
+import { readUsage, recordUsage, type Usage } from "./usage.js";
 import { utcDay } from "./clock.js";
 import { addDay, keyOf, type Group } from "./analytics.js";
 
@@ -52,3 +52,24 @@ export async function openRouterAccount(f: typeof fetch = fetch, now = Date.now(
   cache = { at: now, v }; return v;
 }
 export const _resetOrCache = () => { cache = null; };
+
+/**
+ * Instinct reports its own AI calls (POST /api/v1/usage) so tellus shows them beside ours, under "Instinct".
+ * Body: one call { model, inputTokens, outputTokens, costUsd, ts? } or { calls: [up to 200 of those] }. Figures are checked, never trusted blindly:
+ * a cost must be 0..50 USD per call, tokens 0..5M, a time (if given) within the last 7 days and not in the future.
+ */
+export function instinctUsage(b: unknown, now = new Date()): { status: number; body: unknown } {
+  const list = Array.isArray((b as any)?.calls) ? (b as any).calls : [b];
+  if (!list.length || list.length > 200) return { status: 400, body: { error: "send 1 to 200 calls" } };
+  const ok: Omit<Usage, "ts">[] & { ts?: string }[] = [], tok = (v: unknown) => (v === undefined ? 0 : Number.isInteger(v) && (v as number) >= 0 && (v as number) <= 5e6 ? (v as number) : NaN);
+  for (const [i, c] of list.entries()) {
+    const model = typeof c?.model === "string" ? c.model.trim().slice(0, 100) : "", cost = c?.costUsd, inT = tok(c?.inputTokens), outT = tok(c?.outputTokens);
+    if (!model) return { status: 400, body: { error: `call ${i}: model is required` } };
+    if (!(typeof cost === "number" && cost >= 0 && cost <= 50)) return { status: 400, body: { error: `call ${i}: costUsd must be a number from 0 to 50` } };
+    if (Number.isNaN(inT) || Number.isNaN(outT)) return { status: 400, body: { error: `call ${i}: inputTokens and outputTokens must be whole numbers from 0 to 5,000,000` } };
+    let ts: string | undefined; if (c?.ts !== undefined) { const t = Date.parse(String(c.ts)); if (Number.isNaN(t) || t > now.getTime() + 5 * 60e3 || t < now.getTime() - 7 * 864e5) return { status: 400, body: { error: `call ${i}: ts must be an ISO time within the last 7 days` } }; ts = new Date(t).toISOString(); }
+    ok.push({ type: "llm", agent: "instinct", model, qty: 1, costUsd: cost, inTok: inT, outTok: outT, ...(ts ? { ts } : {}) } as any);
+  }
+  for (const u of ok) recordUsage(u as any);
+  return { status: 200, body: { recorded: ok.length } };
+}

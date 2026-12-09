@@ -1,5 +1,5 @@
 import { analytics } from "./core/analytics.js";
-import { aiCosts, openRouterAccount } from "./core/aiCosts.js";
+import { aiCosts, openRouterAccount, instinctUsage } from "./core/aiCosts.js";
 import { audit } from "./core/audit.js";
 import { passwordMode, verifyLogin, panelUsername, startSession, readSession, endSession, sessionCookie, clearCookie, csrfOk } from "./core/panelAuth.js";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
@@ -149,6 +149,7 @@ createServer(async (req, res) => {
         return json(res, r.startsWith("REFUSED") ? 400 : 200, r.startsWith("REFUSED") ? { error: r } : { result: r.startsWith("TEST") ? "test_only" : r.startsWith("already") ? "duplicate" : "sent", detail: r.split("\n")[0] }); } }
       { const sm = /^\/api\/v1\/messages\/(M-\d{5})\/send$/.exec(path); if (req.method === "POST" && sm) { const r = await sendQueued(sm[1]); return json(res, r.status, r.body); } }
       if (req.method === "POST" && path === "/api/v1/reports") { let b: unknown; try { b = JSON.parse((await readBody(req, 1_000_000)).toString() || "{}"); } catch { return json(res, 400, { error: "invalid JSON" }); } const r = addReport(b); if (r.status === 200) noteApiEvent(`report ${(r.body as any).id}: ${String((b as any).title ?? "").slice(0, 100)}`); return json(res, r.status, r.body); }
+      if (req.method === "POST" && path === "/api/v1/usage") { let b: unknown; try { b = JSON.parse((await readBody(req, 200_000)).toString() || "{}"); } catch { return json(res, 400, { error: "invalid JSON" }); } const r = instinctUsage(b); return json(res, r.status, r.body); }
       if (req.method === "POST" && path === "/api/v1/events") { let b: unknown; try { b = JSON.parse((await readBody(req, 100_000)).toString() || "{}"); } catch { return json(res, 400, { error: "invalid JSON" }); } const r = await handleEvent(b); return json(res, r.status, r.body); }
       return json(res, 404, { error: "unknown endpoint" });
     }
@@ -223,7 +224,7 @@ createServer(async (req, res) => {
     if (req.method === "GET" && path === "/api/prices/pending") return json(res, 200, { prices: pendingPrices(), offers: pendingOffers(), messages: pendingMessages().map((m) => ({ id: m.id, supplier: getSupplier(m.supplierId)?.name ?? m.supplierId, to: m.to, kind: m.kind, subject: m.subject, body: m.body, created: m.created })), sourcing: sourcingView() });
     if (req.method === "POST" && path === "/api/prices/decide") { const b = JSON.parse((await readBody(req, 5_000)).toString() || "{}") as Record<string, any>; const id = String(b.id ?? ""), ok = b.approve === true;
       const r = /^S-\d{4}\.\d+$/i.test(id) ? await decideOutreach(id, ok) : await decidePrice(id, ok, "internal"); if (/^(REFUSED|no enquiry)/.test(r)) return json(res, 400, { error: r }); if (ok && !/^S-/i.test(id)) computeDailyPrices(); return json(res, 200, { result: r }); }
-    if (req.method === "GET" && path === "/api/ai-costs") { const q = url.searchParams; return json(res, 200, { ...aiCosts({ from: q.get("from") ?? undefined, to: q.get("to") ?? undefined, group: (q.get("group") ?? "day") as any }, Object.fromEntries(agents.map((a) => [a.id, a.name])), new Date()), account: await openRouterAccount() }); }
+    if (req.method === "GET" && path === "/api/ai-costs") { const q = url.searchParams; return json(res, 200, { ...aiCosts({ from: q.get("from") ?? undefined, to: q.get("to") ?? undefined, group: (q.get("group") ?? "day") as any }, { ...Object.fromEntries(agents.map((a) => [a.id, a.name])), instinct: "Instinct" }, new Date()), account: await openRouterAccount() }); }
     if (req.method === "GET" && path === "/api/analytics") { const q = url.searchParams; return json(res, 200, analytics({ from: q.get("from") ?? undefined, to: q.get("to") ?? undefined, group: (q.get("group") ?? "day") as any })); }
     if (req.method === "POST" && path === "/api/sourcing/decide") { const b = JSON.parse((await readBody(req, 5_000)).toString() || "{}") as Record<string, any>; const r = await keepOrClose(String(b.id ?? ""), b.keep === true); return /^REFUSED/.test(r) ? json(res, 400, { error: r }) : json(res, 200, { result: r }); }
     if (req.method === "POST" && path === "/api/procurement/resolve") { const b = JSON.parse((await readBody(req, 5_000)).toString() || "{}") as Record<string, any>; try { return json(res, 200, { result: await resolveSupplierMessage(String(b.id ?? ""), b.send === true) }); } catch (e) { return json(res, 400, { error: String((e as Error).message ?? e).slice(0, 200) }); } }
