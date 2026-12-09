@@ -11,5 +11,5 @@
 9. Chases to the owner on WhatsApp only; turn the email chases off.
 10. Quote PDF: remove "CONTRACT JET FUEL FOR UNDERSERVED AIRFIELDS" from the header.
 11. Read aircraft type and registration from the request email onto the quote and PDF.
-12. Owner confirmation of an acceptance in one tap (WhatsApp "YES" or a tick in tellus).
+12. Owner confirmation of an acceptance in one tap (WhatsApp "YES" or a tick in tellus). Held acceptances must show in tellus Logistics under "Waiting for you" (today they only arrive by email).
 13. Optional, off until after launch: auto-confirm safe acceptances (same address the quote went to, quote still valid, litres within the quote, details complete); owner told at once and can cancel.
