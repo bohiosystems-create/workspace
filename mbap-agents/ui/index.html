@@ -47,6 +47,16 @@ textarea{width:100%;min-height:240px;resize:vertical}
 details.past{margin-top:22px}details.past summary{cursor:pointer;font-weight:700;padding:8px 0}
 .srow{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:8px 0;border-bottom:1px solid var(--line)}
 .late{font-weight:700}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px}
+.tile{border:1px solid var(--line);padding:12px 14px;box-shadow:0 3px 12px rgba(0,0,0,.12);display:flex;flex-direction:column;gap:2px}
+.tile .lab{font-size:.85em;opacity:.7}.tile .val{font-size:26px;font-weight:700;font-variant-numeric:tabular-nums;line-height:1.2}.tile .sub{font-size:.8em;opacity:.7}
+.charts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,460px),1fr));gap:14px}
+.chart{border:1px solid var(--line);padding:12px 14px;box-shadow:0 3px 12px rgba(0,0,0,.12);position:relative;--s1:#257de0;--s2:#f47230;--grid:#e5e5e5;--axis:#666}
+.chart svg{display:block;width:100%;height:220px;overflow:visible}.chart text{font-size:11px;fill:var(--axis);font-variant-numeric:tabular-nums}
+.legend{display:flex;gap:14px;font-size:.85em;margin:2px 0 6px}.legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px;vertical-align:-1px}
+.tip{position:absolute;pointer-events:none;background:#fff;border:1px solid var(--line);padding:6px 9px;font-size:12px;box-shadow:0 3px 12px rgba(0,0,0,.15);white-space:nowrap;z-index:2}
+.tip b{font-size:13px;font-variant-numeric:tabular-nums}.tip .key{display:inline-block;width:12px;height:2px;vertical-align:middle;margin-right:6px}
+table.an{border-collapse:collapse;font-variant-numeric:tabular-nums;font-size:.9em}table.an th,table.an td{border-bottom:1px solid #ddd;padding:4px 10px;text-align:right}table.an th:first-child,table.an td:first-child{text-align:left}
 #login{position:fixed;inset:0;background:var(--bg);display:flex;align-items:center;justify-content:center;z-index:9}
 #login form{display:flex;flex-direction:column;gap:12px;width:min(320px,90vw)}
 #picker{display:none}
@@ -80,7 +90,7 @@ details.past{margin-top:22px}details.past summary{cursor:pointer;font-weight:700
 
 <header>
   <h1>tellus</h1>
-  <nav aria-label="Sections"><div class="tabs"><button id="tChat" class="on">Chat</button><button id="tDrafts">Drafts</button><button id="tQuotes">Quotes</button><button id="tPrices">Prices</button><button id="tLogi">Logistics</button><button id="tRep">Reports</button></div></nav>
+  <nav aria-label="Sections"><div class="tabs"><button id="tChat" class="on">Chat</button><button id="tDrafts">Drafts</button><button id="tQuotes">Quotes</button><button id="tPrices">Prices</button><button id="tLogi">Logistics</button><button id="tRep">Reports</button><button id="tAna">Analytics</button></div></nav>
   <span class="sp"></span>
   <button id="outBtn" onclick="signOut()">Sign out</button>
   <button id="cogBtn" class="cog" aria-label="Settings" title="Settings"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button>
@@ -98,6 +108,19 @@ details.past{margin-top:22px}details.past summary{cursor:pointer;font-weight:700
 
     <div class="view hide" id="draftsView"><div id="draftsBox"></div></div>
 
+    <div class="view hide" id="anaView">
+      <div class="row" role="group" aria-label="Filters">
+        <select id="aPeriod" aria-label="Period"><option value="today">Today</option><option value="7d">Last 7 days</option><option value="30d" selected>Last 30 days</option><option value="month">This month</option><option value="year">This year</option><option value="all">All time</option><option value="custom">Custom dates</option></select>
+        <span id="aCustom" class="row hide"><input id="aFrom" type="date" aria-label="From"><input id="aTo" type="date" aria-label="To"></span>
+        <select id="aGroup" aria-label="Group by"><option value="day">Daily</option><option value="week">Weekly</option><option value="month">Monthly</option><option value="year">Yearly</option></select>
+        <label><input type="checkbox" id="aTest"> include TEST quotes</label>
+        <span class="note" id="aRange"></span>
+      </div>
+      <div class="kpis" id="aKpis"></div>
+      <div class="charts" id="aCharts"></div>
+      <details class="past"><summary>Show as table</summary><div id="aTable" style="overflow-x:auto"></div></details>
+      <div class="note">RFQs are counted on the day they arrived (revisions of the same request count once). Fulfilled, revenue, litres and fees are counted on the day the fuel was delivered. Fee = our price minus our cost per litre on the price sheet when it was quoted, times the litres delivered; "collected" means the client's payment is confirmed. Dates in UTC.</div>
+    </div>
     <div class="view hide" id="repView"><div class="k">Reports written by Instinct (newest first)</div><div id="repBox"></div></div>
 
     <div class="view hide" id="logiView">
@@ -134,6 +157,8 @@ details.past{margin-top:22px}details.past summary{cursor:pointer;font-weight:700
       <div class="k" style="margin-top:22px">Sourcing new airports</div>
       <div class="note">Instinct finds suppliers; code writes the enquiry. For a TEST quote or before launch nothing is sent: you see what would have been sent.</div>
       <div id="srcBox"></div>
+      <div class="k" style="margin-top:22px">Price sheet notes</div>
+      <div id="flagBox"></div>
     </div>
     <div class="view hide set" id="setView">
       <h2>Settings</h2>
@@ -221,9 +246,9 @@ $("lpPlus").onclick = () => { const open = $("lpBox").classList.toggle("hide") =
 $("picker").onchange = () => { sel = $("picker").value; render(); };
 $("mode").onchange = () => update(sel, { emailMode: $("mode").value });
 
-const TABS = { Chat: "chatView", Drafts: "draftsView", Quotes: "quotesView", Prices: "pricesView", Logi: "logiView", Rep: "repView" };
+const TABS = { Chat: "chatView", Drafts: "draftsView", Quotes: "quotesView", Prices: "pricesView", Logi: "logiView", Rep: "repView", Ana: "anaView" };
 for (const k of Object.keys(TABS)) $("t" + k).onclick = () => tab(k);
-function tab(k) { $("setView").classList.add("hide"); $("cogBtn").classList.remove("on"); for (const [n, v] of Object.entries(TABS)) { $(v).classList.toggle("hide", n !== k); $("t" + n).classList.toggle("on", n === k); } ({ Drafts: loadDrafts, Quotes: loadQuotes, Prices: loadPrices, Logi: loadLogi, Rep: loadReports })[k]?.(); }
+function tab(k) { $("setView").classList.add("hide"); $("cogBtn").classList.remove("on"); for (const [n, v] of Object.entries(TABS)) { $(v).classList.toggle("hide", n !== k); $("t" + n).classList.toggle("on", n === k); } ({ Drafts: loadDrafts, Quotes: loadQuotes, Prices: loadPrices, Logi: loadLogi, Rep: loadReports, Ana: loadAnalytics })[k]?.(); }
 $("cogBtn").onclick = () => { if (!$("setView").classList.contains("hide")) return tab("Chat"); for (const [n, v] of Object.entries(TABS)) { $(v).classList.add("hide"); $("t" + n).classList.remove("on"); } $("setView").classList.remove("hide"); $("cogBtn").classList.add("on"); loadQuoteSettings(); loadLogi(); };
 
 const say = (id, t) => { $(id).textContent = t; };
@@ -304,11 +329,63 @@ async function loadQuotes() {
   const past = (title, l) => { const dt = el("details", "past"), sm = el("summary", "", `${title} (${l.length})`), ll = el("div", "ql"); for (const q of l) ll.append(row(q, q.status === "sent" ? "sent " + (q.sent?.by === "auto" ? "automatically" : "") : q.status, (q) => { const det = el("div", "qdet"); if (q.request) det.append(el("div", "", q.request)); det.append(el("div", "note", [q.priceUsdPerL !== undefined ? "USD " + q.priceUsdPerL + " per litre" : "", q.decided?.note ? "Note: " + q.decided.note : "", q.updated ? "Updated " + new Date(q.updated).toLocaleString() : ""].filter(Boolean).join(" · "))); return det; })); if (qOpen && l.some((q) => q.id === qOpen)) dt.open = true; dt.append(sm, ll); box.append(dt); };
   past("Approved", d.quotes.filter((q) => q.status === "sent")); past("Declined", d.quotes.filter((q) => q.status === "declined" || q.status === "expired"));
 }
+// ---------------------------------------------------------------- Analytics
+const aUsd = (n) => "USD " + Math.round(n).toLocaleString("en-US"), aNum = (n) => Math.round(n).toLocaleString("en-US");
+const aRange = () => { const t = new Date(), iso = (d) => d.toISOString().slice(0, 10), back = (n) => iso(new Date(t.getTime() - n * 864e5)), p = $("aPeriod").value;
+  return p === "today" ? [iso(t), iso(t)] : p === "7d" ? [back(6), iso(t)] : p === "30d" ? [back(29), iso(t)] : p === "month" ? [iso(t).slice(0, 8) + "01", iso(t)] : p === "year" ? [iso(t).slice(0, 4) + "-01-01", iso(t)] : p === "custom" ? [$("aFrom").value, $("aTo").value] : ["", ""]; };
+$("aPeriod").onchange = () => { const p = $("aPeriod").value; $("aCustom").classList.toggle("hide", p !== "custom"); $("aGroup").value = p === "year" || p === "all" ? "month" : "day"; loadAnalytics(); };
+for (const id of ["aGroup", "aTest", "aFrom", "aTo"]) $(id).onchange = () => loadAnalytics();
+const SVGNS = "http://www.w3.org/2000/svg", sv = (t, a) => { const e = document.createElementNS(SVGNS, t); for (const [k, v] of Object.entries(a || {})) e.setAttribute(k, v); return e; };
+const nice = (m) => { if (!(m > 0)) return 1; const p = 10 ** Math.floor(Math.log10(m)), f = m / p; return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 5 ? 5 : 10) * p; };
+const aLabel = (k, g) => g === "year" ? k : g === "month" ? new Date(k + "-01T00:00:00Z").toLocaleString("en-GB", { month: "short", year: "2-digit", timeZone: "UTC" }) : new Date(k + "T00:00:00Z").toLocaleString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
+/** One chart: bars (one or two series side by side) or a line; one y-axis; hover shows every series at that period. */
+function chart(title, buckets, group, series, kind, fmt) {
+  const card = el("div", "chart"); card.append(el("div", "k", title));
+  if (series.length > 1) { const lg = el("div", "legend"); for (const s of series) { const it = el("span"), sw = el("i"); sw.style.background = s.color; it.append(sw, s.name); lg.append(it); } card.append(lg); }
+  const W = 560, H = 220, L = 52, R = 8, T = 10, Bm = 24, pw = W - L - R, ph = H - T - Bm, n = Math.max(1, buckets.length), band = pw / n;
+  const vals = buckets.flatMap((b) => series.map((s) => b[s.key] ?? 0)), max = nice(Math.max(0, ...vals)), y = (v) => T + ph - (v / max) * ph;
+  const svg = sv("svg", { viewBox: `0 0 ${W} ${H}`, preserveAspectRatio: "none", role: "img", "aria-label": title });
+  for (let i = 0; i <= 4; i++) { const v = (max / 4) * i, yy = y(v); svg.append(sv("line", { x1: L, x2: W - R, y1: yy, y2: yy, stroke: "var(--grid)", "stroke-width": 1 })); const t = sv("text", { x: L - 6, y: yy + 4, "text-anchor": "end" }); t.textContent = fmt(v, true); svg.append(t); }
+  const every = Math.ceil(n / 8); buckets.forEach((b, i) => { if (i % every) return; const t = sv("text", { x: L + band * i + band / 2, y: H - 6, "text-anchor": "middle" }); t.textContent = aLabel(b.key, group); svg.append(t); });
+  if (kind === "bar") { const gap = 2, bw = Math.max(2, Math.min(22, (band * 0.7 - gap * (series.length - 1)) / series.length));
+    buckets.forEach((b, i) => series.forEach((s, j) => { const v = b[s.key] ?? 0; if (!(v > 0)) return; const x = L + band * i + (band - (bw * series.length + gap * (series.length - 1))) / 2 + j * (bw + gap), top = y(v), h = T + ph - top, r = Math.min(4, bw / 2, h);
+      svg.append(sv("path", { d: `M${x},${T + ph}V${top + r}Q${x},${top} ${x + r},${top}H${x + bw - r}Q${x + bw},${top} ${x + bw},${top + r}V${T + ph}Z`, fill: s.color })); })); }
+  else for (const s of series) { let d = "", pen = false; buckets.forEach((b, i) => { const v = b[s.key]; if (v === null || v === undefined) { pen = false; return; } d += `${pen ? "L" : "M"}${L + band * i + band / 2},${y(v)} `; pen = true; }); // a period with no delivery is a gap, not a zero
+    svg.append(sv("path", { d: d.trim() || "M0,0", fill: "none", stroke: s.color, "stroke-width": 2, "stroke-linejoin": "round", "stroke-linecap": "round" }));
+    if (n <= 40) buckets.forEach((b, i) => { const v = b[s.key]; if (v !== null && v !== undefined) svg.append(sv("circle", { cx: L + band * i + band / 2, cy: y(v), r: 4, fill: s.color, stroke: "#fff", "stroke-width": 2 })); }); }
+  svg.append(sv("line", { x1: L, x2: W - R, y1: T + ph, y2: T + ph, stroke: "var(--axis)", "stroke-width": 1 }));
+  const hair = sv("line", { y1: T, y2: T + ph, stroke: "var(--axis)", "stroke-width": 1, visibility: "hidden" }); svg.append(hair);
+  const tip = el("div", "tip hide"); card.append(svg, tip);
+  buckets.forEach((b, i) => { const hit = sv("rect", { x: L + band * i, y: T, width: band, height: ph, fill: "transparent", tabindex: 0 });
+    const show = () => { tip.textContent = ""; tip.append(el("div", "note", aLabel(b.key, group) + (group === "week" ? " (week)" : ""))); for (const s of series) { const r = el("div"), k = el("span", "key"); k.style.background = s.color; r.append(k, el("b", "", b[s.key] === null || b[s.key] === undefined ? "–" : fmt(b[s.key])), " " + s.name); tip.append(r); }
+      tip.classList.remove("hide"); const box = svg.getBoundingClientRect(), cx = ((L + band * i + band / 2) / W) * box.width; tip.style.top = "40px"; tip.style.left = Math.min(Math.max(0, cx + 12), box.width - tip.offsetWidth) + "px";
+      if (kind === "line") { hair.setAttribute("x1", L + band * i + band / 2); hair.setAttribute("x2", L + band * i + band / 2); hair.setAttribute("visibility", "visible"); } };
+    const hide = () => { tip.classList.add("hide"); hair.setAttribute("visibility", "hidden"); };
+    hit.addEventListener("pointermove", show); hit.addEventListener("focus", show); hit.addEventListener("pointerleave", hide); hit.addEventListener("blur", hide); svg.append(hit); });
+  return card;
+}
+async function loadAnalytics() {
+  const [from, to] = aRange(); if ($("aPeriod").value === "custom" && !(from && to)) return say("aRange", "Pick both dates.");
+  const qs = new URLSearchParams({ group: $("aGroup").value, ...(from ? { from } : {}), ...(to ? { to } : {}), ...($("aTest").checked ? { test: "1" } : {}) });
+  const d = await get("/api/analytics?" + qs), t = d.totals, g = d.group; $("aRange").textContent = `${d.from} to ${d.to}`;
+  const k = $("aKpis"); k.textContent = ""; const tile = (lab, val, sub) => { const e = el("div", "tile"); e.append(el("div", "lab", lab), el("div", "val", val)); if (sub) e.append(el("div", "sub", sub)); k.append(e); };
+  tile("Total RFQs", aNum(t.rfqs)); tile("RFQs fulfilled", aNum(t.fulfilled), t.fulfilledPct === null ? "" : `${t.fulfilledPct}% of RFQs`); tile("Total revenue", aUsd(t.revenueUsd), `USD ${aNum(t.revenuePaidUsd)} paid`);
+  tile("Average uplift", t.avgUpliftL === null ? "–" : aNum(t.avgUpliftL) + " L", `${aNum(t.litres)} L in total`); tile("Fees collected", aUsd(t.feesCollectedUsd), `USD ${aNum(t.feesUsd)} earned on delivered fuel`); tile("Average fee", t.avgFeeUsdPerL === null ? "–" : t.avgFeeUsdPerL.toFixed(4) + " /L", "USD per litre delivered" + (t.estimatedFees ? `; ${t.estimatedFees} estimated` : ""));
+  const S1 = "var(--s1)", S2 = "var(--s2)", money = (v, ax) => ax && v >= 1000 ? (v / 1000).toLocaleString("en-US", { maximumFractionDigits: 1 }) + "k" : aNum(v), c = $("aCharts"); c.textContent = "";
+  c.append(chart("RFQs and fulfilled", d.buckets, g, [{ key: "rfqs", name: "RFQs", color: S1 }, { key: "fulfilled", name: "Fulfilled", color: S2 }], "bar", (v) => aNum(v)),
+    chart("Revenue (USD)", d.buckets, g, [{ key: "revenueUsd", name: "Revenue", color: S1 }], "bar", money),
+    chart("Fees collected (USD)", d.buckets, g, [{ key: "feesCollectedUsd", name: "Fees collected", color: S1 }], "bar", money),
+    chart("Average fee (USD per litre)", d.buckets, g, [{ key: "avgFeeUsdPerL", name: "Average fee", color: S1 }], "line", (v) => Number(v).toFixed(4)),
+    chart("Average uplift (litres)", d.buckets, g, [{ key: "avgUpliftL", name: "Average uplift", color: S1 }], "line", (v, ax) => ax && v >= 1000 ? (v / 1000).toLocaleString("en-US", { maximumFractionDigits: 1 }) + "k" : aNum(v)));
+  const tb = $("aTable"); tb.textContent = ""; const tab = el("table", "an"), hr = el("tr"); for (const h of ["Period", "RFQs", "Fulfilled", "Revenue USD", "Litres", "Avg uplift L", "Fees USD", "Fees collected USD", "Avg fee /L"]) hr.append(el("th", "", h)); tab.append(hr);
+  for (const b of d.buckets) { const r = el("tr"); for (const v of [b.key, aNum(b.rfqs), aNum(b.fulfilled), aNum(b.revenueUsd), aNum(b.litres), b.avgUpliftL === null ? "–" : aNum(b.avgUpliftL), aNum(b.feesUsd), aNum(b.feesCollectedUsd), b.avgFeeUsdPerL === null ? "–" : b.avgFeeUsdPerL.toFixed(4)]) r.append(el("td", "", v)); tab.append(r); } tb.append(tab);
+}
 async function loadPrices() {
   const d = await get("/api/quotes"), box = $("pBox"); box.textContent = "";
   const act = async (path, body, msg) => { try { const r = await post(path, body); if (r.error) throw new Error(r.error); say("pMsg", msg || "Done"); loadPrices(); } catch (e) { say("pMsg", e.message); } };
   if (!d.sheet) box.append(el("div", "", "No price sheet yet: press Recalculate prices.")); else {
-    box.append(el("div", "note", `Sheet of ${d.sheet.date}, USD per litre. Type a figure and press Set to fix today's sell or floor price yourself.`)); for (const f of d.sheet.flags) box.append(el("div", "k", f));
+    box.append(el("div", "note", `Sheet of ${d.sheet.date}, USD per litre. Type a figure and press Set to fix today's sell or floor price yourself.${d.sheet.flags.length ? ` ${d.sheet.flags.length} note${d.sheet.flags.length > 1 ? "s" : ""} at the bottom of this page.` : ""}`));
+    { const fb = $("flagBox"); fb.textContent = ""; if (!d.sheet.flags.length) fb.append(el("div", "note", "None.")); for (const f of d.sheet.flags) fb.append(el("div", "note", f)); }
     for (const r of d.sheet.rows) { const row = el("div", "srow"), se = el("input"), fl = el("input"), b = el("button", "", "Set"); for (const i of [se, fl]) { i.type = "number"; i.step = "0.001"; i.style.width = "120px"; } se.placeholder = "sell " + r.sellUsdPerL.toFixed(3); fl.placeholder = "floor " + r.floorUsdPerL.toFixed(3); b.onclick = () => act("/api/prices/override", { icao: r.icao, sellUsdPerL: se.value || undefined, floorUsdPerL: fl.value || undefined }, r.icao + " set");
       row.append(el("b", "", r.icao), `${r.city || ""}  cost ${r.costUsdPerL.toFixed(3)}  sell ${r.sellUsdPerL.toFixed(3)}  floor ${r.floorUsdPerL.toFixed(3)}${r.stale ? "  (not confirmed today)" : ""}${r.overridden ? "  (set by you)" : ""}`, se, fl, b); box.append(row); } }
   const pend = await get("/api/prices/pending"), ab = $("apprBox"); ab.textContent = ""; $("tPrices").textContent = "Prices" + (pend.prices.length + pend.offers.length ? ` (${pend.prices.length + pend.offers.length})` : "");
