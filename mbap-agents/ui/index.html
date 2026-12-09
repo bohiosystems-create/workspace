@@ -56,6 +56,7 @@ details.past{margin-top:22px}details.past summary{cursor:pointer;font-weight:700
 .legend{display:flex;gap:14px;font-size:.85em;margin:2px 0 6px}.legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px;vertical-align:-1px}
 .tip{position:absolute;pointer-events:none;background:#fff;border:1px solid var(--line);padding:6px 9px;font-size:12px;box-shadow:0 3px 12px rgba(0,0,0,.15);white-space:nowrap;z-index:2}
 .tip b{font-size:13px;font-variant-numeric:tabular-nums}.tip .key{display:inline-block;width:12px;height:2px;vertical-align:middle;margin-right:6px}
+.tcard{border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin-top:14px;box-shadow:0 3px 12px rgba(0,0,0,.12)}.tcard table.an{width:100%;margin-top:6px}.tcard td,.tcard th{white-space:nowrap}
 table.an{border-collapse:collapse;font-variant-numeric:tabular-nums;font-size:.9em}table.an th,table.an td{border-bottom:1px solid #ddd;padding:4px 10px;text-align:right}table.an th:first-child,table.an td:first-child{text-align:left}
 #login{position:fixed;inset:0;background:var(--bg);display:flex;align-items:center;justify-content:center;z-index:9}
 #login form{display:flex;flex-direction:column;gap:12px;width:min(320px,90vw)}
@@ -109,6 +110,7 @@ table.an{border-collapse:collapse;font-variant-numeric:tabular-nums;font-size:.9
 
     <div class="view hide" id="anaView">
       <div class="row" role="group" aria-label="Filters">
+        <select id="aWhat" aria-label="Show"><option value="biz">Business</option><option value="ai">AI costs</option></select>
         <select id="aPeriod" aria-label="Period"><option value="today">Today</option><option value="7d">Last 7 days</option><option value="30d" selected>Last 30 days</option><option value="month">This month</option><option value="year">This year</option><option value="all">All time</option><option value="custom">Custom dates</option></select>
         <span id="aCustom" class="row hide"><input id="aFrom" type="date" aria-label="From"><input id="aTo" type="date" aria-label="To"></span>
         <select id="aGroup" aria-label="Group by"><option value="day">Daily</option><option value="week">Weekly</option><option value="month">Monthly</option><option value="year">Yearly</option></select>
@@ -116,6 +118,7 @@ table.an{border-collapse:collapse;font-variant-numeric:tabular-nums;font-size:.9
       </div>
       <div class="kpis" id="aKpis"></div>
       <div class="charts" id="aCharts"></div>
+      <div id="aExtra"></div>
       <details class="past"><summary>Show as table</summary><div id="aTable" style="overflow-x:auto"></div></details>
     </div>
     <div class="view hide" id="repView"><div class="k">Reports written by Instinct (newest first)</div><div id="repBox"></div></div>
@@ -333,7 +336,7 @@ const aUsd = (n) => "USD " + Math.round(n).toLocaleString("en-US"), aNum = (n) =
 const aRange = () => { const t = new Date(), iso = (d) => d.toISOString().slice(0, 10), back = (n) => iso(new Date(t.getTime() - n * 864e5)), p = $("aPeriod").value;
   return p === "today" ? [iso(t), iso(t)] : p === "7d" ? [back(6), iso(t)] : p === "30d" ? [back(29), iso(t)] : p === "month" ? [iso(t).slice(0, 8) + "01", iso(t)] : p === "year" ? [iso(t).slice(0, 4) + "-01-01", iso(t)] : p === "custom" ? [$("aFrom").value, $("aTo").value] : ["", ""]; };
 $("aPeriod").onchange = () => { const p = $("aPeriod").value; $("aCustom").classList.toggle("hide", p !== "custom"); $("aGroup").value = p === "year" || p === "all" ? "month" : "day"; loadAnalytics(); };
-for (const id of ["aGroup", "aFrom", "aTo"]) $(id).onchange = () => loadAnalytics();
+for (const id of ["aWhat", "aGroup", "aFrom", "aTo"]) $(id).onchange = () => loadAnalytics();
 const SVGNS = "http://www.w3.org/2000/svg", sv = (t, a) => { const e = document.createElementNS(SVGNS, t); for (const [k, v] of Object.entries(a || {})) e.setAttribute(k, v); return e; };
 const nice = (m) => { if (!(m > 0)) return 1; const p = 10 ** Math.floor(Math.log10(m)), f = m / p; return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 5 ? 5 : 10) * p; };
 const aLabel = (k, g) => g === "year" ? k : g === "month" ? new Date(k + "-01T00:00:00Z").toLocaleString("en-GB", { month: "short", year: "2-digit", timeZone: "UTC" }) : new Date(k + "T00:00:00Z").toLocaleString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
@@ -364,8 +367,32 @@ function chart(title, buckets, group, series, kind, fmt) {
     hit.addEventListener("pointermove", show); hit.addEventListener("focus", show); hit.addEventListener("pointerleave", hide); hit.addEventListener("blur", hide); svg.append(hit); });
   return card;
 }
+const aCents = (n) => n === null || n === undefined ? "–" : "USD " + Number(n).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: n > 0 && n < 0.1 ? 4 : 2 });
+const aTok = (n, ax) => n >= 1e6 ? (n / 1e6).toLocaleString("en-US", { maximumFractionDigits: 1 }) + "M" : n >= 1000 && (ax || n >= 1e4) ? (n / 1000).toLocaleString("en-US", { maximumFractionDigits: 1 }) + "k" : aNum(n);
+function aTableOf(head, rows) { const t = el("table", "an"), hr = el("tr"); for (const h of head) hr.append(el("th", "", h)); t.append(hr); for (const r of rows) { const tr = el("tr"); for (const v of r) tr.append(el("td", "", String(v))); t.append(tr); } return t; }
+async function loadAiCosts(from, to) {
+  const qs = new URLSearchParams({ group: $("aGroup").value, ...(from ? { from } : {}), ...(to ? { to } : {}) });
+  const d = await get("/api/ai-costs?" + qs), t = d.totals, g = d.group, a = d.account; $("aRange").textContent = `${d.from} to ${d.to}`;
+  const k = $("aKpis"); k.textContent = ""; const tile = (lab, val, sub) => { const e = el("div", "tile"); e.append(el("div", "lab", lab), el("div", "val", val)); if (sub) e.append(el("div", "sub", sub)); k.append(e); };
+  if (a.ok) { const bal = a.balanceUsd ?? a.keyRemainingUsd; tile("OpenRouter balance", aCents(bal), a.balanceUsd !== null && a.balanceUsd !== undefined ? `of ${aCents(a.purchasedUsd)} bought` : a.keyRemainingUsd !== null ? "left on this key's limit" : "balance not readable with this key");
+    tile("OpenRouter spend this month", aCents(a.spentMonthUsd), `today ${aCents(a.spentTodayUsd)}, this week ${aCents(a.spentWeekUsd)}`); }
+  else tile("OpenRouter account", "–", a.error);
+  tile("AI spend in period", aCents(t.costUsd), t.estimatedCalls ? `${aNum(t.estimatedCalls)} calls estimated from tokens` : "as charged by the provider");
+  tile("AI calls", aNum(t.calls), t.avgCostPerCallUsd === null ? "" : `${aCents(t.avgCostPerCallUsd)} per call on average`);
+  tile("Tokens read", aTok(t.inTok), t.cacheReadTok ? `${aTok(t.cacheReadTok)} from cache` : "input to the AI");
+  tile("Tokens written", aTok(t.outTok), t.otherServicesUsd ? `other services: ${aCents(t.otherServicesUsd)}` : "output from the AI");
+  const S1 = "var(--s1)", S2 = "var(--s2)", c = $("aCharts"); c.textContent = "";
+  c.append(chart("AI spend (USD)", d.buckets, g, [{ key: "costUsd", name: "Spend", color: S1 }], "bar", (v, ax) => ax ? Number(v).toLocaleString("en-US", { maximumFractionDigits: v < 1 ? 3 : 1 }) : aCents(v)),
+    chart("AI calls", d.buckets, g, [{ key: "calls", name: "Calls", color: S1 }], "bar", (v, ax) => ax && v >= 1000 ? (v / 1000).toLocaleString("en-US", { maximumFractionDigits: 1 }) + "k" : aNum(v)),
+    chart("Tokens read and written", d.buckets, g, [{ key: "inTok", name: "Read", color: S1 }, { key: "outTok", name: "Written", color: S2 }], "bar", aTok));
+  const x = $("aExtra"); x.textContent = ""; const sec = (title, rows) => { const w = el("div", "tcard"), sc = el("div"); sc.style.overflowX = "auto"; w.append(el("div", "k", title), sc); sc.append(rows.length ? aTableOf(["", "Calls", "Spend", "Tokens read", "Tokens written"], rows.map((r) => [r.name, aNum(r.calls), aCents(r.costUsd), aTok(r.inTok), aTok(r.outTok)])) : el("div", "note", "No AI calls in this period.")); x.append(w); };
+  sec("By assistant", d.byAgent); sec("By AI model", d.byModel);
+  const tb = $("aTable"); tb.textContent = ""; tb.append(aTableOf(["Period", "Spend USD", "Calls", "Tokens read", "Tokens written"], d.buckets.map((b) => [b.key, b.costUsd.toFixed(4), aNum(b.calls), aNum(b.inTok), aNum(b.outTok)])));
+}
 async function loadAnalytics() {
   const [from, to] = aRange(); if ($("aPeriod").value === "custom" && !(from && to)) return say("aRange", "Pick both dates.");
+  if ($("aWhat").value === "ai") return loadAiCosts(from, to);
+  $("aExtra").textContent = "";
   const qs = new URLSearchParams({ group: $("aGroup").value, ...(from ? { from } : {}), ...(to ? { to } : {}) });
   const d = await get("/api/analytics?" + qs), t = d.totals, g = d.group; $("aRange").textContent = `${d.from} to ${d.to}`;
   const k = $("aKpis"); k.textContent = ""; const tile = (lab, val, sub) => { const e = el("div", "tile"); e.append(el("div", "lab", lab), el("div", "val", val)); if (sub) e.append(el("div", "sub", sub)); k.append(e); };

@@ -15,8 +15,8 @@ import type { Booking } from "./bookings.js";
  */
 export type Group = "day" | "week" | "month" | "year";
 export interface Bucket { key: string; rfqs: number; fulfilled: number; revenueUsd: number; litres: number; feesUsd: number; feesCollectedUsd: number; avgFeeUsdPerL: number | null; avgUpliftL: number | null }
-const addDay = (d: string, n: number) => new Date(Date.parse(d + "T00:00:00Z") + n * 864e5).toISOString().slice(0, 10);
-const keyOf = (d: string, g: Group) => g === "year" ? d.slice(0, 4) : g === "month" ? d.slice(0, 7) : g === "week" ? addDay(d, -((new Date(d + "T00:00:00Z").getUTCDay() + 6) % 7)) : d;
+export const addDay = (d: string, n: number) => new Date(Date.parse(d + "T00:00:00Z") + n * 864e5).toISOString().slice(0, 10);
+export const keyOf = (d: string, g: Group) => g === "year" ? d.slice(0, 4) : g === "month" ? d.slice(0, 7) : g === "week" ? addDay(d, -((new Date(d + "T00:00:00Z").getUTCDay() + 6) % 7)) : d;
 const r2 = (n: number) => Math.round(n * 100) / 100;
 
 export function analytics(o: { from?: string; to?: string; group?: Group}, now = new Date()) {
