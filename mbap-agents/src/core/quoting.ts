@@ -62,6 +62,8 @@ export const cfg = () => getSettings().quotes;
 /** Template fields without which nothing may be sent. */
 export const REQUIRED: (keyof QuoteTemplate)[] = ["legalName", "address", "email", "signatoryName", "signatoryTitle", "productSpec", "deliveryTerms", "paymentTerms", "taxesText"];
 export const templateMissing = (): string[] => REQUIRED.filter((k) => !cfg().template[k].trim());
+/** Template gaps that stop this quote. A TEST quote goes out with the gaps shown as placeholders, so tests can run before the template is finished. */
+const templateGaps = (q: Quote): string[] => (isTestQuote(q) ? [] : templateMissing());
 export const servedAirports = () => getSettings().marketing.airports.map((x) => x.icao);
 export const isServed = (icao: string) => servedAirports().includes(icao.toUpperCase());
 const airportCfg = (icao: string) => cfg().airports.find((a) => a.icao === icao);
@@ -187,7 +189,7 @@ export function verifyQuote(q: Quote, now = new Date()): Check[] {
   add("price follows the CFO sheet", !row || q.priceUsdPerL === undefined || q.priceUsdPerL === (q.standardUsdPerL ?? row.sellUsdPerL) || (q.ceilingUsdPerL !== undefined && q.priceUsdPerL === Math.floor(q.ceilingUsdPerL * 1000 + 1e-9) / 1000) || (!!(q.edited || q.counters) && q.priceUsdPerL <= row.sellUsdPerL * 1.5), `quoted ${q.priceUsdPerL} but the sheet says ${row?.sellUsdPerL}: not edited by the owner or negotiated`, true);
   add("total equals price x litres", q.priceUsdPerL !== undefined && !!q.litres && Math.abs((q.totalUsd ?? -1) - q.priceUsdPerL * q.litres) < 0.011, `total ${q.totalUsd} against ${q.priceUsdPerL} x ${q.litres}`, true);
   add("validity runs forward", !!q.validUntil && q.validUntil >= day(now), `valid until ${q.validUntil ?? "nothing"}`, true);
-  add("template complete", templateMissing().length === 0, `missing: ${templateMissing().join(", ")}`, true);
+  add("template complete", templateGaps(q).length === 0, `missing: ${templateGaps(q).join(", ")}`, true);
   add("reply address present", !!(q.contact.email || q.contact.phone), "no email or phone", true);
   add("product is Jet A-1", /jet\s*a-?1/i.test(q.product), `asked for "${q.product}"`, false);
   add("quantity is plausible", !!q.litres && q.litres >= 500 && q.litres <= 300_000, `${q.litres} litres is unusual: gallons or litres?`, false);
@@ -271,7 +273,7 @@ const money = (n: number, d = 3) => n.toLocaleString("en-US", { minimumFractionD
 const t = (v: string) => v.trim() || TBC;
 export function renderQuote(q: Quote, now = new Date()): { subject: string; body: string; missing: string[] } {
   const tp = cfg().template, ap = q.airport ? airportCfg(q.airport) : undefined;
-  const missing = [...templateMissing(), ...(q.priceUsdPerL === undefined ? ["price"] : [])];
+  const missing = [...templateGaps(q), ...(q.priceUsdPerL === undefined ? ["price"] : [])];
   const rows = [
     ["Quotation", q.id + (q.revisionOf ? ` (replaces ${q.revisionOf})` : "")], ["Date", day(now)], ["Valid until", q.validUntil ?? TBC],
     ["Customer", [q.contact.company, q.contact.name].filter(Boolean).join(", ") || "-"], ["Product", /jet\s*a-?1/i.test(q.product) ? `Jet A-1 (${t(tp.productSpec)})` : q.product],
@@ -322,7 +324,7 @@ export function blocker(q: Quote, now = new Date()): string | null {
   if (q.priceUsdPerL === undefined || !q.litres || !q.airport) return "it has no price yet: the airport is not on the served list or details are missing; set the price first";
   const fl = floorOf(q, now); if (Number.isFinite(fl) && q.priceUsdPerL < fl) return "the price is below the floor for this airport"; // no cost known: verifyQuote decides (only an owner-set price passes)
   const hf = verifyQuote(q, now).filter((x) => x.hard && !x.ok).map((x) => `${x.id}: ${x.detail}`); if (hf.length) return `checks failed (${hf.join("; ")})`;
-  const m = templateMissing(); if (m.length) return `the quotation template is incomplete (${m.join(", ")}): fill it in under Quotes`;
+  const m = templateGaps(q); if (m.length) return `the quotation template is incomplete (${m.join(", ")}): fill it in under Quotes`;
   if (q.contact.email ? isSuppressed(q.contact.email) : false) return "this sender unsubscribed";
   return null;
 }

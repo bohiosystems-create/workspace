@@ -309,7 +309,7 @@ const who = (q) => q.contact.company || q.contact.name || q.contact.email || q.c
 async function loadQuotes() {
   const d = await get("/api/quotes"), box = $("qBox"); box.textContent = "";
   const act = async (path, body, msg) => { try { const r = await post(path, body); if (r.error) throw new Error(r.error); say("qlMsg", msg || r.result || "Done"); qOpen = null; loadQuotes(); } catch (e) { say("qlMsg", e.message); } };
-  if (d.templateMissing.length) box.append(el("div", "k", "Quotes cannot be sent until the template is filled in (Settings): " + d.templateMissing.join(", ")));
+  if (d.templateMissing.length) box.append(el("div", "k", "Real quotes cannot be sent until the template is filled in (Settings): " + d.templateMissing.join(", ") + ". TEST quotes can still be sent: the gaps show as [TO BE CONFIRMED BY MBAP]."));
   const row = (q, status, details) => { const b = el("button", "qrow"); b.append(el("span", "id", q.id), el("span", "", who(q)), el("span", "", q.airport || "?"), el("span", "", q.litres ? q.litres.toLocaleString() + " L" : ""), el("span", "st", status)); const wrap = el("div"); wrap.append(b); if (qOpen === q.id) wrap.append(details(q)); b.onclick = () => { qOpen = qOpen === q.id ? null : q.id; loadQuotes(); }; return wrap; };
   const pend = d.quotes.filter((q) => q.status === "pending_owner" || q.status === "needs_info"), list = el("div", "ql");
   box.append(el("div", "k", pend.length ? `Pending (${pend.length})` : "Nothing pending"));
