@@ -32,7 +32,6 @@ main{min-height:calc(100vh - 64px)}
 .msg.me{border-radius:14px;border-bottom-right-radius:4px}
 .msg.me{align-self:flex-end;background:var(--ink);color:var(--bg)}.msg.err{text-decoration:underline}
 .compose{display:flex;gap:8px}.compose input[type=text]{flex:1}
-#mic.rec{background:var(--ink);color:var(--bg)}
 textarea{width:100%;min-height:240px;resize:vertical}
 .item{border:1px solid var(--line);padding:12px 14px;display:flex;flex-direction:column;gap:6px;box-shadow:0 3px 12px rgba(0,0,0,.12)}
 .qdet pre,#login form,.plus-box{box-shadow:0 3px 12px rgba(0,0,0,.12)}
@@ -46,6 +45,7 @@ textarea{width:100%;min-height:240px;resize:vertical}
 .qrow .id{font-weight:700;min-width:64px}.qrow .st{margin-left:auto;opacity:.7;font-size:.9em}
 .qdet{padding:10px 4px 16px;display:flex;flex-direction:column;gap:8px;border-bottom:1px solid var(--line)}
 .qdet pre{white-space:pre-wrap;font:inherit;margin:0;padding:10px;border:1px solid var(--line);max-height:340px;overflow:auto}
+.fine{margin-top:40px;font-size:11px;color:var(--axis,#666);font-weight:400}
 details.past{margin-top:22px}details.past summary{cursor:pointer;font-weight:700;padding:8px 0}
 .srow{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:8px 0;border-bottom:1px solid var(--line)}
 .late{font-weight:700}
@@ -53,7 +53,7 @@ details.past{margin-top:22px}details.past summary{cursor:pointer;font-weight:700
 .tile{border:1px solid var(--line);border-radius:12px;padding:12px 14px;box-shadow:0 3px 12px rgba(0,0,0,.12);display:flex;flex-direction:column;gap:2px}
 .tile .lab{font-size:.85em;opacity:.7}.tile .val{font-size:26px;font-weight:700;font-variant-numeric:tabular-nums;line-height:1.2}.tile .sub{font-size:.8em;opacity:.7}
 .charts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,460px),1fr));gap:14px}
-.chart{border:1px solid var(--line);border-radius:12px;padding:12px 14px;box-shadow:0 3px 12px rgba(0,0,0,.12);position:relative;--s1:#257de0;--s2:#f47230;--grid:#e5e5e5;--axis:#666}
+.chart{border:1px solid var(--line);border-radius:12px;padding:12px 14px;box-shadow:0 3px 12px rgba(0,0,0,.12);position:relative;--s1:#257de0;--s2:#11734b;--grid:#e5e5e5;--axis:#666}
 .chart svg{display:block;width:100%;height:220px;overflow:visible}.chart text{font-size:11px;fill:var(--axis);font-variant-numeric:tabular-nums}
 .legend{display:flex;gap:14px;font-size:.85em;margin:2px 0 6px}.legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px;vertical-align:-1px}
 .tip{position:absolute;pointer-events:none;background:#fff;border:1px solid var(--line);padding:6px 9px;font-size:12px;box-shadow:0 3px 12px rgba(0,0,0,.15);white-space:nowrap;z-index:2}
@@ -112,7 +112,7 @@ table.an{border-collapse:collapse;font-variant-numeric:tabular-nums;font-size:.9
     <div class="view" id="chatView">
       <div class="row"><b id="who"></b><select id="picker" aria-label="Agent"></select></div>
       <div id="log"></div>
-      <div class="compose"><button id="mic">Mic</button><input id="msg" type="text" placeholder="Message" autocomplete="off"><button class="primary" id="send">Send</button></div>
+      <div class="compose"><input id="msg" type="text" placeholder="Message" autocomplete="off"><button class="primary" id="send">Send</button></div>
     </div>
 
 
@@ -146,6 +146,7 @@ table.an{border-collapse:collapse;font-variant-numeric:tabular-nums;font-size:.9
     <div class="view hide" id="quotesView">
       <span id="qlMsg"></span>
       <div id="qBox"></div>
+      <div class="fine" id="qFoot"></div>
     </div>
     <div class="view hide" id="pricesView">
       <span id="pMsg"></span>
@@ -169,21 +170,21 @@ table.an{border-collapse:collapse;font-variant-numeric:tabular-nums;font-size:.9
       <div class="k" style="margin-top:22px">Sourcing new airports</div>
       <div class="note">Instinct finds suppliers; code writes the enquiry. For a TEST quote or before launch nothing is sent: you see what would have been sent.</div>
       <div id="srcBox"></div>
-      <div class="k" style="margin-top:22px">Price sheet notes</div>
-      <div id="flagBox"></div>
+      <details class="past" id="flagWrap"><summary id="flagSum">Price sheet notes</summary><div id="flagBox"></div></details>
     </div>
     <div class="view hide set" id="setView">
       <h2>Settings</h2>
       <div class="note" id="missing"></div>
+      <details class="past"><summary>Owner desk</summary>
       <div class="item">
-        <div class="k">Owner desk</div>
         <div class="row" id="agentSwitches"></div>
         <div class="row"><label><input type="checkbox" id="speak"> Speak replies</label></div>
         <div class="row"><label id="modeBox">Emails the owner desk writes: <select id="mode"><option value="send">send them</option><option value="ask">keep as drafts for me</option></select></label></div>
         <div class="k" style="margin-top:8px">Reports and alerts go to</div>
         <div class="row"><span id="ownerShown"></span></div>
       </div>
-      <h2>Quotes and prices</h2>
+      </details>
+      <details class="past"><summary>Quotes and prices</summary>
       <div class="item">
         <div class="row"><label><input type="checkbox" id="qOn"> Answer quotation requests</label><label><input type="checkbox" id="qAck"> Send a "received" note at once</label><label><input type="checkbox" id="qAuto"> Send quotes without asking me</label><label><input type="checkbox" id="qKnown"> only to existing customers</label><label title="Only when the acceptance comes from the address the quote went to, the quote is still valid, the litres are within the quote and every flight detail is there. You are told at once and can cancel."><input type="checkbox" id="qAutoAcc"> Confirm safe acceptances without asking me (after launch)</label></div>
         <div class="row">up to <input id="qMax" type="number" min="1" style="width:90px"> litres when sending alone, valid <input id="qDays" type="number" min="1" max="30" style="width:60px"> days</div>
@@ -194,14 +195,17 @@ table.an{border-collapse:collapse;font-variant-numeric:tabular-nums;font-size:.9
         <div id="qTpl"></div>
         <div class="row"><button id="qSave">Save</button><span id="qMsg"></span></div>
       </div>
-      <h2>Logistics</h2>
+      </details>
+      <details class="past"><summary>Logistics</summary>
       <div class="item">
         <div class="row"><label><input type="checkbox" id="lgOn"> Check the mailbox and chase while jobs are open</label><label><input type="checkbox" id="lgAuto"> Send to the airfield without asking me</label><label><input type="checkbox" id="lgCust"> Tell the customer when fuel is confirmed</label></div>
         <div class="row">every <input id="lgMin" type="number" min="5" max="120" style="width:60px"> minutes; chase after <input id="lgChase" type="number" min="1" max="48" style="width:60px"> hours, at most <input id="lgMax" type="number" min="0" max="5" style="width:50px"> times</div>
         <div class="row"><button id="lgSave">Save</button><span id="lgMsg"></span></div>
       </div>
-      <h2>Account</h2>
+      </details>
+      <details class="past"><summary>Account</summary>
       <div class="item"><div class="row"><button id="outBtn" onclick="signOut()">Sign out</button></div></div>
+      </details>
     </div>
   </section>
 </main>
@@ -234,10 +238,10 @@ async function signOut() { try { await fetch("/api/logout", { method: "POST", cr
 async function load() {
   state = await get("/api/state");
   $("ownerShown").textContent = state.ownerEmail || "(set on the server)";
-  const i = state.integrations, off = [[`LLM key (${i.llm.provider})`, i.llm.configured], ["Microsoft 365", i.microsoft365], ["WhatsApp", i.whatsapp], ["Instinct key", i.instinct], ["Voice", i.elevenlabs]].filter((x) => !x[1]).map((x) => x[0]);
+  const i = state.integrations, off = [[`LLM key (${i.llm.provider})`, i.llm.configured], ["Microsoft 365", i.microsoft365], ["WhatsApp", i.whatsapp], ["Instinct key", i.instinct]].filter((x) => !x[1]).map((x) => x[0]);
   $("missing").textContent = [off.length ? "Not connected: " + off.join(", ") + "." : "", ...(state.setup || [])].filter(Boolean).join(" "); say("lgSetup", (state.setup || []).join(" "));
   get("/api/prices/pending").then((p) => { const n = p.prices.length + p.offers.length; $("tPrices").textContent = "Prices" + (n ? ` (${n})` : ""); }).catch(() => {});
-  $("mic").disabled = $("speak").disabled = !state.voice;
+  $("speak").disabled = !state.voice;
   if (!sel || !state.agents.find((a) => a.id === sel)) sel = (state.agents.find((a) => a.enabled) || state.agents[0]).id;
   render();
 }
@@ -280,16 +284,6 @@ async function send(override) {
 }
 $("send").onclick = () => send(); $("msg").onkeydown = (e) => { if (e.key === "Enter") send(); };
 async function speak(text) { try { const r = await api("/api/tts", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text }) }); new Audio(URL.createObjectURL(await r.blob())).play(); } catch (e) { add(e.message, "err"); } }
-$("mic").onclick = async () => {
-  if (rec) { rec.stop(); return; }
-  try {
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: true }), chunks = []; rec = new MediaRecorder(stream);
-    rec.ondataavailable = (e) => chunks.push(e.data);
-    rec.onstop = async () => { stream.getTracks().forEach((t) => t.stop()); $("mic").classList.remove("rec"); const type = rec.mimeType; rec = null;
-      try { const j = await (await api("/api/stt", { method: "POST", headers: { "content-type": type }, body: new Blob(chunks, { type }) })).json(); if (j.text) send(j.text); } catch (e) { add(e.message, "err"); } };
-    rec.start(); $("mic").classList.add("rec");
-  } catch (e) { add("Microphone unavailable: " + e.message, "err"); }
-};
 
 async function loadDrafts() {
   const d = await get("/api/drafts"), box = $("draftsBox"); box.textContent = "";
@@ -316,7 +310,7 @@ const QT_FIELDS = [["legalName", "Legal name of the selling company", 1], ["addr
 // Standard wording to pick from; "Other" still allows your own text.
 const QT_PRESETS = {
   signatoryTitle: ["Managing Director", "General Manager", "Operations Manager", "Sales Manager", "Fuel Desk"],
-  productSpec: ["Jet A-1 to ASTM D1655 / DEF STAN 91-091 (latest issues), AFQRJOS checklist", "Jet A-1 to DEF STAN 91-091 (latest issue)", "Jet A-1 to ASTM D1655 (latest issue)"],
+  productSpec: ["Jet A-1", "Jet A-1 to ASTM D1655 / DEF STAN 91-091 (latest issues), AFQRJOS checklist", "Jet A-1 to DEF STAN 91-091 (latest issue)", "Jet A-1 to ASTM D1655 (latest issue)"],
   deliveryTerms: ["Into-plane at the named airport, 24 hours' notice", "Into-plane at the named airport, 48 hours' notice", "Into-plane at the named airport, same day where the refueller confirms a slot"],
   paymentTerms: ["100% prepayment before uplift", "Prepayment, or credit terms for approved accounts", "Net 7 days from invoice (approved accounts)", "Net 30 days from invoice (approved accounts)"],
   taxesText: ["Prices exclude local taxes, airport fees and VAT, which are charged at cost where they apply", "Prices include airport fees; local taxes and VAT are charged at cost where they apply", "Prices include all taxes and airport fees"],
@@ -340,7 +334,7 @@ const who = (q) => q.contact.company || q.contact.name || q.contact.email || q.c
 async function loadQuotes() {
   const d = await get("/api/quotes"), box = $("qBox"); box.textContent = "";
   const act = async (path, body, msg) => { try { const r = await post(path, body); if (r.error) throw new Error(r.error); say("qlMsg", msg || r.result || "Done"); qOpen = null; loadQuotes(); } catch (e) { say("qlMsg", e.message); } };
-  if (d.templateMissing.length) box.append(el("div", "k", "Real quotes cannot be sent until the template is filled in (Settings): " + d.templateMissing.join(", ") + ". TEST quotes can still be sent: the gaps show as [TO BE CONFIRMED BY MBAP]."));
+  $("qFoot").textContent = ""; if (d.templateMissing.length) $("qFoot").append(el("div", "", "Real quotes cannot be sent until the template is filled in (Settings): " + d.templateMissing.join(", ") + ". TEST quotes can still be sent: the gaps show as [TO BE CONFIRMED BY MBAP]."));
   const decline = (q) => { const why = prompt("Reason for declining " + q.id + " (optional)", ""); if (why === null) return; act("/api/quotes/decision", { id: q.id, decision: "decline", note: why }, q.id + " declined"); };
   const yn = (q) => { const a = el("button", "yn yes", "\u2713"), x = el("button", "yn no", "\u2717"); a.title = q.status === "pending_owner" ? "Approve and send " + q.id : q.blocker ? "Cannot send yet: " + q.blocker : "Waiting for the client's details"; a.setAttribute("aria-label", "Approve and send " + q.id); x.title = "Decline " + q.id; x.setAttribute("aria-label", "Decline " + q.id);
     a.disabled = q.status !== "pending_owner"; a.onclick = () => act("/api/quotes/decision", { id: q.id, decision: "approve" }, q.id + " sent"); x.onclick = () => decline(q); return [a, x]; };
@@ -463,7 +457,7 @@ async function loadPrices() {
   const act = async (path, body, msg) => { try { const r = await post(path, body); if (r.error) throw new Error(r.error); say("pMsg", msg || "Done"); loadPrices(); } catch (e) { say("pMsg", e.message); } };
   if (!d.sheet) box.append(el("div", "", "No price sheet yet: press Recalculate prices.")); else {
     box.append(el("div", "note", `Sheet of ${d.sheet.date}, USD per litre. Press Edit on the right of an airport to change today's sell or floor price yourself.${d.sheet.flags.length ? ` ${d.sheet.flags.length} note${d.sheet.flags.length > 1 ? "s" : ""} at the bottom of this page.` : ""}`));
-    { const fb = $("flagBox"); fb.textContent = ""; if (!d.sheet.flags.length) fb.append(el("div", "note", "None.")); for (const f of d.sheet.flags) fb.append(el("div", "note", f)); }
+    { const fb = $("flagBox"); fb.textContent = ""; $("flagSum").textContent = `Price sheet notes (${d.sheet.flags.length})`; if (!d.sheet.flags.length) fb.append(el("div", "note", "None.")); for (const f of d.sheet.flags) fb.append(el("div", "note", f)); }
     pRows = []; for (const r of d.sheet.rows) { const row = el("div", "srow"), txt = el("span", "pval", `${r.iata ? r.iata + "  " : ""}${r.city || r.airportName || ""}  cost ${r.costUsdPerL.toFixed(3)}  sell ${r.sellUsdPerL.toFixed(3)}  floor ${r.floorUsdPerL.toFixed(3)}${r.stale ? "  (not confirmed today)" : ""}${r.overridden ? "  (set by you)" : ""}`), ed = el("button", "edit", "Edit");
       if (r.airportName) txt.title = r.airportName; ed.setAttribute("aria-label", "Edit prices at " + r.icao);
       const form = el("div", "row hide"), se = el("input"), fl = el("input"), b = el("button", "primary", "Save"), cx = el("button", "", "Cancel"); for (const i of [se, fl]) { i.type = "number"; i.step = "0.001"; i.style.width = "120px"; } se.value = r.sellUsdPerL.toFixed(3); fl.value = r.floorUsdPerL.toFixed(3); se.setAttribute("aria-label", "Sell price " + r.icao); fl.setAttribute("aria-label", "Floor price " + r.icao);
@@ -512,11 +506,13 @@ async function loadReports() {
     h.onclick = async () => { if (body.classList.contains("hide") && !body.textContent) { try { body.textContent = (await get("/api/reports?id=" + encodeURIComponent(r.id))).body; } catch (e) { body.textContent = e.message; } } body.classList.toggle("hide"); };
     it.append(h, body); box.append(it); }
 }
+const lgOpen = {};
 async function loadLogi() {
-  const d = await get("/api/logistics"), c = d.settings, box = $("lgBox"); box.textContent = "";
+  const d = await get("/api/logistics"), c = d.settings, root = $("lgBox"); let box = root;
+  for (const x of root.querySelectorAll("details.past")) lgOpen[x.dataset.t] = x.open; root.textContent = "";
   $("lgOn").checked = c.enabled; $("lgAuto").checked = c.autoSend; $("lgCust").checked = c.customerUpdates; $("lgMin").value = c.checkMinutes; $("lgChase").value = c.chaseHours; $("lgMax").value = c.maxChases;
   const act = async (path, body, msg) => { try { const r = await post(path, body); if (r.error) throw new Error(r.error); say("lgMsg", msg || r.result || "Done"); loadLogi(); } catch (e) { say("lgMsg", e.message); } };
-  const sec = (title, n) => { const h = el("div", "k", `${title} (${n})`); h.style.marginTop = "18px"; box.append(h); };
+  const sec = (title, n) => { const dt = el("details", "past"); dt.dataset.t = title; dt.open = lgOpen[title] ?? false; dt.append(el("summary", "", `${title} (${n})`)); root.append(dt); box = dt; };
   const pend = d.messages.filter((m) => m.status === "pending"), acc = await get("/api/instinct/accepts").then((r) => r.accepts).catch(() => []); sec("Waiting for you", pend.length + acc.length);
   for (const p of acc) { const it = el("div", "item"), line = el("div", "qline"), dt = p.details || {}, f = Object.entries(dt).filter(([, v]) => v !== undefined && v !== "").map(([k, v]) => `${k}: ${v}`).join("   ");
     line.style.borderBottom = "0"; const txt = el("div", "", ""); txt.style.flex = "1"; txt.append(el("span", "k", `Acceptance ${p.quoteId}${p.test ? " (TEST)" : ""}  `), `${p.client || "?"}  ${p.airport || "?"}  ${p.litres ? p.litres.toLocaleString() + " L" : ""}${p.priceUsdPerL ? "  USD " + p.priceUsdPerL + "/L" : ""}`);
