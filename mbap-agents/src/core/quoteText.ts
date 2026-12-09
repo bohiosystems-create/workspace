@@ -8,7 +8,7 @@ import { sendWhatsAppText, waConfigured } from "./whatsapp.js";
 import { suppress, isSuppressed } from "./outreach.js";
 import { cfg, markProcessed, mayWrite, unwrite, openQuotesFor, recordPromise } from "./quoting.js";
 import { QUOTE_INTENT } from "./quoteJobs.js";
-import { quoteFromWords, quoteRefIn, handleClientReply, acceptsQuote } from "./directIntake.js";
+import { quoteFromWords, quoteRefIn, handleClientReply } from "./directIntake.js";
 import * as Q from "./quoting.js";
 import * as L from "./logistics.js";
 
@@ -20,7 +20,7 @@ export async function handleQuoteText(m: { channel: "sms" | "whatsapp"; from: st
   if (!cfg().enabled || markProcessed(`q:${m.channel}:${m.id}`)) return "skipped";
   if (OPT_OUT.test(m.text)) { suppress(key, `stop by ${m.channel}`); return "handled"; } if (isSuppressed(key)) return "skipped";
   { const w = { phone: num }, open = openQuotesFor(w), job = L.listJobs().find((j) => j.status === "awaiting_details" && j.contact.phone?.replace(/\D/g, "") === num);
-    const only = open.length === 1 && (open[0].status === "needs_info" || (open[0].status === "sent" && (await acceptsQuote(m.text)))) ? open[0] : undefined;
+    const only = open.length === 1 && (open[0].status === "needs_info" || open[0].status === "sent") ? open[0] : undefined; // one open quote: the AI reading decides whether this is about it or a new request
     const q = quoteRefIn("", m.text, w) ?? only ?? (job ? Q.getQuote(job.quoteId) : undefined);
     if (q) { try { audit({ type: "intake_reply", quote: q.id, channel: m.channel, result: await handleClientReply(q, m.text, w, { channel: m.channel }, now) }); } catch (e) { audit({ type: "intake_reply_failed", quote: q.id, error: String(e).slice(0, 160) }); } return "handled"; } } // a reply about a quote or job: no "received" note, no new quote
   recordPromise(key, new Date(now.getTime() + cfg().slaMinutes * 60_000), m.text, now);

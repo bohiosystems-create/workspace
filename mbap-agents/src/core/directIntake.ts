@@ -8,10 +8,10 @@ import { getSettings } from "./settings.js";
 import * as Q from "./quoting.js";
 import * as L from "./logistics.js";
 import { fillFromText, checkClientWords } from "./instinctApi.js";
-import { holdAccept, pendingAccept, decideAccept } from "./instinctGuard.js";
+import { holdAccept, pendingAccept, decideAccept, askOwnerToConfirm } from "./instinctGuard.js";
 import { scanAircraft, scanRegistration, scanQuantities, resolveDate } from "./extract.js";
 import { looksInternal } from "./instinctRelay.js";
-import { judgeAcceptance } from "./replyJudge.js";
+import { judgeReply } from "./replyJudge.js";
 
 /**
  * The quote mailbox handled by the server itself, with no Instinct hop (Instinct keeps sourcing, reports and the owner's assistant):
@@ -38,8 +38,30 @@ export function quoteRefIn(subject: string, body: string, w: Who): Q.Quote | und
 }
 
 const NO = /\b(not|don'?t|do not|cannot|can'?t|won'?t|unable to|no longer|declin\w*|reject\w*)\b[^.\n]{0,25}\b(accept|approve|confirm|proceed|go ahead|book)/i;
-/** The client's words accept the quotation as it stands: the AI judge decides (replyJudge.ts); a plain refusal nearby is a no without asking it. */
-export async function acceptsQuote(text: string): Promise<boolean> { if (NO.test(text)) return false; const j = await judgeAcceptance(text); audit({ type: "accept_judged", accepts: j.accepts, why: j.why }); return j.accepts; }
+
+// ---- the AI reading of a reply, checked by code: a value is used only when it is written in the client's message
+const squash = (x: string) => x.toLowerCase().replace(/[\s.-]/g, "");
+const written = (v: unknown, text: string): v is string => typeof v === "string" && v.trim().length > 1 && squash(text).includes(squash(v));
+function aiTime(v: unknown, zone: unknown, text: string): string | undefined {
+  if (typeof v !== "string" || zone === "local") return undefined; // a local time is asked again in UTC, never converted by guess
+  const m = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})$/.exec(v.trim()); if (!m) return undefined;
+  const timeSeen = new RegExp(`(?<!\\d)0?${+m[4]}[:h.]?${m[5]}(?!\\d)`).test(text), daySeen = new RegExp(`(?<!\\d)0?${+m[3]}(?!\\d)`).test(text);
+  const out = `${m[1]}-${m[2]}-${m[3]} ${m[4]}:${m[5]} UTC`; return timeSeen && daySeen && !Number.isNaN(parseUtc(out)) ? out : undefined;
+}
+/** The AI's flight details, each one checked against the message by code. */
+export function checkedDetails(d: Record<string, any>, text: string): Omit<L.SaleInput, "quoteId"> {
+  const out: Omit<L.SaleInput, "quoteId"> = {}, digitsOf = (x: string) => x.replace(/\D/g, "");
+  if (written(d.aircraftType, text)) out.aircraftType = d.aircraftType.trim().slice(0, 60);
+  if (written(d.registration, text)) out.registration = d.registration.trim().toUpperCase();
+  out.eta = aiTime(d.eta, d.etaZone, text); out.etd = aiTime(d.etd, d.etdZone, text);
+  if (typeof d.itinerary === "string") { const codes = d.itinerary.match(/\b[A-Z]{3,4}\b/g) ?? []; if (codes.length >= 2 && codes.every((c: string) => text.includes(c))) out.itinerary = d.itinerary.trim().slice(0, 200); }
+  if (Number(d.litres) > 0 && scanQuantities(text).some((x) => x.litres === Math.round(Number(d.litres)) && x.trust === "proven")) { out.quantity = Math.round(Number(d.litres)); out.unit = "litres"; }
+  if (written(d.operatorName, text)) out.operatorName = d.operatorName.trim().slice(0, 100);
+  if (written(d.crewName, text)) out.crewName = d.crewName.trim().slice(0, 80);
+  if (typeof d.crewPhone === "string" && digitsOf(d.crewPhone).length >= 7 && digitsOf(text).includes(digitsOf(d.crewPhone))) out.crewPhone = d.crewPhone.trim().slice(0, 40);
+  if (written(d.crewEmail, text) && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(d.crewEmail.trim())) out.crewEmail = d.crewEmail.trim().toLowerCase();
+  return Object.fromEntries(Object.entries(out).filter(([, v]) => v !== undefined)) as Omit<L.SaleInput, "quoteId">;
+}
 
 const LINE = (labels: string) => new RegExp(`^\\s*[-*•]?\\s*(?:${labels})\\s*[:=\\-–]\\s*(.+?)\\s*$`, "im");
 const lab = (t: string, labels: string) => LINE(labels).exec(t)?.[1];
@@ -90,29 +112,39 @@ export async function quoteFromWords(text: string, w: Who, via: Via, now = new D
   audit({ type: "intake_quote_drafted", id, status: Q.getQuote(id)?.status }); return Q.getQuote(id);
 }
 
-/** A reply about one of the sender's quotes. Returns what was done (for the audit log and tests). */
-export async function handleClientReply(q: Q.Quote, text: string, w: Who, via: Via, now = new Date()): Promise<"details_added" | "accept_held" | "accept_auto" | "completed" | "passed_to_owner"> {
+/**
+ * A reply about one of the sender's quotes. One AI reading says what the client wants and gives the flight details; code checks every value against the
+ * message and does the recording. Unsure or no AI: nothing is decided, the owner reads it. Returns what was done (for the audit log and tests).
+ */
+export async function handleClientReply(q: Q.Quote, text: string, w: Who, via: Via, now = new Date()): Promise<"details_added" | "accept_held" | "accept_auto" | "completed" | "new_quote" | "passed_to_owner"> {
   return withCostRef(q.revisionOf ?? q.id, async () => {
     const job = L.listJobs().find((j) => j.quoteId === q.id && j.status !== "cancelled");
-    if (job) { // the sale is confirmed: whatever details the reply gives go on the job
-      const d = usable(scanFlightDetails(text, now), q, now);
-      if (Object.keys(d).length && job.status !== "fuelled") { const r = await L.confirmSale({ quoteId: q.id, ...d }, { channel: q.channel, email: w.email, phone: w.phone }, now);
-        if (r.ok) { audit({ type: "intake_job_details", job: job.id, fields: Object.keys(d) }); if (Object.keys(d).length < 3 || r.missing.length) await toOwner(`${job.id}: client wrote`, `${clientOf(q)} wrote about ${job.id} (${q.id}). Read and added: ${Object.keys(d).join(", ")}.${r.missing.length ? ` Still missing: ${r.missing.map((k) => L.REQUIRED_LABELS[k] ?? k).join("; ")}.` : ""}\n\nTheir words:\n\n${text.slice(0, 3000)}`, job.id); return "details_added"; }
-        audit({ type: "intake_job_details_refused", job: job.id, error: r.error.slice(0, 120) }); }
-      await toOwner(`${job.id}: client wrote`, `${clientOf(q)} wrote about ${job.id} (${q.id}). Nothing was changed automatically; update the job in tellus (Logistics) if needed.\n\nTheir words:\n\n${text.slice(0, 3000)}`, job.id); return "passed_to_owner";
+    if (q.status === "needs_info" && !job) { const r = await quoteFromWords(text, w, via, now); return r ? "completed" : "passed_to_owner"; } // the answer to our question: the draft is read again
+    const r = await judgeReply(text, `${q.id}: ${q.litres?.toLocaleString("en-US") ?? "?"} L Jet A-1 at ${q.airport ?? "?"}${q.upliftDate ? ` on ${q.upliftDate}` : ""}, USD ${q.priceUsdPerL ?? "?"}/L, ${job ? `order confirmed (${job.id}, ${job.status})` : q.status}${q.validUntil ? `, valid until ${q.validUntil}` : ""}`);
+    const label = r ? `${r.intent.replace("_", " ")}${r.sure ? "" : " (not sure)"}${r.asksQuestion ? ", with a question" : ""}` : "not read (the AI did not answer)";
+    audit({ type: "reply_judged", quote: q.id, intent: r?.intent ?? null, sure: r?.sure ?? null, question: r?.asksQuestion ?? null });
+    const d = usable({ ...scanFlightDetails(text, now), ...(r ? checkedDetails(r.details, text) : {}) }, q, now), words = `\n\nTheir words:\n\n${text.slice(0, 3000)}`;
+    if (r?.intent === "new_request" && r.sure) { // another airport, quantity or date, even when the old number is quoted: a new quotation
+      const nq = await quoteFromWords(text, w, via, now); if (nq && nq.id !== q.id) { audit({ type: "intake_new_request_on_reply", from: q.id, to: nq.id }); return "new_quote"; }
     }
-    if (q.status === "needs_info") { const r = await quoteFromWords(text, w, via, now); return r ? "completed" : "passed_to_owner"; } // the answer to our question: the draft is read again
-    if ((q.status === "sent" || (q.status === "expired" && q.sent)) && (await acceptsQuote(text))) {
-      const first = !pendingAccept(q.id), d = usable(scanFlightDetails(text, now), q, now), h = await holdAccept(q.id, d, now);
-      if (!h.ok) { await toOwner(`Acceptance of ${q.id} could not be recorded`, `${clientOf(q)} accepted ${q.id}, but it could not be held for you: ${h.error}.\n\nTheir words:\n\n${text.slice(0, 3000)}`, q.id); return "passed_to_owner"; }
+    if (job) { // the sale is confirmed: whatever details the reply gives go on the job
+      if (Object.keys(d).length && job.status !== "fuelled") { const c = await L.confirmSale({ quoteId: q.id, ...d }, { channel: q.channel, email: w.email, phone: w.phone }, now);
+        if (c.ok) { audit({ type: "intake_job_details", job: job.id, fields: Object.keys(d) }); if (r?.asksQuestion || c.missing.length || Object.keys(d).length < 3) await toOwner(`${job.id}: client wrote`, `${clientOf(q)} wrote about ${job.id} (${q.id}), read as: ${label}. Added to the job: ${Object.keys(d).join(", ")}.${c.missing.length ? ` Still missing: ${c.missing.map((k) => L.REQUIRED_LABELS[k] ?? k).join("; ")}.` : ""}${r?.asksQuestion ? " They also ask something: answer them." : ""}${words}`, job.id); return "details_added"; }
+        audit({ type: "intake_job_details_refused", job: job.id, error: c.error.slice(0, 120) }); }
+      await toOwner(`${job.id}: client wrote`, `${clientOf(q)} wrote about ${job.id} (${q.id}), read as: ${label}. Nothing was changed automatically; answer them or update the job in tellus (Logistics).${words}`, job.id); return "passed_to_owner";
+    }
+    if ((q.status === "sent" || (q.status === "expired" && q.sent)) && r?.intent === "accept" && r.sure && !r.asksQuestion && !r.wantsChange && !NO.test(text)) {
+      const first = !pendingAccept(q.id), auto = !!getSettings().quotes.autoConfirmAccept, h = await holdAccept(q.id, d, now, { notify: !auto });
+      if (!h.ok) { await toOwner(`Acceptance of ${q.id} could not be recorded`, `${clientOf(q)} accepted ${q.id}, but it could not be held for you: ${h.error}.${words}`, q.id); return "passed_to_owner"; }
       audit({ type: "intake_accept", quote: q.id, first, fields: Object.keys(d) });
       if (await autoConfirm(q, w, d, now)) return "accept_auto";
+      if (auto && first) await askOwnerToConfirm(q.id); // auto-confirm did not apply: the owner is asked, once
       if (first) { const p = pendingAccept(q.id), missing = p ? L.missingDetails(detailsOf(p.details)) : [];
         try { await Q.messageClient(q.id, re(q, via), `Thank you: we have your acceptance of ${q.id} and are confirming your fuel now. We will write again shortly.${missing.length ? `\n\nTo arrange the fuel with the refuelling team, please also send:\n${missing.map((k) => `- ${L.REQUIRED_LABELS[k] ?? k}`).join("\n")}` : ""}`); } catch (e) { audit({ type: "intake_accept_note_failed", quote: q.id, error: String(e).slice(0, 120) }); } }
       return "accept_held";
     }
-    if (pendingAccept(q.id)) { const d = usable(scanFlightDetails(text, now), q, now); if (Object.keys(d).length) { await holdAccept(q.id, d, now); audit({ type: "intake_accept_details", quote: q.id, fields: Object.keys(d) }); } }
-    await toOwner(`Client replied on ${q.id}`, `${clientOf(q)} replied about ${q.id} (${q.airport ?? "?"}, ${q.status}). It was not read as an acceptance, so nothing was changed. Answer them yourself, or tell the owner desk what to do.\n\nTheir words:\n\n${text.slice(0, 3000)}`, q.id);
+    if (pendingAccept(q.id) && Object.keys(d).length && (!r || r.intent === "details" || r.intent === "accept")) { await holdAccept(q.id, d, now); audit({ type: "intake_accept_details", quote: q.id, fields: Object.keys(d) }); if (r?.intent === "details" && !r.asksQuestion) return "details_added"; }
+    await toOwner(`Client replied on ${q.id}`, `${clientOf(q)} replied about ${q.id} (${q.airport ?? "?"}, ${q.status}), read as: ${label}. Nothing was decided automatically: answer them yourself, or tell the owner desk what to do.${words}`, q.id);
     audit({ type: "intake_reply_to_owner", quote: q.id }); return "passed_to_owner";
   });
 }

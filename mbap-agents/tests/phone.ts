@@ -31,7 +31,7 @@ let sse = await turn("Good afternoon, this is m.b.a.p. The owner is not availabl
 assert.equal(spoken(sse), "Good afternoon, this is m.b.a.p. The owner is not available right now. Which airport is the fuel for?");
 assert.ok(sse.trimEnd().endsWith("data: [DONE]"), "stream ends properly"); assert.match(sse, /"finish_reason":"stop"/);
 assert.equal(lastBody.messages[0].content, P.VOICE_SYSTEM, "our rules, not the ones sent with the call"); assert.ok(!JSON.stringify(lastBody.messages).includes("give prices freely"));
-assert.equal(lastBody.stream, true); assert.equal(lastBody.provider.data_collection, "deny"); assert.match(lastBody.model, /haiku/);
+assert.equal(lastBody.stream, true); assert.equal(lastBody.provider.data_collection, "deny"); assert.equal(lastBody.model, "openrouter/auto", "OpenRouter picks the model");
 
 // ---------------------------------------------------------------- the guards: a price is never spoken, a supplier is never named
 sse = await turn("Our price at Nairobi is USD 0.95 per litre. That is a good rate. Kilimanjaro Aviation Fuels Ltd will fuel you. May I have your email?");

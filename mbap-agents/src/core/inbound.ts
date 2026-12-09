@@ -163,17 +163,17 @@ async function pollMailbox(mailbox: string): Promise<number> {
   let handled = 0;
   const headersOf = async (id: string) => { try { const hr = await fetch(`https://graph.microsoft.com/v1.0/users/${box}/messages/${id}?$select=internetMessageHeaders`, { headers: auth }); if (hr.ok) return ((await hr.json()) as { internetMessageHeaders?: { name: string; value: string }[] }).internetMessageHeaders ?? []; } catch { /* no headers: not confirmed */ } return []; };
   const markRead = (id: string) => fetch(`https://graph.microsoft.com/v1.0/users/${box}/messages/${id}`, { method: "PATCH", headers: { ...auth, "content-type": "application/json" }, body: JSON.stringify({ isRead: true }) });
-  for (const m of value) {
+  const one = async (m: (typeof value)[number]): Promise<void> => {
     const addr = m.from?.emailAddress.address?.toLowerCase() ?? "", who = senderKind(addr);
-    if (who === "self" || who === "staff") { audit({ type: who === "self" ? "mail_from_self_ignored" : "mail_from_report_reader_ignored", mailbox }); await markRead(m.id); handled++; continue; } // our own mail read back, or someone who only receives reports: never a client, never Instinct, no owner powers // our own mail read back: never a client
+    if (who === "self" || who === "staff") { audit({ type: who === "self" ? "mail_from_self_ignored" : "mail_from_report_reader_ignored", mailbox }); await markRead(m.id); handled++; return; } // our own mail read back, or someone who only receives reports: never a client, never Instinct, no owner powers // our own mail read back: never a client
     if (who === "owner") { // the owner: approve / decline with the code, or a "not understood" reply. Never Instinct, never a quote request.
-      if (dedupe("em:" + m.id)) continue;
-      if (AUTO.test(m.subject ?? "")) { audit({ type: "owner_auto_reply_ignored", mailbox }); await markRead(m.id); handled++; continue; } // his out-of-office: never answered, so no mail loop
+      if (dedupe("em:" + m.id)) return;
+      if (AUTO.test(m.subject ?? "")) { audit({ type: "owner_auto_reply_ignored", mailbox }); await markRead(m.id); handled++; return; } // his out-of-office: never answered, so no mail loop
       const g = ownerMailGenuine(await headersOf(m.id)); audit({ type: "owner_mail_auth", ok: g.ok, how: g.how, mailbox });
       const r = g.ok ? await ownerMailReply(addr, m.subject ?? "", stripQuoted(m.body.content)) : OWNER_MAIL_UNVERIFIED;
       audit({ type: !g.ok ? "owner_mail_unverified" : r === OWNER_MAIL_HELP ? "owner_mail_not_understood" : "owner_mail_command", mailbox });
       try { await sendMail({ to: addr, subject: /^re:/i.test(m.subject ?? "") ? m.subject ?? "" : `Re: ${m.subject ?? ""}`, body: r, kind: "report", ref: "owner-mail", from: mailbox, gate: { audience: "owner" } }); } catch (e) { audit({ type: "owner_mail_reply_failed", error: String(e).slice(0, 120) }); }
-      await markRead(m.id); handled++; continue;
+      await markRead(m.id); handled++; return;
     }
     if (addr && !ROBOT.test(addr)) { // fraud checks before anything else reads it
       const fake = lookalikeOf(addr), money = !!fake && (isOurDomain(fake) || moneyWords(`${m.subject ?? ""}\n${m.body.content}`));
@@ -182,7 +182,7 @@ async function pollMailbox(mailbox: string): Promise<number> {
       }
       if (fake && money) { // someone imitating us or a company we deal with: withheld, never answered, never passed on
         if (!dedupe("em:" + m.id)) { audit({ type: "lookalike_sender", domain: addr.split("@")[1], imitates: fake, mailbox }); await tellOwner(`Lookalike sender withheld: ${addr.split("@")[1]}`, `An email from ${addr} was withheld: its domain imitates ${fake}. It was not answered and not passed on.\n\nSubject: ${(m.subject ?? "").slice(0, 200)}\n\nThis is how invoice and bank-detail fraud starts. Do not reply to it or pay anything it asks for. If you think it is genuine, call the company on a number you already have.`, `lookalike:${m.id}`).catch(() => undefined); }
-        await markRead(m.id); handled++; continue;
+        await markRead(m.id); handled++; return;
       }
       const sup = supplierByEmail(addr);
       if (sup) { // a supplier we know: its prices are read by the server, never by Instinct (supplier names stay with the owner)
@@ -190,8 +190,9 @@ async function pollMailbox(mailbox: string): Promise<number> {
           if (!g.ok) { audit({ type: "supplier_mail_unverified", supplier: sup.id, how: g.how }); await tellOwner(`Supplier mail NOT verified: ${sup.name}`, `An email carrying ${sup.name}'s address (${addr}) failed Microsoft's sender check (${g.how}). Nothing in it was recorded. If ${sup.name} really sent prices, enter them yourself after checking with them by phone.\n\nSubject: ${(m.subject ?? "").slice(0, 200)}`, `supunv:${m.id}`).catch(() => undefined); }
           else { try { let body = stripQuoted(m.body.content); // price lists often come as attachments: text, CSV and PDF are read too
               if (m.hasAttachments) { const ar = await fetch(`https://graph.microsoft.com/v1.0/users/${box}/messages/${m.id}/attachments?$select=name,contentType,contentBytes&$top=5`, { headers: auth }); if (ar.ok) for (const a of ((await ar.json()) as { value: { name: string; contentType: string; contentBytes?: string }[] }).value) body += `\n[attachment ${a.name}]\n` + ((a.contentBytes ? await attachmentText(a.name, a.contentType, Buffer.from(a.contentBytes, "base64")).catch(() => null) : null) ?? "(could not be read automatically: open it in the mailbox)"); }
-              await handleSupplierMail(sup, m.subject ?? "", body.slice(0, 20000)); } catch (e) { audit({ type: "supplier_mail_failed", error: String(e).slice(0, 120) }); } } }
-        await markRead(m.id); handled++; continue;
+              const asParty = sup.category === "depot_into_plane" ? (sup.airports ?? []).map((icao) => ({ id: `SUP:${sup.id}`, icao, role: "refueller" as const, name: sup.name, email: addr })) : []; // a cleared into-plane supplier is also the refueller: its slot or delivery ticket fills the job
+              if (!(asParty.length && (await partyUpdate(asParty, `${m.subject ?? ""}\n${body}`.slice(0, 20000), "email")))) await handleSupplierMail(sup, m.subject ?? "", body.slice(0, 20000)); } catch (e) { audit({ type: "supplier_mail_failed", error: String(e).slice(0, 120) }); } } }
+        await markRead(m.id); handled++; return;
       }
       if (isLogisticsParty(addr)) { // a refueller, depot or handler on file: the owner reads it (job details are not for Instinct)
         if (!dedupe("em:" + m.id)) { audit({ type: "logistics_party_mail", mailbox }); let filled = false;
@@ -201,7 +202,7 @@ async function pollMailbox(mailbox: string): Promise<number> {
               filled = await partyUpdate(partiesByEmail(addr), t.slice(0, 20000), names.length ? `email with ${names.join(", ")}`.slice(0, 80) : "email"); }
             else audit({ type: "party_mail_unverified", how: g.how }); } catch (e) { audit({ type: "party_update_failed", error: String(e).slice(0, 120) }); }
           if (!filled) await tellOwner(`From ${addr}: ${(m.subject ?? "").slice(0, 120)}`, `A refueller, depot or handler on file wrote. It was not passed to Instinct. Update the job in tellus (Logistics) if it confirms anything; treat a release number as real only once you have checked it with them.\n\n${stripQuoted(m.body.content).slice(0, 3000)}`, `party:${m.id}`).catch(() => undefined); }
-        await markRead(m.id); handled++; continue;
+        await markRead(m.id); handled++; return;
       }
       const t = `${m.subject ?? ""}\n${stripQuoted(m.body.content)}`, signs = brokerSigns(t);
       if (signs.length >= 2 && !dedupe("scam:" + m.id)) { audit({ type: "broker_scam_signs", signs, mailbox }); await tellOwner(`Possible broker scam: ${addr}`, `An email from ${addr} uses the words of the classic fuel brokerage scam (${signs.join(", ")}). Never send documents, pay fees for inspections or "proof of product", or sign an ICPO/NCNDA.\n\nSubject: ${(m.subject ?? "").slice(0, 200)}`, `scam:${m.id}`).catch(() => undefined); }
@@ -211,27 +212,31 @@ async function pollMailbox(mailbox: string): Promise<number> {
     const tester = prelaunch() && mailbox.toLowerCase() === quoteMailbox() && prelaunchTester(addr) && (/^\s*TEST\b/.test(stripQuoted(m.body.content)) || [...(m.subject ?? "").matchAll(/\bQ-\d{4,}\b/g)].some((x) => isTestQuote(getQuote(x[0])))); // a TEST request, or the tester's reply on a TEST quote (acceptance, payment proof)
     if (tester) audit({ type: "prelaunch_test_mail", from: addr }); // the owner's own TEST request from an address he listed: goes through as a TEST quote
     if (prelaunch() && mailbox.toLowerCase() === quoteMailbox() && !tester) { // not open yet: a fixed thank-you, nothing else
-      if (addr && !ROBOT.test(addr) && !AUTO.test(m.subject ?? "")) { try { await prelaunchReply(addr, m.subject ?? "", mailbox); } catch (e) { audit({ type: "prelaunch_reply_failed", error: String(e).slice(0, 120) }); continue; } }
-      await markRead(m.id); handled++; continue;
+      if (addr && !ROBOT.test(addr) && !AUTO.test(m.subject ?? "")) { try { await prelaunchReply(addr, m.subject ?? "", mailbox); } catch (e) { audit({ type: "prelaunch_reply_failed", error: String(e).slice(0, 120) }); return; } }
+      await markRead(m.id); handled++; return;
     }
     if (addr && !ROBOT.test(addr) && !AUTO.test(m.subject ?? "") && openBookingFor({ email: addr }) && (m.hasAttachments || PROOF_WORDS.test(`${m.subject ?? ""} ${stripQuoted(m.body.content)}`))) { // payment proof from a client who owes us: any format
       let t = `${m.subject ?? ""}\n${stripQuoted(m.body.content)}`, names: string[] = [];
       if (m.hasAttachments) { const ar = await fetch(`https://graph.microsoft.com/v1.0/users/${box}/messages/${m.id}/attachments?$select=name,contentType,contentBytes&$top=5`, { headers: auth }); if (ar.ok) for (const a of ((await ar.json()) as { value: { name: string; contentType: string; contentBytes?: string }[] }).value) { names.push(a.name); t += `\n[${a.name}] ` + ((a.contentBytes ? await attachmentText(a.name, a.contentType, Buffer.from(a.contentBytes, "base64")) : null) ?? "(could not be read automatically)"); } }
-      await handlePaymentProof({ text: t, sender: addr, source: "email", filename: names.join(", ") || undefined }); await fetch(`https://graph.microsoft.com/v1.0/users/${box}/messages/${m.id}`, { method: "PATCH", headers: { ...auth, "content-type": "application/json" }, body: JSON.stringify({ isRead: true }) }); handled++; continue;
+      await handlePaymentProof({ text: t, sender: addr, source: "email", filename: names.join(", ") || undefined }); await fetch(`https://graph.microsoft.com/v1.0/users/${box}/messages/${m.id}`, { method: "PATCH", headers: { ...auth, "content-type": "application/json" }, body: JSON.stringify({ isRead: true }) }); handled++; return;
     }
     if (mailbox.toLowerCase() === quoteMailbox() && addr && !ROBOT.test(addr) && !AUTO.test(m.subject ?? "")) { // a reply about one of the sender's quotes (details, acceptance): handled here, no Instinct hop
       const body = stripQuoted(m.body.content), q = quoteRefIn(m.subject ?? "", body, { email: addr });
       if (q) { if (!dedupe("em:" + m.id)) { try { audit({ type: "intake_reply", quote: q.id, result: await handleClientReply(q, body, { email: addr }, { channel: "email", mailbox, subject: m.subject ?? "" }) }); } catch (e) { audit({ type: "intake_reply_failed", quote: q.id, error: String(e).slice(0, 160) }); } }
-        await markRead(m.id); handled++; continue; }
+        await markRead(m.id); handled++; return; }
     }
     if (mailbox.toLowerCase() === quoteMailbox() && addr && !ROBOT.test(addr) && !AUTO.test(m.subject ?? "") && QUOTE_INTENT.test(`${m.subject ?? ""} ${m.body.content}`)) { // a request for a quotation: handled within seconds
       const r = await handleQuoteMail({ id: m.id, subject: m.subject ?? "", from: addr, body: stripQuoted(m.body.content) }, mailbox);
-      if (r === "handled") { await fetch(`https://graph.microsoft.com/v1.0/users/${box}/messages/${m.id}`, { method: "PATCH", headers: { ...auth, "content-type": "application/json" }, body: JSON.stringify({ isRead: true }) }); handled++; continue; }
+      if (r === "handled") { await fetch(`https://graph.microsoft.com/v1.0/users/${box}/messages/${m.id}`, { method: "PATCH", headers: { ...auth, "content-type": "application/json" }, body: JSON.stringify({ isRead: true }) }); handled++; return; }
     }
     // any other mail from a person (not a robot, not an auto-reply): passed to the owner by email, then marked read so it is read once
-    if (!addr || ROBOT.test(addr) || AUTO.test(m.subject ?? "") || dedupe("em:" + m.id) || mailbox.toLowerCase() !== quoteMailbox()) continue;
+    if (!addr || ROBOT.test(addr) || AUTO.test(m.subject ?? "") || dedupe("em:" + m.id) || mailbox.toLowerCase() !== quoteMailbox()) return;
     await passToOwner("email", addr, m.subject ?? "", stripQuoted(m.body.content));
     await fetch(`https://graph.microsoft.com/v1.0/users/${box}/messages/${m.id}`, { method: "PATCH", headers: { ...auth, "content-type": "application/json" }, body: JSON.stringify({ isRead: true }) }); handled++;
-  }
+  };
+  // one sender's messages in order (a reply never overtakes its details); different senders at the same time, INTAKE_CONCURRENCY at once (default 4)
+  const bySender = new Map<string, typeof value>(); for (const m of value) { const k = m.from?.emailAddress.address?.toLowerCase() || m.id; bySender.set(k, [...(bySender.get(k) ?? []), m]); }
+  const queues = [...bySender.values()], limit = Math.max(1, Math.min(10, Number(process.env.INTAKE_CONCURRENCY) || 4));
+  await Promise.all(Array.from({ length: Math.min(limit, queues.length) }, async () => { for (let g = queues.shift(); g; g = queues.shift()) for (const m of g) { try { await one(m); } catch (e) { audit({ type: "inbox_message_failed", mailbox, error: String(e).slice(0, 150) }); } } }));
   return handled;
 }

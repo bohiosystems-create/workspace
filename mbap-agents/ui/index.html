@@ -119,6 +119,7 @@ table.an{border-collapse:collapse;font-variant-numeric:tabular-nums;font-size:.9
     <div class="view hide" id="draftsView"><div id="draftsBox"></div></div>
 
     <div class="view hide" id="anaView">
+      <div class="k" id="aTitle"></div>
       <div class="row" role="group" aria-label="Filters">
         <select id="aWhat" aria-label="Show" class="hide"><option value="biz">Business</option><option value="ai">AI costs</option></select>
         <select id="aPeriod" aria-label="Period"><option value="today">Today</option><option value="7d">Last 7 days</option><option value="30d" selected>Last 30 days</option><option value="month">This month</option><option value="year">This year</option><option value="all">All time</option><option value="custom">Custom dates</option></select>
@@ -265,8 +266,8 @@ const anaMenu = (open) => { const m = $("anaMenu"), b = $("tAna"); m.classList.t
 $("tAna").onclick = (e) => { e.stopPropagation(); anaMenu($("anaMenu").classList.contains("hide")); };
 document.addEventListener("click", () => anaMenu(false)); addEventListener("resize", () => anaMenu(false)); document.addEventListener("keydown", (e) => { if (e.key === "Escape") anaMenu(false); });
 $("mBiz").onclick = () => { $("aWhat").value = "biz"; tab("Ana"); }; $("mTok").onclick = () => { $("aWhat").value = "ai"; tab("Ana"); };
-function tab(k) { $("setView").classList.add("hide"); $("cogBtn").classList.remove("on"); for (const [n, v] of Object.entries(TABS)) { $(v).classList.toggle("hide", v !== TABS[k]); $("t" + n).classList.toggle("on", n === k); } ({ Drafts: loadDrafts, Quotes: loadQuotes, Prices: loadPrices, Logi: loadLogi, Rep: loadReports, Ana: () => { $("tAna").innerHTML = ($("aWhat").value === "ai" ? "Token spend" : "Analytics") + " &#9662;"; loadAnalytics(); } })[k]?.(); if (k !== "Ana") $("tAna").innerHTML = "Analytics &#9662;"; }
-$("cogBtn").onclick = () => { if (!$("setView").classList.contains("hide")) return tab("Chat"); for (const [n, v] of Object.entries(TABS)) { $(v).classList.add("hide"); $("t" + n).classList.remove("on"); } $("setView").classList.remove("hide"); $("cogBtn").classList.add("on"); $("tAna").innerHTML = "Analytics &#9662;"; loadQuoteSettings(); loadLogi(); };
+function tab(k) { $("setView").classList.add("hide"); $("cogBtn").classList.remove("on"); for (const [n, v] of Object.entries(TABS)) { $(v).classList.toggle("hide", v !== TABS[k]); $("t" + n).classList.toggle("on", n === k); } ({ Drafts: loadDrafts, Quotes: loadQuotes, Prices: loadPrices, Logi: loadLogi, Rep: loadReports, Ana: loadAnalytics })[k]?.(); } // the tab always reads "Analytics"; the open menu shows which page is on
+$("cogBtn").onclick = () => { if (!$("setView").classList.contains("hide")) return tab("Chat"); for (const [n, v] of Object.entries(TABS)) { $(v).classList.add("hide"); $("t" + n).classList.remove("on"); } $("setView").classList.remove("hide"); $("cogBtn").classList.add("on"); loadQuoteSettings(); loadLogi(); };
 
 const say = (id, t) => { $(id).textContent = t; };
 
@@ -432,7 +433,7 @@ async function loadAiCosts(from, to) {
 }
 async function loadAnalytics() {
   const [from, to] = aRange(); if ($("aPeriod").value === "custom" && !(from && to)) return say("aRange", "Pick both dates.");
-  if ($("aWhat").value === "ai") return loadAiCosts(from, to);
+  say("aTitle", $("aWhat").value === "ai" ? "Token spend" : "Business dashboard"); if ($("aWhat").value === "ai") return loadAiCosts(from, to);
   $("aExtra").textContent = "";
   const qs = new URLSearchParams({ group: $("aGroup").value, ...(from ? { from } : {}), ...(to ? { to } : {}) });
   const d = await get("/api/analytics?" + qs), t = d.totals, g = d.group; $("aRange").textContent = `${d.from} to ${d.to}`;
@@ -467,7 +468,7 @@ async function loadPrices() {
       if (r.airportName) txt.title = r.airportName; ed.setAttribute("aria-label", "Edit prices at " + r.icao);
       const form = el("div", "row hide"), se = el("input"), fl = el("input"), b = el("button", "primary", "Save"), cx = el("button", "", "Cancel"); for (const i of [se, fl]) { i.type = "number"; i.step = "0.001"; i.style.width = "120px"; } se.value = r.sellUsdPerL.toFixed(3); fl.value = r.floorUsdPerL.toFixed(3); se.setAttribute("aria-label", "Sell price " + r.icao); fl.setAttribute("aria-label", "Floor price " + r.icao);
       ed.onclick = () => { form.classList.toggle("hide"); if (!form.classList.contains("hide")) se.focus(); }; cx.onclick = () => form.classList.add("hide");
-      b.onclick = () => act("/api/prices/override", { icao: r.icao, sellUsdPerL: se.value !== r.sellUsdPerL.toFixed(3) ? se.value : undefined, floorUsdPerL: fl.value !== r.floorUsdPerL.toFixed(3) ? fl.value : undefined }, r.icao + " set");
+      b.onclick = () => { const sell = se.value !== r.sellUsdPerL.toFixed(3) ? se.value : undefined, floor = fl.value !== r.floorUsdPerL.toFixed(3) ? fl.value : undefined; if (!sell && !floor) { form.classList.add("hide"); return; } act("/api/prices/override", { icao: r.icao, sellUsdPerL: sell, floorUsdPerL: floor }, r.icao + " set"); }; // nothing changed: just close
       form.append("sell", se, "floor", fl, b, cx); form.style.width = "100%"; row.append(el("b", "", r.icao), txt, ed, form); box.append(row); pRows.push({ icao: r.icao, node: row, hay: pFold([r.icao, r.iata, r.city, r.airportName].join(" ")) }); } }
   const pend = await get("/api/prices/pending"), ab = $("apprBox"); ab.textContent = ""; $("tPrices").textContent = "Prices" + (pend.prices.length + pend.offers.length ? ` (${pend.prices.length + pend.offers.length})` : "");
   if (!pend.prices.length && !pend.offers.length) ab.append(el("div", "note", "Nothing waiting."));

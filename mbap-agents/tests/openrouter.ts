@@ -14,8 +14,9 @@ const { agents } = await import("../src/agents/index.js");
 const { ctx } = await import("../src/core/context.js");
 const { provider, DEFAULT_MODEL, llmConfigured } = await import("../src/core/models.js");
 
-assert.equal(provider(), "openrouter"); assert.equal(DEFAULT_MODEL(), "anthropic/claude-opus-5.5"); assert.equal(llmConfigured(), true);
-assert.ok(agents.every((a) => a.model === "anthropic/claude-opus-5.5"), "agents default to an OpenRouter slug");
+assert.equal(provider(), "openrouter"); assert.equal(DEFAULT_MODEL(), "openrouter/auto", "OpenRouter picks the model it finds best"); assert.equal(llmConfigured(), true);
+assert.ok(agents.every((a) => a.model === "openrouter/auto"), "agents default to the Auto Router");
+process.env.OR_AUTO = "0"; assert.equal(DEFAULT_MODEL(), "anthropic/claude-opus-5.5", "OR_AUTO=0: the fixed models"); delete process.env.OR_AUTO;
 
 const seenActor: (string | undefined)[] = [];
 const add = betaZodTool({ name: "add", description: "Add two numbers", inputSchema: z.object({ a: z.number(), b: z.number() }), run: async ({ a, b }) => { seenActor.push(ctx()?.session.actor.kind); return String(a + b); } });
