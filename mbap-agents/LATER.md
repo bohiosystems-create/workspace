@@ -1,6 +1,6 @@
 # Agreed work after the 9 Dec 2026 cost test
 
-1. Server creates quotes straight from the request email (no Instinct hop); server also handles acceptance and client replies. Instinct moves outside the money flow: sourcing, reports, owner assistant only.
+1. Server creates quotes straight from the request email (no Instinct hop). Server also handles client replies and acceptance: it recognises an acceptance by the quote number in the email thread, reads registration, aircraft, arrival/departure times and litres with its own readers, and opens the logistics job itself. Instinct moves outside the money flow: sourcing, reports, owner assistant only.
 2. Acknowledgment limit (3 per address per day): count only acknowledgments that actually go out; exempt PRELAUNCH_TESTERS addresses.
 3. Analytics menu opens two pages: "Business dashboard" (today's Analytics) and "Token spend" (today's AI costs).
 4. AI costs: remove the "Quote costs include ... spread evenly ..." note line.
@@ -11,3 +11,5 @@
 9. Chases to the owner on WhatsApp only; turn the email chases off.
 10. Quote PDF: remove "CONTRACT JET FUEL FOR UNDERSERVED AIRFIELDS" from the header.
 11. Read aircraft type and registration from the request email onto the quote and PDF.
+12. Owner confirmation of an acceptance in one tap (WhatsApp "YES" or a tick in tellus).
+13. Optional, off until after launch: auto-confirm safe acceptances (same address the quote went to, quote still valid, litres within the quote, details complete); owner told at once and can cancel.
