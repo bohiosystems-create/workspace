@@ -48,10 +48,10 @@ details.past{margin-top:22px}details.past summary{cursor:pointer;font-weight:700
 .srow{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:8px 0;border-bottom:1px solid var(--line)}
 .late{font-weight:700}
 .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px}
-.tile{border:1px solid var(--line);padding:12px 14px;box-shadow:0 3px 12px rgba(0,0,0,.12);display:flex;flex-direction:column;gap:2px}
+.tile{border:1px solid var(--line);border-radius:12px;padding:12px 14px;box-shadow:0 3px 12px rgba(0,0,0,.12);display:flex;flex-direction:column;gap:2px}
 .tile .lab{font-size:.85em;opacity:.7}.tile .val{font-size:26px;font-weight:700;font-variant-numeric:tabular-nums;line-height:1.2}.tile .sub{font-size:.8em;opacity:.7}
 .charts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,460px),1fr));gap:14px}
-.chart{border:1px solid var(--line);padding:12px 14px;box-shadow:0 3px 12px rgba(0,0,0,.12);position:relative;--s1:#257de0;--s2:#f47230;--grid:#e5e5e5;--axis:#666}
+.chart{border:1px solid var(--line);border-radius:12px;padding:12px 14px;box-shadow:0 3px 12px rgba(0,0,0,.12);position:relative;--s1:#257de0;--s2:#f47230;--grid:#e5e5e5;--axis:#666}
 .chart svg{display:block;width:100%;height:220px;overflow:visible}.chart text{font-size:11px;fill:var(--axis);font-variant-numeric:tabular-nums}
 .legend{display:flex;gap:14px;font-size:.85em;margin:2px 0 6px}.legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px;vertical-align:-1px}
 .tip{position:absolute;pointer-events:none;background:#fff;border:1px solid var(--line);padding:6px 9px;font-size:12px;box-shadow:0 3px 12px rgba(0,0,0,.15);white-space:nowrap;z-index:2}
@@ -342,9 +342,10 @@ function chart(title, buckets, group, series, kind, fmt) {
   const card = el("div", "chart"); card.append(el("div", "k", title));
   if (series.length > 1) { const lg = el("div", "legend"); for (const s of series) { const it = el("span"), sw = el("i"); sw.style.background = s.color; it.append(sw, s.name); lg.append(it); } card.append(lg); }
   const W = 560, H = 220, L = 52, R = 8, T = 10, Bm = 24, pw = W - L - R, ph = H - T - Bm, n = Math.max(1, buckets.length), band = pw / n;
-  const vals = buckets.flatMap((b) => series.map((s) => b[s.key] ?? 0)), max = nice(Math.max(0, ...vals)), y = (v) => T + ph - (v / max) * ph;
+  const vals = buckets.flatMap((b) => series.map((s) => b[s.key] ?? 0)), max = nice(Math.max(0, ...vals)), empty = !vals.some((v) => v > 0), y = (v) => T + ph - (v / max) * ph;
   const svg = sv("svg", { viewBox: `0 0 ${W} ${H}`, preserveAspectRatio: "none", role: "img", "aria-label": title });
-  for (let i = 0; i <= 4; i++) { const v = (max / 4) * i, yy = y(v); svg.append(sv("line", { x1: L, x2: W - R, y1: yy, y2: yy, stroke: "var(--grid)", "stroke-width": 1 })); const t = sv("text", { x: L - 6, y: yy + 4, "text-anchor": "end" }); t.textContent = fmt(v, true); svg.append(t); }
+  for (let i = 0; i <= 4; i++) { const v = (max / 4) * i, yy = y(v); svg.append(sv("line", { x1: L, x2: W - R, y1: yy, y2: yy, stroke: "var(--grid)", "stroke-width": 1 })); const t = sv("text", { x: L - 6, y: yy + 4, "text-anchor": "end" }); if (i === 0 || !empty) { t.textContent = fmt(v, true); svg.append(t); } }
+  if (empty) { const t = sv("text", { x: L + pw / 2, y: T + ph / 2, "text-anchor": "middle", fill: "var(--axis)" }); t.textContent = "No data in this period"; svg.append(t); }
   const every = Math.ceil(n / 8); buckets.forEach((b, i) => { if (i % every) return; const t = sv("text", { x: L + band * i + band / 2, y: H - 6, "text-anchor": "middle" }); t.textContent = aLabel(b.key, group); svg.append(t); });
   if (kind === "bar") { const gap = 2, bw = Math.max(2, Math.min(22, (band * 0.7 - gap * (series.length - 1)) / series.length));
     buckets.forEach((b, i) => series.forEach((s, j) => { const v = b[s.key] ?? 0; if (!(v > 0)) return; const x = L + band * i + (band - (bw * series.length + gap * (series.length - 1))) / 2 + j * (bw + gap), top = y(v), h = T + ph - top, r = Math.min(4, bw / 2, h);
