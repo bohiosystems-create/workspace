@@ -92,7 +92,6 @@ table.an{border-collapse:collapse;font-variant-numeric:tabular-nums;font-size:.9
   <h1>tellus</h1>
   <nav aria-label="Sections"><div class="tabs"><button id="tChat" class="on">Chat</button><button id="tDrafts">Drafts</button><button id="tQuotes">Quotes</button><button id="tPrices">Prices</button><button id="tLogi">Logistics</button><button id="tRep">Reports</button><button id="tAna">Analytics</button></div></nav>
   <span class="sp"></span>
-  <button id="outBtn" onclick="signOut()">Sign out</button>
   <button id="cogBtn" class="cog" aria-label="Settings" title="Settings"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button>
 </header>
 
@@ -113,13 +112,11 @@ table.an{border-collapse:collapse;font-variant-numeric:tabular-nums;font-size:.9
         <select id="aPeriod" aria-label="Period"><option value="today">Today</option><option value="7d">Last 7 days</option><option value="30d" selected>Last 30 days</option><option value="month">This month</option><option value="year">This year</option><option value="all">All time</option><option value="custom">Custom dates</option></select>
         <span id="aCustom" class="row hide"><input id="aFrom" type="date" aria-label="From"><input id="aTo" type="date" aria-label="To"></span>
         <select id="aGroup" aria-label="Group by"><option value="day">Daily</option><option value="week">Weekly</option><option value="month">Monthly</option><option value="year">Yearly</option></select>
-        <label><input type="checkbox" id="aTest"> include TEST quotes</label>
         <span class="note" id="aRange"></span>
       </div>
       <div class="kpis" id="aKpis"></div>
       <div class="charts" id="aCharts"></div>
       <details class="past"><summary>Show as table</summary><div id="aTable" style="overflow-x:auto"></div></details>
-      <div class="note">RFQs are counted on the day they arrived (revisions of the same request count once). Fulfilled, revenue, litres and fees are counted on the day the fuel was delivered. Fee = our price minus our cost per litre on the price sheet when it was quoted, times the litres delivered; "collected" means the client's payment is confirmed. Dates in UTC.</div>
     </div>
     <div class="view hide" id="repView"><div class="k">Reports written by Instinct (newest first)</div><div id="repBox"></div></div>
 
@@ -188,6 +185,8 @@ table.an{border-collapse:collapse;font-variant-numeric:tabular-nums;font-size:.9
         <div class="row">every <input id="lgMin" type="number" min="5" max="120" style="width:60px"> minutes; chase after <input id="lgChase" type="number" min="1" max="48" style="width:60px"> hours, at most <input id="lgMax" type="number" min="0" max="5" style="width:50px"> times</div>
         <div class="row"><button id="lgSave">Save</button><span id="lgMsg"></span></div>
       </div>
+      <h2>Account</h2>
+      <div class="item"><div class="row"><button id="outBtn" onclick="signOut()">Sign out</button></div></div>
     </div>
   </section>
 </main>
@@ -334,7 +333,7 @@ const aUsd = (n) => "USD " + Math.round(n).toLocaleString("en-US"), aNum = (n) =
 const aRange = () => { const t = new Date(), iso = (d) => d.toISOString().slice(0, 10), back = (n) => iso(new Date(t.getTime() - n * 864e5)), p = $("aPeriod").value;
   return p === "today" ? [iso(t), iso(t)] : p === "7d" ? [back(6), iso(t)] : p === "30d" ? [back(29), iso(t)] : p === "month" ? [iso(t).slice(0, 8) + "01", iso(t)] : p === "year" ? [iso(t).slice(0, 4) + "-01-01", iso(t)] : p === "custom" ? [$("aFrom").value, $("aTo").value] : ["", ""]; };
 $("aPeriod").onchange = () => { const p = $("aPeriod").value; $("aCustom").classList.toggle("hide", p !== "custom"); $("aGroup").value = p === "year" || p === "all" ? "month" : "day"; loadAnalytics(); };
-for (const id of ["aGroup", "aTest", "aFrom", "aTo"]) $(id).onchange = () => loadAnalytics();
+for (const id of ["aGroup", "aFrom", "aTo"]) $(id).onchange = () => loadAnalytics();
 const SVGNS = "http://www.w3.org/2000/svg", sv = (t, a) => { const e = document.createElementNS(SVGNS, t); for (const [k, v] of Object.entries(a || {})) e.setAttribute(k, v); return e; };
 const nice = (m) => { if (!(m > 0)) return 1; const p = 10 ** Math.floor(Math.log10(m)), f = m / p; return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 5 ? 5 : 10) * p; };
 const aLabel = (k, g) => g === "year" ? k : g === "month" ? new Date(k + "-01T00:00:00Z").toLocaleString("en-GB", { month: "short", year: "2-digit", timeZone: "UTC" }) : new Date(k + "T00:00:00Z").toLocaleString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
@@ -366,7 +365,7 @@ function chart(title, buckets, group, series, kind, fmt) {
 }
 async function loadAnalytics() {
   const [from, to] = aRange(); if ($("aPeriod").value === "custom" && !(from && to)) return say("aRange", "Pick both dates.");
-  const qs = new URLSearchParams({ group: $("aGroup").value, ...(from ? { from } : {}), ...(to ? { to } : {}), ...($("aTest").checked ? { test: "1" } : {}) });
+  const qs = new URLSearchParams({ group: $("aGroup").value, ...(from ? { from } : {}), ...(to ? { to } : {}) });
   const d = await get("/api/analytics?" + qs), t = d.totals, g = d.group; $("aRange").textContent = `${d.from} to ${d.to}`;
   const k = $("aKpis"); k.textContent = ""; const tile = (lab, val, sub) => { const e = el("div", "tile"); e.append(el("div", "lab", lab), el("div", "val", val)); if (sub) e.append(el("div", "sub", sub)); k.append(e); };
   tile("Total RFQs", aNum(t.rfqs)); tile("RFQs fulfilled", aNum(t.fulfilled), t.fulfilledPct === null ? "" : `${t.fulfilledPct}% of RFQs`); tile("Total revenue", aUsd(t.revenueUsd), `USD ${aNum(t.revenuePaidUsd)} paid`);
