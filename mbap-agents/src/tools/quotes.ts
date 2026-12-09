@@ -1,3 +1,5 @@
+import { getAirport } from "../data/airports.js";
+import { airportFromText } from "../core/extract.js";
 import { betaZodTool } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
 import { ctx, isExternal, NOT_FOR_CUSTOMERS } from "../core/context.js";
@@ -24,6 +26,7 @@ export const draftQuoteTool = betaZodTool({
     const o = originOf() ?? (actor() === "internal" ? ((i.customerEmail || i.customerPhone) ? { channel: "panel" as const, email: i.customerEmail, phone: i.customerPhone ? digits(i.customerPhone) : undefined } : null) : null);
     if (!o) return "REFUSED: no reply address for this request.";
     if (i.unit === "usgal" && i.litres) i = { ...i, litres: Math.round(i.litres * 3.785411784) };
+    if (i.airport && !getAirport(String(i.airport))) { const a = airportFromText(String(i.airport)); i = { ...i, airport: a.icao ?? (a.question ? undefined : i.airport), airportQuestion: a.question }; } // a place name, not a code: a city with two served airports is asked about, never guessed
     const r = Q.draftQuote(i, o); if (!r.ok) return `REFUSED: ${r.error}.`;
     const q = r.quote; void Q.notifyAfter(q);
     if (q.status === "declined") return isExternal() ? `Recorded as ${q.id}. m.b.a.p. sells Jet A-1 only: the customer is told by code that we cannot quote that product. Do not offer another product and state no price.` : JSON.stringify({ id: q.id, status: q.status, flags: q.flags });

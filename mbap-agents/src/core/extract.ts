@@ -166,6 +166,25 @@ export function resolveAirport(src: string): { icao?: string; trust?: Trust; que
   if (!pool.length) return { question: `We could not find the airport "${t}". Please give its ICAO or IATA code.` };
   return { question: `"${t}" matches more than one airport (${pool.slice(0, 4).map((a) => `${a.name} ${a.icao}`).join(", ")}). Which one?` };
 }
+/** The served airport a client's own words point to, or the question to ask them. Never a guess: a city with more than one served airport (Nairobi: Jomo Kenyatta or Wilson) is asked about unless the words name one. */
+export function airportFromText(text: string, given?: string): { icao?: string; question?: string } {
+  const f = (x: string) => x.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  const low = ` ${f(text).replace(/[^a-z0-9]+/g, " ")} `, has = (w: string) => !!w && low.includes(` ${f(w).replace(/[^a-z0-9]+/g, " ").trim()} `);
+  const list = getSettings().marketing.airports, label = (a: { icao: string; city?: string }) => { const ap = getAirport(a.icao); return `${ap?.name ?? a.icao} (${a.icao})`; };
+  const GENERIC = new Set(["airport", "international", "intl", "aerodrome", "airfield", "the", "and", "of", "air", "base", "field", "regional", "national", "domestic", "city"]);
+  const nameWords = (icao: string) => f(getAirport(icao)?.name ?? "").split(/[^a-z0-9]+/).filter((w) => w.length >= 3 && !GENERIC.has(w));
+  const codes = scanAirports(text);
+  if (codes.length === 1) return { icao: codes[0] };
+  if (codes.length > 1) return { question: `Your message names more than one airport (${codes.map((c) => label({ icao: c })).join(", ")}). Which one is the uplift at?` };
+  const cityHits = list.filter((a) => a.city && has(a.city)), named = list.filter((a) => nameWords(a.icao).some(has));
+  let cand = cityHits.filter((a) => !cityHits.some((b) => b !== a && f(b.city!).startsWith(f(a.city!) + " "))); // "Nairobi Wilson" written: Wilson, not both
+  for (const a of [...cand]) for (const b of list) if (b !== a && f(b.city ?? "").startsWith(f(a.city!) + " ") && !cand.includes(b)) cand.push(b); // "Nairobi" written: every served airport of Nairobi
+  for (const a of named) if (!cand.includes(a)) cand.push(a);
+  if (cand.length > 1) { const pick = cand.filter((a) => named.includes(a)); if (pick.length === 1) cand = pick; } // "Nairobi, Wilson": the name settles it
+  if (cand.length === 1) return { icao: cand[0].icao };
+  if (cand.length > 1) { const city = cand.map((a) => a.city ?? "").sort((x, y) => x.length - y.length)[0]; return { question: `${city ? `${city} has more than one airport we serve` : "Your message could mean more than one airport"}: ${cand.map(label).join(" or ")}. Which one is the uplift at?` }; }
+  return given ? { icao: given } : {};
+}
 /** Served airport codes written in the message (upper case ICAO or IATA). */
 export function scanAirports(text: string): string[] {
   const s = new Set<string>(); for (const m of text.matchAll(/(?<![A-Za-z])[A-Z]{3,4}(?![A-Za-z])/g)) { const a = getAirport(m[0]); if (a && served().includes(a.icao) && (m[0] === a.icao || m[0] === a.iata)) s.add(a.icao); } return [...s];

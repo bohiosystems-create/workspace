@@ -102,7 +102,7 @@ const evidenceLines = (q: Quote) => { const x = q.extraction; if (!x) return q.r
 export const getQuote = (id: string): Quote | undefined => st().quotes.find((q) => q.id === id);
 export const openQuotesFor = (c: { email?: string; phone?: string }): Quote[] => st().quotes.filter((q) => ["needs_info", "pending_owner", "sent"].includes(q.status) && ((c.email && q.contact.email?.toLowerCase() === c.email.toLowerCase()) || (c.phone && q.contact.phone && digits(q.contact.phone) === digits(c.phone))));
 
-export interface DraftInput { id?: string; airport?: string; litres?: number; product?: string; upliftDate?: string; aircraft?: string; company?: string; contactName?: string; requestSummary?: string; requestedPriceUsdPerL?: number; /** the client wants a full tank of this aircraft: litres come from the tank table when none were given */ fullTank?: boolean; /** the client asked for the quantity in kg or lb */ mass?: number; massUnit?: "kg" | "lb" }
+export interface DraftInput { id?: string; airport?: string; /** asked instead of the plain "which airport" when the client's words fit more than one served airport */ airportQuestion?: string; litres?: number; product?: string; upliftDate?: string; aircraft?: string; company?: string; contactName?: string; requestSummary?: string; requestedPriceUsdPerL?: number; /** the client wants a full tank of this aircraft: litres come from the tank table when none were given */ fullTank?: boolean; /** the client asked for the quantity in kg or lb */ mass?: number; massUnit?: "kg" | "lb" }
 export interface Origin { channel: Quote["channel"]; email?: string; phone?: string; mailbox?: string; subject?: string }
 
 /** Build or update a quotation draft. The price is the code's, never the agent's. */
@@ -140,7 +140,7 @@ export function draftQuote(i: DraftInput, o: Origin, now = new Date()): { ok: tr
     q.status = "declined"; q.missing = []; q.priceUsdPerL = q.totalUsd = q.validUntil = undefined; q.checks = undefined; q.review = undefined; q.updated = now.toISOString(); q.decided = { at: now.toISOString(), note: `product "${clean(q.product, 40)}" is not sold` };
     q.flags.push(`product requested is "${clean(q.product, 40)}": m.b.a.p. sells Jet A-1 only, the customer is told`); if (isNew) s.quotes.push(q); save(s); audit({ type: "quote_product_declined", id: q.id, product: q.product }); return { ok: true, quote: q };
   }
-  q.missing = [...(q.airport ? [] : ["the airport (name or ICAO/IATA code)"]), ...(q.litres ? [] : ["the quantity in litres"])];
+  q.missing = [...(q.airport ? [] : [i.airportQuestion ? clean(i.airportQuestion, 300)! : "the airport (name or ICAO/IATA code)"]), ...(q.litres ? [] : ["the quantity in litres"])];
   q.updated = now.toISOString(); q.channel = q.channel ?? o.channel;
   if (q.missing.length) { q.status = "needs_info"; q.priceUsdPerL = q.totalUsd = q.validUntil = undefined; }
   else {

@@ -7,10 +7,9 @@ import { ownerMailbox } from "./outreach.js";
 import * as Q from "./quoting.js";
 import * as L from "./logistics.js";
 import { messagesSince, inboundSince, refFor, setRef, relayToClient } from "./instinctRelay.js";
-import { extractRequest, compareWithRequest, scanAirports, scanQuantities, resolveDate } from "./extract.js";
+import { extractRequest, compareWithRequest, airportFromText, scanQuantities, resolveDate } from "./extract.js";
 import { holdAccept, pendingAccept, noteApiEvent } from "./instinctGuard.js";
 import { clientMessage } from "./instinctSend.js";
-import { getSettings } from "./settings.js";
 
 /**
  * The API Instinct uses when it is the sales agent: plain HTTPS and JSON, one bearer key, polling.
@@ -33,10 +32,10 @@ export const messagesApi = (since?: string) => { const m = messagesSince(since);
 type R = { status: number; body: unknown };
 const bad = (error: string): R => ({ status: 400, body: { error } }), str = (v: unknown, n = 200) => (typeof v === "string" && v.trim() ? v.trim().slice(0, n) : undefined);
 /** Fields Instinct left out, read from the client's own words: only when the text gives exactly one clear answer. */
-export function fillFromText(text: string | undefined, f: { airport?: string; litres?: number; upliftDate?: string }, now = new Date()) {
+export function fillFromText(text: string | undefined, f: { airport?: string; litres?: number; upliftDate?: string }, now = new Date()): { airport?: string; litres?: number; upliftDate?: string; airportQuestion?: string } {
   if (!text) return f; const out = { ...f };
-  if (!out.airport) { const a = scanAirports(text); if (a.length === 1) out.airport = a[0]; }
-  if (!out.airport) { const low = text.toLowerCase(), hit = getSettings().marketing.airports.filter((x) => x.city && new RegExp(`\\b${x.city.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`).test(low)); const all = getSettings().marketing.airports; if (hit.length === 1 && !all.some((x) => x.icao !== hit[0].icao && (x.city ?? "").toLowerCase().includes(hit[0].city!.toLowerCase()) && !low.includes((x.city ?? "").toLowerCase()))) out.airport = hit[0].icao; } // a served city named once ("Johannesburg"); "Nairobi" fits two airports, so nothing is guessed
+  { const a = airportFromText(text, out.airport); // the client's words decide: Instinct's pick is kept only when the words do not leave it open
+    if (a.question) { out.airport = undefined; (out as any).airportQuestion = a.question; } else if (!out.airport && a.icao) out.airport = a.icao; }
   if (out.litres === undefined) { const l = [...new Set(scanQuantities(text).filter((x) => x.litres && x.trust === "proven").map((x) => x.litres!))]; if (l.length === 1) out.litres = l[0]; }
   if (!out.upliftDate) { const d = [...new Set(text.split(/\n/).map((x) => /^\s*(?:uplift\s*)?date\s*[:\-]\s*(.+)$/i.exec(x)?.[1]).filter(Boolean).map((x) => resolveDate(x!, now)).filter((r) => r?.iso && r.trust === "proven").map((r) => r!.iso!))]; if (d.length === 1) out.upliftDate = d[0]; }
   if (!out.upliftDate) { const M = "jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?"; const re = new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)?\\s+(?:of\\s+)?(${M})\\b(?:\\s+(\\d{4}))?|\\b(${M})\\s+(\\d{1,2})(?:st|nd|rd|th)?\\b(?:,?\\s+(\\d{4}))?`, "gi");
@@ -71,7 +70,7 @@ async function handleEventInner(b: any, now: Date): Promise<R> {
     const ref = str(b.externalRef, 80); if (ref) { const q0 = refFor(ref) && Q.getQuote(refFor(ref)!); if (q0) { noteApiEvent(`request_quote ${ref} repeated: same ${q0.id}, no new quote`, now); return { status: 200, body: { quoteId: q0.id, status: view(q0, now).status, duplicate: true } }; } }
     const email = str(b.contact?.email, 120)?.toLowerCase(), phone = str(b.contact?.phone, 30)?.replace(/[^\d]/g, ""), n = qty(b); if (n === "bad") return bad("litres or usGallons must be a positive number");
     if (!email && !phone) return bad("contact.email or contact.phone is required: it is where the answer goes"); if (email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return bad("contact.email is not an email address");
-    const text = str(b.requestText, 1500), ff = fillFromText(text, { airport: str(b.airport, 40), litres: n, upliftDate: str(b.upliftDate, 40) }, now), r = Q.draftQuote({ airport: ff.airport, litres: ff.litres, product: str(b.product, 40), upliftDate: ff.upliftDate, aircraft: str(b.aircraft, 60), company: str(b.contact?.company, 100), contactName: str(b.contact?.name, 80), requestSummary: text?.slice(0, 400), requestedPriceUsdPerL: Number(b.requestedPriceUsdPerL) > 0 ? Number(b.requestedPriceUsdPerL) : undefined }, { channel: "instinct", email, phone }, now);
+    const text = str(b.requestText, 1500), ff = fillFromText(text, { airport: str(b.airport, 40), litres: n, upliftDate: str(b.upliftDate, 40) }, now), r = Q.draftQuote({ airport: ff.airport, airportQuestion: ff.airportQuestion, litres: ff.litres, product: str(b.product, 40), upliftDate: ff.upliftDate, aircraft: str(b.aircraft, 60), company: str(b.contact?.company, 100), contactName: str(b.contact?.name, 80), requestSummary: text?.slice(0, 400), requestedPriceUsdPerL: Number(b.requestedPriceUsdPerL) > 0 ? Number(b.requestedPriceUsdPerL) : undefined }, { channel: "instinct", email, phone }, now);
     if (!r.ok) return bad(r.error); if (ref) setRef(ref, r.quote.id); // saved at once, so a retry while the readers work finds this quote
     const how = await withCostRef(r.quote.id, async () => { if (text) { Q.attachRequest(r.quote.id, text, now); await checkClientWords(r.quote.id, text, now); } return Q.notifyAfter(r.quote, now); }); const q = Q.getQuote(r.quote.id)!; noteApiEvent(`request_quote -> ${q.id}: ${q.airport ?? "?"}, ${q.litres?.toLocaleString("en-US") ?? "?"} L, for ${q.contact.email ?? q.contact.phone} (${view(q, now).status})`, now); return { status: 200, body: { quoteId: q.id, status: view(q, now).status, missing: q.missing, note: how } };
   }

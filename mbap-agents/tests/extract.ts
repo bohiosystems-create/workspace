@@ -13,7 +13,7 @@ const { runCtx } = await import("../src/core/context.js");
 const { getSettings } = await import("../src/core/settings.js");
 const { agents } = await import("../src/agents/index.js");
 const { reviewAgent } = await import("../src/core/quoteJobs.js");
-getSettings().marketing.airports = [{ icao: "HKJK", city: "Nairobi" }, { icao: "FAOR", city: "Johannesburg" }, { icao: "OMDB", city: "Dubai" }];
+getSettings().marketing.airports = [{ icao: "HKJK", city: "Nairobi" }, { icao: "HKNW", city: "Nairobi Wilson" }, { icao: "FAOR", city: "Johannesburg" }, { icao: "OMDB", city: "Dubai" }];
 const NOW = new Date("2026-12-15T10:00:00Z");
 
 // ---------------------------------------------------------------- money: integer arithmetic, never binary floats
@@ -128,7 +128,10 @@ assert.deepEqual(reviewAgent().tools.map((t: any) => t.name).sort(), ["quote_con
     assert.deepEqual(IA.fillFromText(t, { airport: "HKJK", litres: 500 }, new Date("2026-12-09T12:00:00Z")), { airport: "HKJK", litres: 500, upliftDate: "2026-12-20" }, "fields Instinct sent are kept");
     assert.equal(IA.fillFromText("5,000 litres or 8,000 litres at HKJK", {}).litres, undefined, "two quantities: nothing guessed");
     assert.deepEqual(IA.fillFromText("TEST hello, we need about 8000 ltrs jet fuel in Johannesburg OR Tambo on the 21st of December for a G650", {}, new Date("2026-12-09T12:00:00Z")), { airport: "FAOR", litres: 8000, upliftDate: "2026-12-21" }, "natural language");
-    assert.equal(IA.fillFromText("fuel in Nairobi, 8000 litres", {}).airport, "HKJK", "a city name: its main airport (the owner sees every quote)"); }
+    { const n = IA.fillFromText("fuel in Nairobi, 8000 litres", {}); assert.equal(n.airport, undefined, "Nairobi has two served airports: never guessed"); assert.match(n.airportQuestion!, /Nairobi has more than one airport we serve: Jomo Kenyatta International Airport \(HKJK\) or Wilson Airport \(HKNW\)\. Which one/); }
+    assert.equal(IA.fillFromText("fuel in Nairobi, 8000 litres", { airport: "HKJK" }).airport, undefined, "Instinct's pick is dropped when the client's words leave it open");
+    for (const [t, want] of [["fuel at Nairobi Wilson please", "HKNW"], ["Nairobi, Wilson airport", "HKNW"], ["Nairobi JKIA, Jomo Kenyatta", "HKJK"], ["need fuel at NBO", "HKJK"], ["8000 L at Johannesburg", "FAOR"]]) assert.equal(IA.fillFromText(t, {}).airport, want, t);
+    { const q = await IA.handleEvent({ type: "request_quote", contact: { email: "nbo@air.example" }, airport: "HKJK", litres: 8000, requestText: "TEST 8000 litres in Nairobi on 21 December" }, NOW) as any; const got = (await import("../src/core/quoting.js")).getQuote(q.body.quoteId)!; assert.deepEqual([got.status, got.airport], ["needs_info", undefined]); assert.match(got.missing[0], /Jomo Kenyatta[\s\S]*Wilson/, "the client is asked which Nairobi airport"); } }
   const ok = await IA.handleEvent({ type: "request_quote", contact: { email: "a@air.example" }, airport: "HKJK", litres: 45000, requestText: "Please quote 45,000 litres at HKJK" }, NOW) as any;
   const q1 = Q.getQuote(ok.body.quoteId)!; assert.deepEqual([q1.extraction!.values.litres, q1.extraction!.mismatch, Q.extractionBlocker(q1)], [45000, [], null], "fields match the words: nothing blocks auto-send here");
   assert.match(Q.ownerSummary(q1, NOW), /litres: 45,000 \[proven by code\] from "45,000 litres"/, "the owner sees the evidence");
