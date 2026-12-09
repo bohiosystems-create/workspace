@@ -16,3 +16,4 @@
 14. AI costs, cost per request: rename "Quote only" to "Quote" and "Quote + fulfil" to "Fulfil". Quote = only the cost of producing and sending that specific quote. Fulfil = the cost of every task after the quote is done. Add a "Total" column = Quote + Fulfil.
 15. Logistics job: fill the confirmed slot and the litres delivered automatically, from the refueller's confirmation and the fuel delivery ticket (email/WhatsApp). The owner only checks them; manual entry stays as a fallback.
 16. Every served airport needs a refueller on file (People at the airfields) before launch, or jobs there cannot be arranged.
+17. Cost per request: owner-desk work about one quote (e.g. "payment received for Q-0006") is counted on that quote (fulfil stage), not spread as shared cost.
