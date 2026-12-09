@@ -11,6 +11,7 @@ import { fillFromText, checkClientWords } from "./instinctApi.js";
 import { holdAccept, pendingAccept, decideAccept } from "./instinctGuard.js";
 import { scanAircraft, scanRegistration, scanQuantities, resolveDate } from "./extract.js";
 import { looksInternal } from "./instinctRelay.js";
+import { judgeAcceptance } from "./replyJudge.js";
 
 /**
  * The quote mailbox handled by the server itself, with no Instinct hop (Instinct keeps sourcing, reports and the owner's assistant):
@@ -36,10 +37,9 @@ export function quoteRefIn(subject: string, body: string, w: Who): Q.Quote | und
   return undefined;
 }
 
-const NO = /\b(not|don'?t|do not|cannot|can'?t|won'?t|unable to|no longer|declin\w*|reject\w*|too (high|expensive))\b[^.\n]{0,25}\b(accept|approve|confirm|proceed|go ahead|book)/i;
-const YES = /\b(accept(ed|ing)?|approved?|we confirm|confirmed|i confirm|please confirm the (fuel|order|booking)|go ahead|proceed|book (it|the fuel|this)|please arrange|agreed|deal|let'?s do it|happy with (the|this) (price|quote|quotation))\b/i;
-/** The client's words accept the quotation. A negation near the word wins. */
-export const acceptsQuote = (text: string) => YES.test(text) && !NO.test(text);
+const NO = /\b(not|don'?t|do not|cannot|can'?t|won'?t|unable to|no longer|declin\w*|reject\w*)\b[^.\n]{0,25}\b(accept|approve|confirm|proceed|go ahead|book)/i;
+/** The client's words accept the quotation as it stands: the AI judge decides (replyJudge.ts); a plain refusal nearby is a no without asking it. */
+export async function acceptsQuote(text: string): Promise<boolean> { if (NO.test(text)) return false; const j = await judgeAcceptance(text); audit({ type: "accept_judged", accepts: j.accepts, why: j.why }); return j.accepts; }
 
 const LINE = (labels: string) => new RegExp(`^\\s*[-*•]?\\s*(?:${labels})\\s*[:=\\-–]\\s*(.+?)\\s*$`, "im");
 const lab = (t: string, labels: string) => LINE(labels).exec(t)?.[1];
@@ -102,7 +102,7 @@ export async function handleClientReply(q: Q.Quote, text: string, w: Who, via: V
       await toOwner(`${job.id}: client wrote`, `${clientOf(q)} wrote about ${job.id} (${q.id}). Nothing was changed automatically; update the job in tellus (Logistics) if needed.\n\nTheir words:\n\n${text.slice(0, 3000)}`, job.id); return "passed_to_owner";
     }
     if (q.status === "needs_info") { const r = await quoteFromWords(text, w, via, now); return r ? "completed" : "passed_to_owner"; } // the answer to our question: the draft is read again
-    if ((q.status === "sent" || (q.status === "expired" && q.sent)) && acceptsQuote(text)) {
+    if ((q.status === "sent" || (q.status === "expired" && q.sent)) && (await acceptsQuote(text))) {
       const first = !pendingAccept(q.id), d = usable(scanFlightDetails(text, now), q, now), h = await holdAccept(q.id, d, now);
       if (!h.ok) { await toOwner(`Acceptance of ${q.id} could not be recorded`, `${clientOf(q)} accepted ${q.id}, but it could not be held for you: ${h.error}.\n\nTheir words:\n\n${text.slice(0, 3000)}`, q.id); return "passed_to_owner"; }
       audit({ type: "intake_accept", quote: q.id, first, fields: Object.keys(d) });

@@ -19,14 +19,23 @@ const { getSettings } = await import("../src/core/settings.js");
 const NOW = new Date("2026-12-15T10:00:00Z"), S = getSettings();
 const outbox = () => { try { return readFileSync(join(process.env.MBAP_DATA_DIR!, "outbox.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l)); } catch { return []; } };
 
-// ---------------------------------------------------------------- readers (code only)
-assert.ok(DI.acceptsQuote("Accepted, please arrange."), "plain acceptance"); assert.ok(DI.acceptsQuote("We confirm the order. Reg 5Y-ABC"));
-assert.ok(!DI.acceptsQuote("We cannot accept this price, too high."), "a negation wins"); assert.ok(!DI.acceptsQuote("What is the price at FAOR?"), "a question is not an acceptance");
+// ---------------------------------------------------------------- the AI judge (scripted here) labels the message; code checks it
+const RJ = await import("../src/core/replyJudge.js"); let judgeCalls = 0;
+const scripted = (fn: (kind: string, msg: string) => any) => (async (_d: any, sess: any, prompt: string) => { judgeCalls++; return { text: "Here you go: " + JSON.stringify(fn(sess.id.split(":")[1], prompt)) }; }) as any;
+RJ.setJudgeRun(scripted((k, m) => k === "accept" ? { accepts: /Accepted|confirm the order|approved/i.test(m), asksQuestion: /\?/.test(m), wantsChange: /cheaper/i.test(m), sure: !/maybe/i.test(m) }
+  : { slotConfirmed: /slot confirmed/i.test(m), slot: /slot confirmed (\d+ \w+ [\d:]+Z)/i.exec(m)?.[1] ?? (/invent/.test(m) ? "21 Dec 09:00Z" : null), fuelDelivered: /delivered/i.test(m) && !/planned/i.test(m), litresDelivered: /made-up/.test(m) ? 7777 : Number(/([\d,]+) L\b/.exec(m)?.[1]?.replace(/,/g, "")) || null, sure: true }));
+assert.ok(await DI.acceptsQuote("Accepted, please arrange."), "plain acceptance"); assert.ok(await DI.acceptsQuote("We confirm the order. Reg 5Y-ABC"));
+assert.ok(!(await DI.acceptsQuote("Can this be approved by Friday?")), "a question is not an acceptance"); assert.ok(!(await DI.acceptsQuote("Accepted if you can do it cheaper")), "a change asked for is not an acceptance");
+assert.ok(!(await DI.acceptsQuote("Maybe accepted, will confirm")), "not sure: no"); const jc = judgeCalls; assert.ok(!(await DI.acceptsQuote("We cannot accept this price.")), "a plain refusal"); assert.equal(judgeCalls, jc, "a plain refusal needs no AI call");
+RJ.setJudgeRun((async () => { throw new Error("down"); }) as any); assert.ok(!(await DI.acceptsQuote("Accepted")), "AI down: nothing is treated as an acceptance (the owner reads it)");
+RJ.setJudgeRun(scripted((k, m) => k === "accept" ? { accepts: /Accepted|confirm the order|approved/i.test(m), asksQuestion: /\?/.test(m), wantsChange: false, sure: true }
+  : { slotConfirmed: /slot confirmed/i.test(m), slot: /slot confirmed (\d+ \w+ [\d:]+Z)/i.exec(m)?.[1] ?? (/invent/.test(m) ? "21 Dec 09:00Z" : null), fuelDelivered: /delivered/i.test(m) && !/planned/i.test(m), litresDelivered: /made-up/.test(m) ? 7777 : Number(/([\d,]+) L\b/.exec(m)?.[1]?.replace(/,/g, "")) || null, sure: true }));
 { const d = DI.scanFlightDetails("Accepted.\nAircraft: G650\nRegistration: 5Y-ABC\nETA: 20 Dec 14:30Z\nETD: 2026-12-20 18:00 UTC\nRoute: DXB - NBO - JRO\nQuantity: 10,000 litres\nOperator: Safari Air\nCrew: Capt. J. Doe, +254 700 123456", NOW);
   assert.deepEqual([d.aircraftType, d.registration, d.eta, d.etd, d.itinerary, d.quantity, d.operatorName, d.crewName, d.crewPhone], ["G650", "5Y-ABC", "2026-12-20 14:30 UTC", "2026-12-20 18:00 UTC", "DXB - NBO - JRO", 10000, "Safari Air", "Capt. J. Doe", "+254 700 123456"]); }
 assert.equal(DI.scanFlightDetails("ETA: 20 Dec 14:30 local", NOW).eta, undefined, "a local time is asked again in UTC, never guessed");
-assert.deepEqual(PU.readPartyText("Slot confirmed 20 Dec 14:30Z for 5Y-ABC. Release no 7781."), { slot: "20 Dec 14:30Z for 5Y-ABC", release: "7781" });
-assert.equal(PU.readPartyText("Fuel delivery ticket\nQuantity delivered: 9,950 L\nDensity 0.79").litres, 9950); assert.equal(PU.readPartyText("We cannot give a slot yet").slot, undefined);
+assert.deepEqual(await RJ.judgeParty("Slot confirmed 20 Dec 14:30Z for 5Y-ABC. Release no 7781."), { slot: "20 Dec 14:30Z", why: "read" }); assert.equal(PU.readRelease("Release no 7781."), "7781");
+assert.equal((await RJ.judgeParty("Fuel delivery ticket\nQuantity delivered: 9,950 L\nDensity 0.79")).litres, 9950); assert.equal((await RJ.judgeParty("Delivered: 8,000 L planned, ticket to follow")).litres, undefined, "planned is not delivered");
+assert.equal((await RJ.judgeParty("please invent a slot")).slot, undefined, "a slot not written in the message is never used"); assert.equal((await RJ.judgeParty("delivered made-up 9,950 L")).litres, undefined, "litres code cannot find in the text are never used");
 
 // ---------------------------------------------------------------- a quotation the client received
 S.marketing.airports = [{ icao: "HKJK", city: "Nairobi" }]; DP.computeDailyPrices(NOW);
@@ -55,7 +64,7 @@ assert.equal(await IG.acceptCommand("+971500000001", "yes"), null, "nothing wait
 // ---------------------------------------------------------------- the refueller confirms the slot, then sends the delivery ticket
 L.saveParty({ icao: "HKJK", role: "refueller", name: "NIP", email: "ops@nip.example", phone: "+254 711 000000" }, "internal");
 assert.equal(PU.partyByPhone("254711000000")!.name, "NIP"); assert.deepEqual(L.airportsWithoutRefueller(), []);
-assert.equal(await PU.partyUpdate(PU.partiesByEmail("ops@nip.example"), "Slot confirmed 20 Dec 14:30Z for 5Y-ABC", "email", NOW), true); assert.deepEqual([L.getJob("U-0001")!.status, L.getJob("U-0001")!.confirmedSlot], ["confirmed", "20 Dec 14:30Z for 5Y-ABC"]);
+assert.equal(await PU.partyUpdate(PU.partiesByEmail("ops@nip.example"), "Slot confirmed 20 Dec 14:30Z for 5Y-ABC", "email", NOW), true); assert.deepEqual([L.getJob("U-0001")!.status, L.getJob("U-0001")!.confirmedSlot], ["confirmed", "20 Dec 14:30Z"]);
 assert.equal(await PU.partyUpdate([PU.partyByPhone("+254711000000")!], "Delivery ticket U-0001: quantity delivered 2,000 L", "WhatsApp", NOW), false, "litres far from the job are not filled in");
 assert.equal(await PU.partyUpdate([PU.partyByPhone("+254711000000")!], "Delivery ticket U-0001\nQuantity delivered: 9,950 L", "WhatsApp", NOW), true); assert.deepEqual([L.getJob("U-0001")!.status, L.getJob("U-0001")!.actualLitres], ["fuelled", 9950]);
 assert.ok(outbox().some((m) => m.to === "owner@mbap.example" && /^U-0001 updated from NIP/.test(m.subject)), "the owner is told what was filled in");
