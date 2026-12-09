@@ -80,7 +80,7 @@ export async function holdAccept(quoteId: string, details: Omit<L.SaleInput, "qu
   audit({ type: "instinct_accept_held", quote: quoteId, update: !!prev });
   if (!prev) {
     const d = s[quoteId].details, f = Object.entries(d).map(([k, v]) => `  ${k}: ${v}`).join("\n") || "  (no flight details yet)";
-    await tellOwner(`Confirm acceptance: ${q.id} ${q.airport ?? ""}`, `Instinct reports that ${q.contact.company ?? q.contact.name ?? q.contact.email ?? q.contact.phone} accepted ${q.id}: ${q.litres?.toLocaleString("en-US") ?? "?"} L at ${q.airport ?? "?"}, USD ${q.priceUsdPerL ?? "?"}/L.\n\nNothing has been recorded yet: no sale, no booking, no fuel arrangements. Check with the client if anything looks unusual.\n\nDetails Instinct sent:\n${f}\n\nTo confirm, reply to this email with: confirm ${s[quoteId].code}\nTo refuse: refuse ${s[quoteId].code}\nOr in tellus, tell the owner desk "confirm acceptance ${q.id}" or "refuse acceptance ${q.id}".`, `accept:${q.id}`).catch(() => undefined);
+    await tellOwner(`Confirm acceptance: ${q.id} ${q.airport ?? ""}`, `${q.contact.company ?? q.contact.name ?? q.contact.email ?? q.contact.phone} accepted ${q.id}: ${q.litres?.toLocaleString("en-US") ?? "?"} L at ${q.airport ?? "?"}, USD ${q.priceUsdPerL ?? "?"}/L.\n\nNothing has been recorded yet: no sale, no booking, no fuel arrangements. Check with the client if anything looks unusual.\n\nFlight details so far:\n${f}\n\nTo confirm: reply YES on WhatsApp (or "YES ${q.id}"), or tick it in tellus (Logistics, Waiting for you), or reply to this email with: confirm ${s[quoteId].code}\nTo refuse: NO on WhatsApp, the cross in tellus, or refuse ${s[quoteId].code} by email.`, `accept:${q.id}`).catch(() => undefined);
   }
   return { ok: true, held: true };
 }
@@ -102,8 +102,17 @@ export async function acceptEmail(subject: string, body: string, now = new Date(
   if ((m[2] ?? "").toUpperCase() !== p.code) return `${id}: not changed. Reply with "confirm" or "refuse" and the code from the "Confirm acceptance" email, or use tellus.`;
   return decideAccept(id, /^confirm$/i.test(m[1]), now);
 }
-/** "confirm acceptance Q-0003" / "refuse acceptance Q-0003" from an owner WhatsApp number. */
+/**
+ * From an owner WhatsApp number: "confirm acceptance Q-0003" / "refuse acceptance Q-0003", or one tap: "YES" / "NO" (with "YES Q-0003" when more than one is waiting).
+ * A bare YES with several acceptances waiting changes nothing and lists them.
+ */
 export async function acceptCommand(from: string, text: string): Promise<string | null> {
-  const m = /^\s*(confirm|refuse)\s+(?:acceptance\s+)?(Q-\d{4})\b/i.exec(text); if (!m || !isOwnerNumber(from) || !pendingAccept(m[2].toUpperCase())) return null;
-  return decideAccept(m[2].toUpperCase(), /^confirm$/i.test(m[1]));
+  if (!isOwnerNumber(from)) return null;
+  const m = /^\s*(confirm|refuse)\s+(?:acceptance\s+)?(Q-\d{4,})\b/i.exec(text); if (m) return pendingAccept(m[2].toUpperCase()) ? decideAccept(m[2].toUpperCase(), /^confirm$/i.test(m[1])) : null;
+  const y = /^\s*(yes|y|ok|no|n)\b[\s,.!]*(Q-\d{4,})?[\s.!]*$/i.exec(text); if (!y) return null;
+  const waiting = pendingAccepts(), yes = /^(yes|y|ok)$/i.test(y[1]);
+  if (y[2]) return pendingAccept(y[2].toUpperCase()) ? decideAccept(y[2].toUpperCase(), yes) : null;
+  if (waiting.length === 1) return decideAccept(waiting[0].quoteId, yes);
+  if (waiting.length > 1) return `${waiting.length} acceptances are waiting (${waiting.map((p) => p.quoteId).join(", ")}): reply "${yes ? "YES" : "NO"} Q-...." with the one you mean.`;
+  return null; // nothing waiting: a plain "yes" is for the owner desk
 }

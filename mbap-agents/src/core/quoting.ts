@@ -324,6 +324,8 @@ async function deliver(q: Quote, subject: string, body: string, attachments?: { 
   if (!q.contact.email) throw new Error("no email address");
   const from = q.mailbox ?? mailboxOf("sdr-ae"); await sendMail({ to: q.contact.email, subject, body, kind: "care", ref: q.id, ...(attachments?.length ? { attachments } : {}), ...(from ? { from } : {}), gate: { audience: "client", quoteId: q.id } }); return "email";
 }
+/** A message to the client about a quote, on the channel the request came in on (from the quote mailbox for email). */
+export async function messageClient(id: string, subject: string, body: string): Promise<string> { const q = getQuote(id); if (!q) throw new Error("unknown quote"); return deliver(q, subject, body); }
 /** The reason a quote cannot go out, or null. Applies to the owner too. */
 export function blocker(q: Quote, now = new Date()): string | null {
   if (q.status !== "pending_owner") return `${q.id} is ${q.status}`;

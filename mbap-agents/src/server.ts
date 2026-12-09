@@ -19,6 +19,7 @@ import { lines } from "./core/lines.js";
 import { mailboxOf } from "./core/mailboxes.js";
 import { parseInbound, verifyHandshake, verifySignature, waConfigured } from "./core/whatsapp.js";
 import * as QT from "./core/quoting.js";
+import { isTestQuote } from "./core/supplierGuard.js";
 import { computeDailyPrices, currentSheet, overrideRow, raiseFlags } from "./core/dailyPrice.js";
 import { awaitingPrices, pendingPrices, decidePrice, pendingMessages, resolveMessage as resolveSupplierMessage, getSupplier, saveSupplier, setSupplierStatus } from "./core/procurement.js";
 import { pendingOffers, sourcingView, decideOutreach, sourcingForInstinct, sendEnquiry, keepOrClose } from "./core/sourcing.js";
@@ -172,6 +173,7 @@ createServer(async (req, res) => {
     if (req.method === "GET" && path === "/api/state") {
       return json(res, 200, { ownerEmail: s.ownerEmail, timezone: s.timezone, voice: voiceEnabled(),
         whatsappLines: Object.values(lines()).length, integrations: { llm: { provider: provider(), configured: llmConfigured() }, microsoft365: graphConfigured(), whatsapp: waConfigured(), elevenlabs: voiceEnabled(), instinct: apiEnabled() },
+        setup: ((m) => (m.length ? [`No refueller on file for ${m.join(", ")}: add one in Logistics (+) before launch, or nobody can be asked to fuel there.`] : []))(LG.airportsWithoutRefueller()),
         agents: agents.map((a) => ({ id: a.id, name: a.name, audience: "internal", model: a.model, tools: a.tools.length, mailbox: mailboxOf(a.id) ?? null, ...s.agents[a.id] })) });
     }
     if (req.method === "POST" && path === "/api/settings") {
@@ -192,10 +194,10 @@ createServer(async (req, res) => {
     if (req.method === "GET" && path === "/api/drafts") return json(res, 200, listDrafts());
     const dr = /^\/api\/drafts\/(DR-[a-f0-9]+)\/(approve|reject)$/.exec(path);
     if (req.method === "POST" && dr) { try { return json(res, 200, { result: await resolveDraft(dr[1], dr[2] === "approve") }); } catch (e) { return json(res, 409, { error: String((e as Error).message) }); } }
-    if (req.method === "GET" && path === "/api/quotes") return json(res, 200, { ...QT.quotesOverview(), sheet: currentSheet(), pricing: s.pricing, awaitingSuppliers: awaitingPrices() });
+    if (req.method === "GET" && path === "/api/quotes") { const sh = currentSheet(); return json(res, 200, { ...QT.quotesOverview(), sheet: sh && { ...sh, rows: sh.rows.map((r) => { const ap = getAirport(r.icao); return { ...r, iata: ap?.iata ?? null, airportName: ap?.name ?? null }; }) }, pricing: s.pricing, awaitingSuppliers: awaitingPrices() }); }
     if (req.method === "POST" && path === "/api/quotes/settings") {
       const b = JSON.parse((await readBody(req, 100_000)).toString() || "{}") as Record<string, any>, c = s.quotes;
-      for (const k of ["enabled", "autoSend", "autoSendKnownOnly", "ackInstantly"] as const) if (typeof b[k] === "boolean") c[k] = b[k];
+      for (const k of ["enabled", "autoSend", "autoSendKnownOnly", "ackInstantly", "autoConfirmAccept"] as const) if (typeof b[k] === "boolean") c[k] = b[k];
       for (const [k, lo, hi] of [["maxAutoLitres", 1, 5e6], ["validityDays", 1, 30], ["slaMinutes", 5, 480], ["nudgeMinutes", 1, 120]] as const) { if (b[k] === undefined) continue; const v = Number(b[k]); if (!Number.isFinite(v) || v < lo || v > hi) return json(res, 400, { error: `${k} must be between ${lo} and ${hi}` }); c[k] = v; }
       if (b.template && typeof b.template === "object") for (const k of Object.keys(c.template) as (keyof typeof c.template)[]) if (typeof b.template[k] === "string") c.template[k] = b.template[k].slice(0, 600);
       if (Array.isArray(b.airports)) { const out = []; for (const a of b.airports) { const ap = getAirport(String(a?.icao ?? "")); if (!ap) return json(res, 400, { error: `unknown airport ${a?.icao}` }); out.push({ icao: ap.icao, minLitres: a.minLitres ? Number(a.minLitres) : undefined, leadHours: a.leadHours ? Number(a.leadHours) : undefined, note: a.note ? String(a.note).slice(0, 200) : undefined }); } c.airports = out; }
@@ -203,7 +205,7 @@ createServer(async (req, res) => {
     }
     if (req.method === "POST" && path === "/api/quotes/client-price") { const b = JSON.parse((await readBody(req, 5_000)).toString() || "{}") as Record<string, any>, r = await QT.setClientPrice(String(b.id ?? ""), Number(b.usdPerL)); return r.startsWith("REFUSED") || r === "unknown quote" ? json(res, 400, { error: r }) : json(res, 200, { result: r }); }
     if (req.method === "GET" && path === "/api/reports") { const id = url.searchParams.get("id"); if (id) { const r = getReport(id); return r ? json(res, 200, r) : json(res, 404, { error: "unknown report" }); } return json(res, 200, { reports: listReports() }); }
-    if (req.method === "GET" && path === "/api/instinct/accepts") return json(res, 200, { accepts: pendingAccepts() });
+    if (req.method === "GET" && path === "/api/instinct/accepts") return json(res, 200, { accepts: pendingAccepts().map((p) => { const q = QT.getQuote(p.quoteId); return { ...p, code: undefined, client: q ? q.contact.company ?? q.contact.name ?? q.contact.email ?? q.contact.phone : undefined, airport: q?.airport, litres: q?.litres, priceUsdPerL: q?.priceUsdPerL, validUntil: q?.validUntil, test: q ? isTestQuote(q) : false }; }) });
     if (req.method === "POST" && path === "/api/instinct/accept") { const b = JSON.parse((await readBody(req, 5_000)).toString() || "{}") as Record<string, any>; if (b.decision !== "confirm" && b.decision !== "refuse") return json(res, 400, { error: "decision must be confirm or refuse" }); const r = await decideAccept(String(b.quoteId ?? "").toUpperCase(), b.decision === "confirm"); return /no acceptance is waiting|not recorded/.test(r) ? json(res, 400, { error: r }) : json(res, 200, { result: r }); }
     if (req.method === "POST" && path === "/api/quotes/decision") {
       const b = JSON.parse((await readBody(req, 20_000)).toString() || "{}") as Record<string, any>, id = String(b.id ?? "");

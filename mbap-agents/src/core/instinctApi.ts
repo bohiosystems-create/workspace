@@ -6,7 +6,7 @@ import { scrubOutbound } from "./supplierSecrecy.js";
 import { ownerMailbox } from "./outreach.js";
 import * as Q from "./quoting.js";
 import * as L from "./logistics.js";
-import { messagesSince, inboundSince, refFor, setRef, relayToClient } from "./instinctRelay.js";
+import { messagesSince, inboundSince, refFor, setRef } from "./instinctRelay.js";
 import { extractRequest, compareWithRequest, airportFromText, scanQuantities, resolveDate, scanAircraft, scanRegistration } from "./extract.js";
 import { holdAccept, pendingAccept, noteApiEvent } from "./instinctGuard.js";
 import { clientMessage } from "./instinctSend.js";
@@ -60,7 +60,7 @@ export async function checkClientWords(id: string, text: string, now = new Date(
   try {
     const x = await extractRequest(text, { now, pastOrders }), c = compareWithRequest({ litres: q.litres, airport: q.airport, upliftDate: q.upliftDate, asked: q.asked }, x, now);
     Q.attachExtraction(id, x, c.questions, c.warnings); const ask = [...c.questions, ...x.questions], q1 = Q.getQuote(id)!;
-    if (ask.length && q1.status === "pending_owner") await relayToClient({ kind: "info", quoteId: id, to: { name: q.contact.name, company: q.contact.company, email: q.contact.email, phone: q.contact.phone }, subject: `Your fuel request (${id}): please confirm`, body: `Thank you for your request. Before we quote, please confirm:\n${ask.map((a) => `- ${a}`).join("\n")}` }, now);
+    if (ask.length && q1.status === "pending_owner") await Q.messageClient(id, `Re: ${q1.threadSubject?.replace(/^re:\s*/i, "") ?? "Your fuel request"} (${id}): please confirm`, `Thank you for your request. Before we quote, please confirm:\n${ask.map((a) => `- ${a}`).join("\n")}`);
   } catch (e) { audit({ type: "extraction_failed", id, error: String((e as Error).message ?? e).slice(0, 120) }); }
 }
 

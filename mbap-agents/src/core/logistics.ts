@@ -8,7 +8,7 @@ const awayJob = (quoteId: string) => awayActive() && getAway().quotes.includes(q
 import { sendSms } from "./twilio.js";
 import { recordSale, discountOf } from "./pricingModel.js";
 import { audit } from "./audit.js";
-import { relayToClient } from "./instinctRelay.js";
+import { queueRelay } from "./instinctRelay.js";
 import { loadJson, saveJson } from "./persist.js";
 import { sendMail } from "./mail.js";
 import { blockSupplierMail } from "./supplierGuard.js";
@@ -18,7 +18,7 @@ import { isSuppressed, ownerMailbox } from "./outreach.js";
 import { sendWhatsAppText, waConfigured, digits } from "./whatsapp.js";
 import { isOwnerNumber } from "./lines.js";
 import { looksLikePnl } from "./pnlGuard.js";
-import { getQuote, markConfirmed, mayWrite, type Contact, type Quote } from "./quoting.js";
+import { getQuote, markConfirmed, mayWrite, servedAirports, type Contact, type Quote } from "./quoting.js";
 import { listSuppliers } from "./procurement.js";
 import { getAirport } from "../data/airports.js";
 import type { Session } from "./types.js";
@@ -65,6 +65,8 @@ export function partiesFor(icao: string): Party[] {
   return [...own, ...fromProc];
 }
 export const allParties = () => st().parties;
+/** Served airports with nobody to arrange the fuel: no refueller on file and no cleared into-plane supplier. Every one needs one before launch. */
+export const airportsWithoutRefueller = (): string[] => servedAirports().filter((icao) => !partiesFor(icao).some((p) => p.role === "refueller"));
 export function saveParty(i: { id?: string; icao: string; role: Role; name: string; email: string; phone?: string; notes?: string }, actor: Session["actor"]["kind"]): string {
   const d = ownerOnly(actor); if (d) return d;
   const a = getAirport(i.icao); if (!a) return "REFUSED: unknown airport."; if (!ROLES.includes(i.role)) return "REFUSED: role must be refueller, depot, handler or airport_ops."; if (!EMAIL.test(i.email)) return "REFUSED: invalid email address.";
@@ -125,7 +127,9 @@ async function askCustomer(j: Job, missing: string[], now: Date) {
   try { await deliverCustomer(j, `Re: ${j.threadSubject?.replace(/^re:\s*/i, "") ?? "your fuel order"} (${j.id}: flight details)`, detailsRequestText(j, missing)); const s = st(), x = s.jobs.find((y) => y.id === j.id); if (x) { x.infoRequests++; save(s); } } catch (e) { audit({ type: "logistics_ask_failed", job: j.id, error: String(e).slice(0, 120) }); }
 }
 async function deliverCustomer(j: Job, subject: string, body: string) {
-  if (j.channel === "instinct") { await relayToClient({ kind: "info", jobId: j.id, quoteId: j.quoteId, to: { name: j.contact.name, company: j.contact.company, email: j.contact.email, phone: j.contact.phone }, subject, body }); return; }
+  if (j.channel === "instinct") { // older jobs opened through Instinct: queued as before, and a client with an email address gets it from the quote mailbox straight away
+    const id = await queueRelay({ kind: "info", jobId: j.id, quoteId: j.quoteId, to: { name: j.contact.name, company: j.contact.company, email: j.contact.email, phone: j.contact.phone }, subject, body }); if (!j.contact.email) return;
+    const { sendQueued } = await import("./instinctSend.js"), r = await sendQueued(id); if (r.status !== 200) audit({ type: "logistics_direct_send_failed", job: j.id, msg: id, status: r.status }); return; }
   if (j.channel === "sms" && j.contact.phone) { await sendSms(j.contact.phone, `${subject}\n\n${body}`, { audience: "client", quoteId: j.quoteId }); return; }
   if (j.channel === "whatsapp" || (!j.contact.email && j.contact.phone)) { await sendWhatsAppText(j.contact.phone!, `${subject}\n\n${body}`, { audience: "client", quoteId: j.quoteId }); return; }
   if (!j.contact.email) throw new Error("no email address"); const from = j.mailbox ?? mailboxOf("sdr-ae"); await sendMail({ to: j.contact.email, subject, body, kind: "care", ref: j.id, ...(from ? { from } : {}), gate: { audience: "client", quoteId: j.quoteId } });

@@ -1,0 +1,73 @@
+// The quote mailbox handled by the server itself (no Instinct hop): replies about a quote, acceptance held for the owner, one-tap YES,
+// safe auto-confirm (off by default), and the refueller's slot and delivery ticket filled in on the job.
+import assert from "node:assert/strict";
+import { mkdtempSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+process.env.MBAP_DATA_DIR = mkdtempSync(join(tmpdir(), "mbap-intake-"));
+Object.assign(process.env, { REPORT_TO: "owner@mbap.example", OWNER_MAILBOX: "owner@mbap.example", AGENT_MAILBOXES: "logistics=logistics@mbap.example,sdr-ae=sales@mbap.example", OWNER_WHATSAPP: "+971500000001" });
+for (const k of ["MS_TENANT_ID", "MS_CLIENT_ID", "MS_CLIENT_SECRET", "MAIL_SENDER", "WHATSAPP_TOKEN", "PRELAUNCH", "OPENROUTER_API_KEY", "ANTHROPIC_API_KEY"]) delete process.env[k];
+const L = await import("../src/core/logistics.js");
+const Q = await import("../src/core/quoting.js");
+const DP = await import("../src/core/dailyPrice.js");
+const DI = await import("../src/core/directIntake.js");
+const PU = await import("../src/core/partyUpdates.js");
+const IG = await import("../src/core/instinctGuard.js");
+const { getSettings } = await import("../src/core/settings.js");
+
+const NOW = new Date("2026-12-15T10:00:00Z"), S = getSettings();
+const outbox = () => { try { return readFileSync(join(process.env.MBAP_DATA_DIR!, "outbox.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l)); } catch { return []; } };
+
+// ---------------------------------------------------------------- readers (code only)
+assert.ok(DI.acceptsQuote("Accepted, please arrange."), "plain acceptance"); assert.ok(DI.acceptsQuote("We confirm the order. Reg 5Y-ABC"));
+assert.ok(!DI.acceptsQuote("We cannot accept this price, too high."), "a negation wins"); assert.ok(!DI.acceptsQuote("What is the price at FAOR?"), "a question is not an acceptance");
+{ const d = DI.scanFlightDetails("Accepted.\nAircraft: G650\nRegistration: 5Y-ABC\nETA: 20 Dec 14:30Z\nETD: 2026-12-20 18:00 UTC\nRoute: DXB - NBO - JRO\nQuantity: 10,000 litres\nOperator: Safari Air\nCrew: Capt. J. Doe, +254 700 123456", NOW);
+  assert.deepEqual([d.aircraftType, d.registration, d.eta, d.etd, d.itinerary, d.quantity, d.operatorName, d.crewName, d.crewPhone], ["G650", "5Y-ABC", "2026-12-20 14:30 UTC", "2026-12-20 18:00 UTC", "DXB - NBO - JRO", 10000, "Safari Air", "Capt. J. Doe", "+254 700 123456"]); }
+assert.equal(DI.scanFlightDetails("ETA: 20 Dec 14:30 local", NOW).eta, undefined, "a local time is asked again in UTC, never guessed");
+assert.deepEqual(PU.readPartyText("Slot confirmed 20 Dec 14:30Z for 5Y-ABC. Release no 7781."), { slot: "20 Dec 14:30Z for 5Y-ABC", release: "7781" });
+assert.equal(PU.readPartyText("Fuel delivery ticket\nQuantity delivered: 9,950 L\nDensity 0.79").litres, 9950); assert.equal(PU.readPartyText("We cannot give a slot yet").slot, undefined);
+
+// ---------------------------------------------------------------- a quotation the client received
+S.marketing.airports = [{ icao: "HKJK", city: "Nairobi" }]; DP.computeDailyPrices(NOW);
+Object.assign(S.quotes.template, { legalName: "MBAP FZE", address: "Dubai", email: "sales@mbap.example", signatoryName: "A. Owner", signatoryTitle: "MD", productSpec: "ASTM D1655", deliveryTerms: "Into-plane", paymentTerms: "Prepaid", taxesText: "Excl. taxes" });
+const E = { channel: "email" as const, email: "ops@charter.example", subject: "Fuel Nairobi", mailbox: "sales@mbap.example" }, W = { email: "ops@charter.example" }, V = { channel: "email" as const, mailbox: "sales@mbap.example", subject: "Re: Quotation" };
+const q1 = (Q.draftQuote({ airport: "HKJK", litres: 10000, company: "Safari Air" }, E, NOW) as any).quote; await Q.approveQuote(q1.id, "internal", NOW);
+assert.equal(DI.quoteRefIn(`Re: Quotation ${q1.id}: Jet A-1 at HKJK`, "ok", W)!.id, q1.id); assert.equal(DI.quoteRefIn(`Re: Quotation ${q1.id}`, "", { email: "someone@else.example" }), undefined, "only the sender's own quote");
+
+// a question is not an acceptance: the owner reads it, nothing changes
+let n = outbox().length; assert.equal(await DI.handleClientReply(Q.getQuote(q1.id)!, "Can you do it cheaper?", W, V, NOW), "passed_to_owner"); assert.equal(IG.pendingAccept(q1.id), undefined);
+assert.ok(outbox().slice(n).some((m) => m.to === "owner@mbap.example" && m.subject === `Client replied on ${q1.id}`));
+// the acceptance: held, the owner asked at once, the client told it is being confirmed (and asked for what is missing)
+n = outbox().length; assert.equal(await DI.handleClientReply(Q.getQuote(q1.id)!, "Accepted. Registration 5Y-ABC, G650, ETA 2026-12-20 14:30 UTC.", W, V, NOW), "accept_held");
+const p = IG.pendingAccept(q1.id)!; assert.deepEqual([p.details.registration, p.details.aircraftType, p.details.eta], ["5Y-ABC", "G650", undefined], "an unlabelled ETA in a sentence is not guessed");
+const out1 = outbox().slice(n); assert.ok(out1.some((m) => m.to === "owner@mbap.example" && /^Confirm acceptance/.test(m.subject) && /reply YES on WhatsApp/.test(m.body)), "owner asked at once, with the one-tap YES");
+const note = out1.find((m) => m.to === "ops@charter.example")!; assert.match(note.body, /we have your acceptance of Q-\d{4}/); assert.match(note.body, /ETA \(date, time/); assert.equal(note.from, "sales@mbap.example");
+assert.equal(L.listJobs().length, 0, "nothing is recorded before the owner confirms");
+// the client sends the rest before the owner answers: kept on the held acceptance
+await DI.handleClientReply(Q.getQuote(q1.id)!, "ETA: 2026-12-20 14:30 UTC\nETD: 2026-12-20 18:00 UTC\nRoute: DXB - NBO\nQuantity: 10,000 litres\nOperator: Safari Air\nCrew: J. Doe, +254700123456", W, V, NOW);
+assert.deepEqual([IG.pendingAccept(q1.id)!.details.eta, IG.pendingAccept(q1.id)!.details.quantity], ["2026-12-20 14:30 UTC", 10000]);
+// one tap: YES from the owner's WhatsApp number; nobody else
+assert.equal(await IG.acceptCommand("+254700000000", "YES"), null, "a stranger's YES does nothing");
+assert.match((await IG.acceptCommand("+971 50 000 0001", "YES"))!, /sale confirmed as U-0001 \(coordinating\)/); assert.equal(IG.pendingAccept(q1.id), undefined);
+assert.equal(await IG.acceptCommand("+971500000001", "yes"), null, "nothing waiting: a plain yes is for the owner desk");
+
+// ---------------------------------------------------------------- the refueller confirms the slot, then sends the delivery ticket
+L.saveParty({ icao: "HKJK", role: "refueller", name: "NIP", email: "ops@nip.example", phone: "+254 711 000000" }, "internal");
+assert.equal(PU.partyByPhone("254711000000")!.name, "NIP"); assert.deepEqual(L.airportsWithoutRefueller(), []);
+assert.equal(await PU.partyUpdate(PU.partiesByEmail("ops@nip.example"), "Slot confirmed 20 Dec 14:30Z for 5Y-ABC", "email", NOW), true); assert.deepEqual([L.getJob("U-0001")!.status, L.getJob("U-0001")!.confirmedSlot], ["confirmed", "20 Dec 14:30Z for 5Y-ABC"]);
+assert.equal(await PU.partyUpdate([PU.partyByPhone("+254711000000")!], "Delivery ticket U-0001: quantity delivered 2,000 L", "WhatsApp", NOW), false, "litres far from the job are not filled in");
+assert.equal(await PU.partyUpdate([PU.partyByPhone("+254711000000")!], "Delivery ticket U-0001\nQuantity delivered: 9,950 L", "WhatsApp", NOW), true); assert.deepEqual([L.getJob("U-0001")!.status, L.getJob("U-0001")!.actualLitres], ["fuelled", 9950]);
+assert.ok(outbox().some((m) => m.to === "owner@mbap.example" && /^U-0001 updated from NIP/.test(m.subject)), "the owner is told what was filled in");
+
+// ---------------------------------------------------------------- safe acceptances confirm themselves only when switched on
+const full = "Accepted.\nAircraft: G650\nRegistration: 5Y-XYZ\nETA: 2026-12-21 09:00 UTC\nETD: 2026-12-21 11:00 UTC\nRoute: NBO - DXB\nQuantity: 8,000 litres\nOperator: Safari Air\nCrew: J. Doe, +254700123456";
+const q2 = (Q.draftQuote({ airport: "HKJK", litres: 8000, company: "Safari Air" }, E, NOW) as any).quote; await Q.approveQuote(q2.id, "internal", NOW);
+assert.equal(await DI.handleClientReply(Q.getQuote(q2.id)!, full, W, V, NOW), "accept_held", "off by default"); await IG.decideAccept(q2.id, false, NOW);
+S.quotes.autoConfirmAccept = true;
+const q3 = (Q.draftQuote({ airport: "HKJK", litres: 8000, company: "Safari Air" }, E, NOW) as any).quote; await Q.approveQuote(q3.id, "internal", NOW);
+assert.equal(await DI.handleClientReply(Q.getQuote(q3.id)!, full.replace("8,000", "9,000"), W, V, NOW), "accept_held", "above the quoted litres: the owner decides"); await IG.decideAccept(q3.id, false, NOW);
+n = outbox().length; assert.equal(await DI.handleClientReply(Q.getQuote(q3.id)!, full, W, V, NOW), "accept_auto");
+assert.ok(L.listJobs().some((j) => j.quoteId === q3.id && j.status === "coordinating")); assert.ok(outbox().slice(n).some((m) => m.to === "owner@mbap.example" && m.subject === `Confirmed automatically: ${q3.id}`));
+S.quotes.autoConfirmAccept = false;
+console.log("intake ok"); process.exit(0);

@@ -6,10 +6,10 @@ import { audit } from "./audit.js";
 import { sendMail } from "./mail.js";
 import { mailboxOf } from "./mailboxes.js";
 import { suppress, isSuppressed } from "./outreach.js";
-import { ackText, cfg, markProcessed, mayWrite, unwrite, openQuotesFor, recordPromise, registerReviewer, type Quote } from "./quoting.js";
+import { ackText, cfg, markProcessed, mayWrite, unwrite, recordPromise, registerReviewer, type Quote } from "./quoting.js";
 import { touchClient } from "./lifecycle.js";
 import { buildAck } from "./ackModel.js";
-import { queueInbound } from "./instinctRelay.js";
+import { quoteFromWords } from "./directIntake.js";
 import { FAST_MODEL } from "./models.js";
 import type { AgentDef, Session } from "./types.js";
 
@@ -19,6 +19,7 @@ import type { AgentDef, Session } from "./types.js";
  *   2. the intake agent (the fastest model) reads the request and fills a draft (it has no way to email anyone),
  *   3. CODE prices it from the CFO sheet and runs its own checks; the sales agent reviews it in a separate pass against the customer's own words;
  *   4. the owner is told with all of that and approves with "approve Q-0001" or in the Quotes tab; the quotation then goes to the customer.
+ * Replies about a quote (details, acceptance) are handled by directIntake.ts before they reach this.
  */
 export const QUOTE_INTENT = /\b(quot(e|ation|ing)|rfq|price|pricing|jet\s*a-?1|avgas|fuel|uplift|litres?|liters?|usg|gallons?|into-?plane|supply|supplier)\b/i;
 const OPT_OUT = /^\s*(stop|unsubscribe|cancel|opt[\s-]?out|remove me)\b/i;
@@ -39,6 +40,6 @@ export async function handleQuoteMail(m: { id: string; subject: string; from: st
   const subject = (m.subject || "your fuel request").replace(/[\r\n|]+/g, " ").slice(0, 150);
   const dueBy = new Date(Math.ceil((now.getTime() + cfg().slaMinutes * 60_000) / 60_000) * 60_000); recordPromise(addr, dueBy, m.body, now);
   if (cfg().ackInstantly && mayWrite(addr, now)) { try { await sendMail({ to: addr, subject: /^re:/i.test(subject) ? subject : `Re: ${subject}`, body: await withCostRef(contactRef({ email: addr }), () => buildAck(m.echo ?? m.body, run)), kind: "care", ref: "quote-ack", from: mailbox, gate: { audience: "client", testRequest: /^\s*TEST\b/.test(m.body) } }); } catch (e) { unwrite(addr, now); audit({ type: "quote_ack_failed", error: String(e).slice(0, 120) }); } }
-  queueInbound({ channel: "email", from: addr, subject, text: m.body, openQuotes: openQuotesFor({ email: addr }).map((q) => q.id) }, now); audit({ type: "quote_mail_handed_to_instinct", from: addr });
+  try { await quoteFromWords(m.body, { email: addr }, { channel: "email", mailbox, subject: m.subject || subject }, now); } catch (e) { audit({ type: "intake_failed", error: String(e).slice(0, 160) }); } // drafted here, within seconds: no Instinct hop
   return "handled";
 }

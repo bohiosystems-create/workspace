@@ -37,11 +37,10 @@ inbox = [
   mail("client", "ops@client.example", "Question", "Hello, do you also supply at FAOR? What would the cost be?"),
 ];
 await pollInbox();
-const got = inboundSince();
-assert.equal(got.length, 2, "only the two outside senders reach Instinct");
-assert.ok(got.every((m) => !/margin|floor|3FA9C1/i.test(`${m.subject ?? ""} ${m.text}`)), "nothing internal reaches Instinct");
-assert.equal(got.find((m) => m.from === "pa@jeddahsicon.com")!.text, WITHHELD, "a forward of our alert by someone else is withheld");
-assert.match(got.find((m) => m.from === "ops@client.example")!.text, /FAOR/, "a real client question passes, even with the word cost in it");
+assert.equal(inboundSince().length, 0, "nothing is handed to Instinct any more: the server sorts it");
+assert.ok(sent.filter((m) => m.message.toRecipients[0].emailAddress.address !== "mb@jeddahsicon.com").every((m) => !/margin|floor|3FA9C1/i.test(m.message.body.content)), "nothing internal goes to anyone but the owner");
+{ const o = sent.filter((m) => m.message.toRecipients[0].emailAddress.address === "mb@jeddahsicon.com"); assert.ok(o.some((m) => /^Email from ops@client\.example/.test(m.message.subject) && /FAOR/.test(m.message.body.content)), "a real client question goes to the owner, even with the word cost in it");
+  assert.ok(!o.some((m) => /^Email from pa@/.test(m.message.subject)), "a forward of our alert by someone else is withheld, not passed on"); }
 assert.deepEqual(marked.sort(), ["assistant-forward", "client", "own-alert", "owner-chat", "owner-forward", "owner-iphone"], "every mail is marked read, so it is handled once");
 const toOwner = sent.filter((m) => m.message.toRecipients[0].emailAddress.address === "mb@jeddahsicon.com");
 assert.equal(toOwner.filter((m) => /^Re: /.test(m.message.subject)).length, 3, "the owner's three plain-language mails each get an answer from the owner desk");
@@ -90,7 +89,7 @@ console.log("mailsort ok");
     mail("pl-8", "other@x.example", "quote", "Please quote 8,000 litres at OMDB")];
   await pollInbox();
   const to = (a: string) => sent.filter((m) => m.message.toRecipients[0].emailAddress.address === a);
-  assert.equal(inboundSince().length, b2 + 1, "only the tester's TEST mail goes on");
+  assert.ok(to("mb@jeddahsicon.com").some((m) => /me@gmail\.example/i.test(m.message.subject)) && !to("mb@jeddahsicon.com").some((m) => /stranger@else2|other@x/.test(m.message.subject)), "only the tester's TEST mail goes on (to the owner, while quoting is switched off)");
   assert.ok(!to("me@gmail.example").some((m) => m.message.body.content === PRELAUNCH_TEXT), "no thank-you for the tester's TEST mail");
   assert.equal(to("stranger@else2.example")[0]?.message.body.content, PRELAUNCH_TEXT, "a stranger writing TEST gets the thank-you only");
   assert.equal(to("other@x.example")[0]?.message.body.content, PRELAUNCH_TEXT, "a tester's ordinary mail (no TEST) gets the thank-you");
@@ -100,7 +99,7 @@ console.log("mailsort ok");
       mail("pl-10", "third@x.example", `Re: Quotation ${rq.quote.id}: Jet A-1 at FAOR`, "Accepted. 8,000 litres.")];
     await pollInbox();
     assert.ok(!to("me@gmail.example").some((m) => m.message.body.content === PRELAUNCH_TEXT), "the tester's reply on a TEST quote is not swallowed by the thank-you");
-    assert.ok(inboundSince().slice(b3).some((x) => x.from === "me@gmail.example"), "the acceptance on a TEST quote goes on");
+    assert.ok(to("mb@jeddahsicon.com").some((m) => m.message.subject === `Client replied on ${tq.quote.id}`), "the reply on a TEST quote goes on (the quote was never sent, so it is not an acceptance: the owner reads it)");
     assert.equal(to("third@x.example")[0]?.message.body.content, PRELAUNCH_TEXT, "a reply on a real quote still gets the thank-you before launch"); }
   delete process.env.PRELAUNCH_TESTERS;
   delete process.env.PRELAUNCH;
@@ -129,10 +128,10 @@ console.log("mailsort owner-auth ok");
   inbox = [mk("sup-fake", "prices@kilifuels.example", "Prices", "HKJK 0.10 USD/L"), mk("sup-ok", "prices@kilifuels.example", "Prices", "HKJK 0.81 USD/L"), mk("look-1", "accounts@mbapenergy.co", "Invoice", "Please pay"), mk("look-2", "ap@ki1ifuels.example", "New bank details", "Our bank details have changed"),
     mk("scam-1", "broker@trade.example", "Jet A-1 offer", "Seller ready: issue ICPO, we send POP and SGS dip test report"), mk("bank-1", "ops@client2.example", "Payment", "Please note our bank details have changed"), mk("look-3", "ops@kilifuel.example", "Fuel request", "We need 8000 L Jet A-1 at HKJK on Friday")];
   await pollInbox(); const got = inboundSince().slice(before), toOwner = sent.slice(n).filter((m) => m.message.toRecipients[0].emailAddress.address === "mb@jeddahsicon.com").map((m) => m.message.subject);
-  assert.ok(!got.some((m) => /kilifuels|ki1ifuels|mbapenergy\.co/.test(m.from)), "supplier mail and lookalikes never reach Instinct"); assert.ok(got.some((m) => m.from === "broker@trade.example") && got.some((m) => m.from === "ops@client2.example"));
+  assert.ok(!got.some((m) => /kilifuels|ki1ifuels|mbapenergy\.co/.test(m.from)), "supplier mail and lookalikes never reach Instinct"); assert.equal(got.length, 0, "nothing reaches Instinct"); assert.ok(toOwner.some((s) => /^Email from broker@trade\.example/.test(s)) && toOwner.some((s) => /^Email from ops@client2\.example/.test(s)));
   for (const want of [/Supplier mail NOT verified: Kilimanjaro/, /Supplier prices: Kilimanjaro/, /Lookalike sender withheld: mbapenergy\.co/, /Lookalike sender withheld: ki1ifuels/, /Possible broker scam/, /Bank details mentioned: ops@client2/, /Check this sender: kilifuel\.example looks like kilifuels\.example/]) assert.ok(toOwner.some((s) => want.test(s)), String(want));
   assert.ok(P.listQuotes({ supplierId: sup.id }).every((q) => q.usdPerLitre !== 0.1), "a forged supplier mail records nothing");
-  assert.ok(got.some((m) => m.from === "ops@kilifuel.example"), "a similar-looking domain with no talk of money is passed on (with a warning), not withheld");
+  assert.ok(toOwner.some((s) => /^Email from ops@kilifuel\.example/.test(s)), "a similar-looking domain with no talk of money is passed on (with a warning), not withheld");
   for (const id of ["sup-fake", "sup-ok", "look-1", "look-2", "scam-1", "bank-1"]) assert.ok(marked.includes(id), id);
 }
 { // a refueller on file and someone who only receives reports: never Instinct; only the owner has owner powers

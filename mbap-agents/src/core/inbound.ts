@@ -13,7 +13,9 @@ import { chunk, isOwnerNumber } from "./lines.js";
 import { speechToText, voiceEnabled } from "./voice.js";
 import { suppress } from "./outreach.js";
 import { handleQuoteMail, QUOTE_INTENT, quoteMailbox } from "./quoteJobs.js";
-import { queueInbound } from "./instinctRelay.js";
+import { quoteRefIn, handleClientReply } from "./directIntake.js";
+import { looksInternal } from "./instinctRelay.js";
+import { partyUpdate, partyByPhone, partiesByEmail } from "./partyUpdates.js";
 import { acceptEmail, acceptCommand } from "./instinctGuard.js";
 import { ownerCommand, emailApproval, openQuotesFor, getQuote } from "./quoting.js";
 import { isTestQuote } from "./supplierGuard.js";
@@ -63,8 +65,15 @@ export async function handleWhatsApp(from: string, text: string, msgId: string, 
   const cmd = (await acceptCommand(from, text)) ?? (await ownerCommand(from, text)) ?? (await ownerLogisticsCommand(from, text)) ?? (await ceilingCommand(from, text)) ?? (await sourcingCommand(from, text)) ?? (await lifecycleCommand(from, text)); if (cmd !== null) { for (const part of chunk(cmd)) await sendWhatsAppText(from, part, { audience: isOwnerNumber(from) ? "owner" : "client" }, opts.phoneId).catch(heldOk); return; } // "approve Q-0003": code, instantly
   const run = opts.run ?? runAgent, phoneId = opts.phoneId, owner = isOwnerNumber(from);
   const reply = async (t: string, ownerDesk = false) => { for (const part of chunk(t)) await sendWhatsAppText(from, part, { audience: owner ? "owner" : "client", ownerDesk }, phoneId).catch(heldOk); };
+  const party = owner ? undefined : partyByPhone(from);
+  if (party) { // a refueller, depot or handler on file, by WhatsApp: a slot or a delivery ticket is filled in on the job; anything else goes to the owner
+    let t = text; if (opts.file && opts.mediaId) { try { const f = await fetchMedia(opts.mediaId); t += `\n[${opts.file.name}] ` + ((await attachmentText(opts.file.name, f.mime || opts.file.mime, f.data)) ?? ""); } catch { t += `\n[${opts.file.name}: could not be downloaded]`; } }
+    audit({ type: "logistics_party_whatsapp" }); let filled = false; try { filled = await partyUpdate([party], t.slice(0, 20000), opts.file ? `WhatsApp ${opts.file.name}`.slice(0, 80) : "WhatsApp"); } catch (e) { audit({ type: "party_update_failed", error: String(e).slice(0, 120) }); }
+    if (!filled) await tellOwner(`WhatsApp from ${party.name} (${party.icao})`, `${party.name}, ${party.role} at ${party.icao}, wrote on WhatsApp. Nothing was filled in automatically: update the job in tellus (Logistics) if it confirms anything.\n\n${t.slice(0, 3000)}`, `party-wa:${msgId}`).catch(() => undefined);
+    return;
+  }
   if (opts.file && opts.mediaId && !owner) { // a picture or document from a client: proof of payment if they owe us money
-    const b = openBookingFor({ phone: digits(from) }); if (!b) return void queueInbound({ channel: "whatsapp", from: digits(from), text: `${text}\n[file: ${opts.file.name}]`, openQuotes: openQuotesFor({ phone: digits(from) }).map((q) => q.id) });
+    const b = openBookingFor({ phone: digits(from) }); if (!b) return void (await passToOwner("WhatsApp", digits(from), "", `${text}\n[file sent: ${opts.file.name}]`));
     let t = text; try { const f = await fetchMedia(opts.mediaId); t += "\n" + ((await attachmentText(opts.file.name, f.mime || opts.file.mime, f.data)) ?? `[${opts.file.name}: could not be read automatically]`); } catch { t += `\n[${opts.file.name}: could not be downloaded]`; }
     return void (await handlePaymentProof({ text: t, sender: from, source: "WhatsApp", filename: opts.file.name }, run));
   }
@@ -85,7 +94,14 @@ export async function handleWhatsApp(from: string, text: string, msgId: string, 
   // everyone else is a client or a stranger: no agent here. Opt-outs are honoured by code; a request is acknowledged at once and everything is handed to Instinct.
   if (OPT_OUT.test(message)) { suppress("wa:" + digits(from), "stop on WhatsApp"); audit({ type: "opt_out", channel: "whatsapp", from }); return void (await reply("Understood: we will stop messaging you. Thank you for your time.")); }
   if (isQuoteText(message) || openQuotesFor({ phone: digits(from) }).length) { if ((await handleQuoteText({ channel: "whatsapp", from, id: msgId, text: message }, run)) === "handled") return; }
-  queueInbound({ channel: "whatsapp", from: digits(from), text: message, openQuotes: openQuotesFor({ phone: digits(from) }).map((q) => q.id) });
+  await passToOwner("WhatsApp", digits(from), "", message);
+}
+/** A client message that is not a quote request or a reply about a quote: the owner reads it (Instinct is no longer in the client lane). */
+async function passToOwner(channel: string, from: string, subject: string, text: string) {
+  const to = ownerMailbox(); audit({ type: "client_message_to_owner", channel }); if (!to) return;
+  if (looksInternal(`${subject}\n${text}`)) { try { await sendMail({ to, subject: "Withheld: internal text arrived as a client message", body: `${from} sent, by ${channel}, a message that contains our internal wording (margin, floor or an approval code), probably a forward of one of our alerts. Nothing was done with it and nothing was answered. Check who forwarded it.`, kind: "report", ref: "client-message", gate: { audience: "owner" } }); } catch { /* recorded in the audit log */ } audit({ type: "inbound_internal_withheld", channel }); return; }
+  const open = openQuotesFor(channel === "email" ? { email: from } : { phone: from }).map((q) => `${q.id} (${q.status})`);
+  try { await sendMail({ to, subject: `${channel === "email" ? "Email" : channel} from ${from}${subject ? `: ${subject.slice(0, 120)}` : ""}`, body: `${from} wrote${open.length ? ` (open quotes: ${open.join(", ")})` : ""}. It was not a quotation request or a reply about a quote, so nothing was done automatically. Answer them yourself, or tell the owner desk what to do.\n\n${text.slice(0, 4000)}`, kind: "report", ref: "client-message", gate: { audience: "owner" } }); } catch (e) { audit({ type: "client_message_to_owner_failed", error: String(e).slice(0, 120) }); }
 }
 
 // ---- email replies (Microsoft Graph inbox of MAIL_SENDER; needs Mail.ReadWrite application permission)
@@ -178,7 +194,13 @@ async function pollMailbox(mailbox: string): Promise<number> {
         await markRead(m.id); handled++; continue;
       }
       if (isLogisticsParty(addr)) { // a refueller, depot or handler on file: the owner reads it (job details are not for Instinct)
-        if (!dedupe("em:" + m.id)) { audit({ type: "logistics_party_mail", mailbox }); await tellOwner(`From ${addr}: ${(m.subject ?? "").slice(0, 120)}`, `A refueller, depot or handler on file wrote. It was not passed to Instinct. Update the job in tellus (Logistics) if it confirms anything; treat a release number as real only once you have checked it with them.\n\n${stripQuoted(m.body.content).slice(0, 3000)}`, `party:${m.id}`).catch(() => undefined); }
+        if (!dedupe("em:" + m.id)) { audit({ type: "logistics_party_mail", mailbox }); let filled = false;
+          try { const g = ownerMailGenuine(await headersOf(m.id)); // a slot or delivered litres are filled in only when Microsoft confirms the sender (a forged From line cannot mark a job fuelled)
+            if (g.ok) { let t = `${m.subject ?? ""}\n${stripQuoted(m.body.content)}`, names: string[] = [];
+              if (m.hasAttachments) { const ar = await fetch(`https://graph.microsoft.com/v1.0/users/${box}/messages/${m.id}/attachments?$select=name,contentType,contentBytes&$top=5`, { headers: auth }); if (ar.ok) for (const a of ((await ar.json()) as { value: { name: string; contentType: string; contentBytes?: string }[] }).value) { names.push(a.name); t += `\n[${a.name}] ` + ((a.contentBytes ? await attachmentText(a.name, a.contentType, Buffer.from(a.contentBytes, "base64")) : null) ?? ""); } }
+              filled = await partyUpdate(partiesByEmail(addr), t.slice(0, 20000), names.length ? `email with ${names.join(", ")}`.slice(0, 80) : "email"); }
+            else audit({ type: "party_mail_unverified", how: g.how }); } catch (e) { audit({ type: "party_update_failed", error: String(e).slice(0, 120) }); }
+          if (!filled) await tellOwner(`From ${addr}: ${(m.subject ?? "").slice(0, 120)}`, `A refueller, depot or handler on file wrote. It was not passed to Instinct. Update the job in tellus (Logistics) if it confirms anything; treat a release number as real only once you have checked it with them.\n\n${stripQuoted(m.body.content).slice(0, 3000)}`, `party:${m.id}`).catch(() => undefined); }
         await markRead(m.id); handled++; continue;
       }
       const t = `${m.subject ?? ""}\n${stripQuoted(m.body.content)}`, signs = brokerSigns(t);
@@ -197,13 +219,18 @@ async function pollMailbox(mailbox: string): Promise<number> {
       if (m.hasAttachments) { const ar = await fetch(`https://graph.microsoft.com/v1.0/users/${box}/messages/${m.id}/attachments?$select=name,contentType,contentBytes&$top=5`, { headers: auth }); if (ar.ok) for (const a of ((await ar.json()) as { value: { name: string; contentType: string; contentBytes?: string }[] }).value) { names.push(a.name); t += `\n[${a.name}] ` + ((a.contentBytes ? await attachmentText(a.name, a.contentType, Buffer.from(a.contentBytes, "base64")) : null) ?? "(could not be read automatically)"); } }
       await handlePaymentProof({ text: t, sender: addr, source: "email", filename: names.join(", ") || undefined }); await fetch(`https://graph.microsoft.com/v1.0/users/${box}/messages/${m.id}`, { method: "PATCH", headers: { ...auth, "content-type": "application/json" }, body: JSON.stringify({ isRead: true }) }); handled++; continue;
     }
+    if (mailbox.toLowerCase() === quoteMailbox() && addr && !ROBOT.test(addr) && !AUTO.test(m.subject ?? "")) { // a reply about one of the sender's quotes (details, acceptance): handled here, no Instinct hop
+      const body = stripQuoted(m.body.content), q = quoteRefIn(m.subject ?? "", body, { email: addr });
+      if (q) { if (!dedupe("em:" + m.id)) { try { audit({ type: "intake_reply", quote: q.id, result: await handleClientReply(q, body, { email: addr }, { channel: "email", mailbox, subject: m.subject ?? "" }) }); } catch (e) { audit({ type: "intake_reply_failed", quote: q.id, error: String(e).slice(0, 160) }); } }
+        await markRead(m.id); handled++; continue; }
+    }
     if (mailbox.toLowerCase() === quoteMailbox() && addr && !ROBOT.test(addr) && !AUTO.test(m.subject ?? "") && QUOTE_INTENT.test(`${m.subject ?? ""} ${m.body.content}`)) { // a request for a quotation: handled within seconds
       const r = await handleQuoteMail({ id: m.id, subject: m.subject ?? "", from: addr, body: stripQuoted(m.body.content) }, mailbox);
       if (r === "handled") { await fetch(`https://graph.microsoft.com/v1.0/users/${box}/messages/${m.id}`, { method: "PATCH", headers: { ...auth, "content-type": "application/json" }, body: JSON.stringify({ isRead: true }) }); handled++; continue; }
     }
-    // any other mail from a person (not a robot, not an auto-reply): handed to Instinct, then marked read so it is read once
+    // any other mail from a person (not a robot, not an auto-reply): passed to the owner by email, then marked read so it is read once
     if (!addr || ROBOT.test(addr) || AUTO.test(m.subject ?? "") || dedupe("em:" + m.id) || mailbox.toLowerCase() !== quoteMailbox()) continue;
-    queueInbound({ channel: "email", from: addr, subject: m.subject ?? "", text: stripQuoted(m.body.content), openQuotes: openQuotesFor({ email: addr }).map((q) => q.id) });
+    await passToOwner("email", addr, m.subject ?? "", stripQuoted(m.body.content));
     await fetch(`https://graph.microsoft.com/v1.0/users/${box}/messages/${m.id}`, { method: "PATCH", headers: { ...auth, "content-type": "application/json" }, body: JSON.stringify({ isRead: true }) }); handled++;
   }
   return handled;

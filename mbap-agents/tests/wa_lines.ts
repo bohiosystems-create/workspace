@@ -33,12 +33,11 @@ const OWNER = "971501234567", STRANGER = "971509999999";
 await handleWhatsApp(OWNER, "how are we doing?", id(), { phoneId: "9999", run: stub("All fine.") });
 assert.deepEqual(runs.at(-1), { agent: "owner-desk", actor: "internal", message: "how are we doing?" });
 assert.deepEqual([sent().at(-1).to, sent().at(-1).text.body], [OWNER, "All fine."]);
-// a stranger never reaches the owner desk: the message is handed to Instinct
+// a stranger never reaches the owner desk
 const nRuns = runs.length, q0 = inboundSince().length;
 await handleWhatsApp(STRANGER, "Hello, do you have a price list?", id(), { phoneId: "9999", run: stub() });
 assert.equal(runs.length, nRuns, "no model run for a stranger");
-assert.equal(inboundSince().length, q0 + 1, "queued for Instinct");
-assert.equal(inboundSince().at(-1)!.from.replace(/\D/g, ""), STRANGER);
+assert.equal(inboundSince().length, q0, "nothing handed to Instinct: the server handles it (a quote request, or passed to the owner)");
 // opt-out is honoured and nothing more is queued afterwards
 await handleWhatsApp(STRANGER, "STOP", id(), { phoneId: "9999", run: stub() }); assert.match(sent().at(-1).text.body, /stop messaging you/);
 assert.equal((await import("../src/core/outreach.js")).isSuppressed("wa:" + STRANGER), true, "opt-out is recorded for outbound");

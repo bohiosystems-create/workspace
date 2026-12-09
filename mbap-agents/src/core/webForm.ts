@@ -43,6 +43,7 @@ export async function handleWebRfq(b: Record<string, unknown>, ip: string, key: 
   if (!goodEmail && !(digits.length >= 8 && digits.length <= 15)) return { code: 400, body: { error: "a valid email address or phone number is required" } };
   const F: [string, string][] = [["Name", "name"], ["Company", "company"], ["Phone", "phone"], ["Airport", "airport"], ["Uplift date", "uplift_date"], ["Quantity", "quantity"], ["Unit", "unit"], ["Aircraft", "aircraft"], ["Product", "product"], ["Message", "message"]];
   const lines = F.map(([l, k]) => [l, clean(b[k] ?? b[k.replace(/_./g, (m) => m[1].toUpperCase())], k === "message" ? 1500 : 120)]).filter(([, v]) => v).map(([l, v]) => `${l}: ${v}`);
+  { const qi = lines.findIndex((l) => l.startsWith("Quantity: ")), ui = lines.findIndex((l) => l.startsWith("Unit: ")); if (qi >= 0 && ui >= 0) { lines[qi] += " " + lines[ui].slice(6); lines.splice(ui, 1); } } // "Quantity: 5000 litres" on one line, so code can read it
   if (lines.length < 2) return { code: 400, body: { error: "please tell us the airport and the quantity" } };
   const mailbox = quoteMailbox(), id = `web-${randomUUID()}`, text = `Request received through the website form.\n${lines.join("\n")}`;
   // what the "received" note repeats back: the fields only (airport, date, quantity...), never the free-text message, so nobody can make rfq@ send their own words to someone else
