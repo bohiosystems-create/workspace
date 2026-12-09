@@ -91,7 +91,7 @@ table.an{border-collapse:collapse;font-variant-numeric:tabular-nums;font-size:.9
 
 <header>
   <h1>tellus</h1>
-  <nav aria-label="Sections"><div class="tabs"><button id="tChat" class="on">Chat</button><button id="tDrafts">Drafts</button><button id="tQuotes">Quotes</button><button id="tPrices">Prices</button><button id="tLogi">Logistics</button><button id="tRep">Reports</button><button id="tAna">Analytics</button></div></nav>
+  <nav aria-label="Sections"><div class="tabs"><button id="tChat" class="on">Chat</button><button id="tDrafts">Drafts</button><button id="tQuotes">Quotes</button><button id="tPrices">Prices</button><button id="tLogi">Logistics</button><button id="tRep">Reports</button><button id="tAna">Analytics</button><button id="tCost">AI costs</button></div></nav>
   <span class="sp"></span>
   <button id="cogBtn" class="cog" aria-label="Settings" title="Settings"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button>
 </header>
@@ -110,15 +110,15 @@ table.an{border-collapse:collapse;font-variant-numeric:tabular-nums;font-size:.9
 
     <div class="view hide" id="anaView">
       <div class="row" role="group" aria-label="Filters">
-        <select id="aWhat" aria-label="Show"><option value="biz">Business</option><option value="ai">AI costs</option></select>
+        <select id="aWhat" aria-label="Show" class="hide"><option value="biz">Business</option><option value="ai">AI costs</option></select>
         <select id="aPeriod" aria-label="Period"><option value="today">Today</option><option value="7d">Last 7 days</option><option value="30d" selected>Last 30 days</option><option value="month">This month</option><option value="year">This year</option><option value="all">All time</option><option value="custom">Custom dates</option></select>
         <span id="aCustom" class="row hide"><input id="aFrom" type="date" aria-label="From"><input id="aTo" type="date" aria-label="To"></span>
         <select id="aGroup" aria-label="Group by"><option value="day">Daily</option><option value="week">Weekly</option><option value="month">Monthly</option><option value="year">Yearly</option></select>
         <span class="note" id="aRange"></span>
       </div>
       <div class="kpis" id="aKpis"></div>
-      <div class="charts" id="aCharts"></div>
       <div id="aExtra"></div>
+      <div class="charts" id="aCharts"></div>
       <details class="past"><summary>Show as table</summary><div id="aTable" style="overflow-x:auto"></div></details>
     </div>
     <div class="view hide" id="repView"><div class="k">Reports written by Instinct (newest first)</div><div id="repBox"></div></div>
@@ -248,9 +248,9 @@ $("lpPlus").onclick = () => { const open = $("lpBox").classList.toggle("hide") =
 $("picker").onchange = () => { sel = $("picker").value; render(); };
 $("mode").onchange = () => update(sel, { emailMode: $("mode").value });
 
-const TABS = { Chat: "chatView", Drafts: "draftsView", Quotes: "quotesView", Prices: "pricesView", Logi: "logiView", Rep: "repView", Ana: "anaView" };
+const TABS = { Chat: "chatView", Drafts: "draftsView", Quotes: "quotesView", Prices: "pricesView", Logi: "logiView", Rep: "repView", Ana: "anaView", Cost: "anaView" };
 for (const k of Object.keys(TABS)) $("t" + k).onclick = () => tab(k);
-function tab(k) { $("setView").classList.add("hide"); $("cogBtn").classList.remove("on"); for (const [n, v] of Object.entries(TABS)) { $(v).classList.toggle("hide", n !== k); $("t" + n).classList.toggle("on", n === k); } ({ Drafts: loadDrafts, Quotes: loadQuotes, Prices: loadPrices, Logi: loadLogi, Rep: loadReports, Ana: loadAnalytics })[k]?.(); }
+function tab(k) { $("setView").classList.add("hide"); $("cogBtn").classList.remove("on"); for (const [n, v] of Object.entries(TABS)) { $(v).classList.toggle("hide", v !== TABS[k]); $("t" + n).classList.toggle("on", n === k); } ({ Drafts: loadDrafts, Quotes: loadQuotes, Prices: loadPrices, Logi: loadLogi, Rep: loadReports, Ana: () => { $("aWhat").value = "biz"; loadAnalytics(); }, Cost: () => { $("aWhat").value = "ai"; loadAnalytics(); } })[k]?.(); }
 $("cogBtn").onclick = () => { if (!$("setView").classList.contains("hide")) return tab("Chat"); for (const [n, v] of Object.entries(TABS)) { $(v).classList.add("hide"); $("t" + n).classList.remove("on"); } $("setView").classList.remove("hide"); $("cogBtn").classList.add("on"); loadQuoteSettings(); loadLogi(); };
 
 const say = (id, t) => { $(id).textContent = t; };
