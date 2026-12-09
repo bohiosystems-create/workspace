@@ -14,3 +14,5 @@
 12. Owner confirmation of an acceptance in one tap (WhatsApp "YES" or a tick in tellus). Held acceptances must show in tellus Logistics under "Waiting for you" (today they only arrive by email).
 13. Optional, off until after launch: auto-confirm safe acceptances (same address the quote went to, quote still valid, litres within the quote, details complete); owner told at once and can cancel.
 14. AI costs, cost per request: rename "Quote only" to "Quote" and "Quote + fulfil" to "Fulfil". Quote = only the cost of producing and sending that specific quote. Fulfil = the cost of every task after the quote is done. Add a "Total" column = Quote + Fulfil.
+15. Logistics job: fill the confirmed slot and the litres delivered automatically, from the refueller's confirmation and the fuel delivery ticket (email/WhatsApp). The owner only checks them; manual entry stays as a fallback.
+16. Every served airport needs a refueller on file (People at the airfields) before launch, or jobs there cannot be arranged.
