@@ -1,3 +1,4 @@
+import { withCostRef, contactRef } from "./usage.js";
 import { xlsxText } from "./xlsx.js";
 import { execFile } from "node:child_process";
 import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
@@ -32,7 +33,10 @@ async function extract(text: string, run: typeof runAgent): Promise<Extract | nu
 }
 const refOf = (t: string) => /\b(?:INV-)?(Q-\d{4})\b/i.exec(t)?.[1]?.toUpperCase();
 /** Returns what happened. `sender` is who wrote (email or phone) for matching when the document names no reference. */
-export async function handlePaymentProof(i: { text: string; sender: string; source: string; filename?: string }, run: typeof runAgent = runAgent, now = new Date()): Promise<string> {
+export function handlePaymentProof(i: { text: string; sender: string; source: string; filename?: string }, run: typeof runAgent = runAgent, now = new Date()): Promise<string> {
+  return withCostRef(contactRef(i.sender.includes("@") ? { email: i.sender } : { phone: i.sender }), () => handleProofInner(i, run, now));
+}
+async function handleProofInner(i: { text: string; sender: string; source: string; filename?: string }, run: typeof runAgent, now: Date): Promise<string> {
   const x = await extract(i.text, run).catch(() => null), open = bookings().filter((b) => !b.paid);
   const ref = x?.reference ? refOf(x.reference) : refOf(i.text); let b: Booking | undefined = ref ? open.find((y) => y.quoteId === ref) : undefined;
   if (!b && x?.amountUsd) { const m = open.filter((y) => Math.abs(x.amountUsd! - (y.finalInvoiceUsd ?? y.estInvoiceUsd)) / (y.finalInvoiceUsd ?? y.estInvoiceUsd) <= 0.02); if (m.length === 1) b = m[0]; }

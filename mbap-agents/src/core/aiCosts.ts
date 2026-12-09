@@ -1,6 +1,10 @@
 import { readUsage, recordUsage, type Usage } from "./usage.js";
 import { utcDay } from "./clock.js";
 import { addDay, keyOf, type Group } from "./analytics.js";
+import { loadJson } from "./persist.js";
+import { isTestQuote } from "./supplierGuard.js";
+import type { Quote } from "./quoting.js";
+import type { Job } from "./logistics.js";
 
 /**
  * tellus Analytics, "AI costs": what the AI calls cost, from our own usage log (usage.jsonl: every model call with the cost the provider
@@ -55,7 +59,8 @@ export const _resetOrCache = () => { cache = null; };
 
 /**
  * Instinct reports its own AI calls (POST /api/v1/usage) so tellus shows them beside ours, under "Instinct".
- * Body: one call { model, inputTokens, outputTokens, costUsd, ts? } or { calls: [up to 200 of those] }. Figures are checked, never trusted blindly:
+ * Body: one call { model, inputTokens, outputTokens, costUsd, ts?, quoteId? | jobId? | contactEmail? | contactPhone? } or { calls: [up to 200 of those] }.
+ * The quote (or job, or the client before the quote exists) puts the call into that request's cost. Figures are checked, never trusted blindly:
  * a cost must be 0..50 USD per call, tokens 0..5M, a time (if given) within the last 7 days and not in the future.
  */
 export function instinctUsage(b: unknown, now = new Date()): { status: number; body: unknown } {
@@ -68,8 +73,54 @@ export function instinctUsage(b: unknown, now = new Date()): { status: number; b
     if (!(typeof cost === "number" && cost >= 0 && cost <= 50)) return { status: 400, body: { error: `call ${i}: costUsd must be a number from 0 to 50` } };
     if (Number.isNaN(inT) || Number.isNaN(outT)) return { status: 400, body: { error: `call ${i}: inputTokens and outputTokens must be whole numbers from 0 to 5,000,000` } };
     let ts: string | undefined; if (c?.ts !== undefined) { const t = Date.parse(String(c.ts)); if (Number.isNaN(t) || t > now.getTime() + 5 * 60e3 || t < now.getTime() - 7 * 864e5) return { status: 400, body: { error: `call ${i}: ts must be an ISO time within the last 7 days` } }; ts = new Date(t).toISOString(); }
-    ok.push({ type: "llm", agent: "instinct", model, qty: 1, costUsd: cost, inTok: inT, outTok: outT, ...(ts ? { ts } : {}) } as any);
+    let ref: string | undefined; const qid = typeof c?.quoteId === "string" ? c.quoteId.trim() : "", jid = typeof c?.jobId === "string" ? c.jobId.trim() : "";
+    if (qid) { if (!/^Q-\d{4,}$/.test(qid)) return { status: 400, body: { error: `call ${i}: quoteId looks like Q-0001` } }; ref = qid; }
+    else if (jid) { const j = loadJson<{ jobs: Job[] }>("logistics", { jobs: [] } as any).jobs?.find((x) => x.id === jid); if (!j) return { status: 400, body: { error: `call ${i}: unknown jobId` } }; ref = j.quoteId; }
+    else { const e = typeof c?.contactEmail === "string" ? c.contactEmail.trim().toLowerCase().slice(0, 120) : "", ph = typeof c?.contactPhone === "string" ? c.contactPhone.replace(/\D/g, "").slice(0, 20) : ""; if (e || ph) ref = e ? `contact:${e}` : `contact:${ph}`; }
+    ok.push({ type: "llm", agent: "instinct", model, qty: 1, costUsd: cost, inTok: inT, outTok: outT, ...(ts ? { ts } : {}), ...(ref ? { ref } : {}) } as any);
   }
   for (const u of ok) recordUsage(u as any);
   return { status: 200, body: { recorded: ok.length } };
+}
+
+/**
+ * The cost of each client request, from first contact to delivery. Every recorded cost carries the request it served (usage.ref):
+ * a quote id, or the client ("contact:...") before the quote existed. A client's cost goes to the request it led to (their next quote
+ * within 6 hours), otherwise to their latest earlier request (within 60 days: a payment proof, a later question).
+ * "Answer and quote" is everything until the client accepted (the logistics job opened); "fulfil" is everything after.
+ * Messages without a provider price are counted, and priced from MSG_PRICE_USD ("sms=0.05,whatsapp_template=0.04,...") when set.
+ * Costs with no request (the owner's own chats, supplier price mail, untagged Instinct work) are shown as shared costs.
+ */
+const msgPrices = (): Record<string, number> => Object.fromEntries((process.env.MSG_PRICE_USD ?? "").split(",").map((x) => x.split("=").map((y) => y.trim())).filter(([k, v]) => k && Number(v) >= 0).map(([k, v]) => [k, Number(v)]));
+export function requestCosts(o: { from?: string; to?: string }, now = new Date(), usage: Usage[] = readUsage()) {
+  const quotes = loadJson<{ quotes: Quote[] }>("quotes", { quotes: [] }).quotes, jobs = loadJson<{ jobs: Job[] }>("logistics", { jobs: [] } as any).jobs ?? [], price = msgPrices();
+  const byId = new Map(quotes.map((q) => [q.id, q])), root = (id: string) => { let q = byId.get(id), n = 0; while (q?.revisionOf && byId.get(q.revisionOf) && n++ < 50) q = byId.get(q.revisionOf); return q; };
+  const keyOfC = (c: Quote["contact"]) => (c?.email ? `contact:${c.email.toLowerCase()}` : c?.phone ? `contact:${c.phone.replace(/\D/g, "")}` : "");
+  const roots = quotes.filter((q) => !q.revisionOf), byContact = new Map<string, Quote[]>();
+  for (const q of roots) { const k = keyOfC(q.contact); if (k) byContact.set(k, [...(byContact.get(k) ?? []), q]); }
+  for (const l of byContact.values()) l.sort((a, b) => a.created.localeCompare(b.created));
+  const jobOf = new Map(jobs.map((j) => [root(j.quoteId)?.id ?? j.quoteId, j]));
+  const resolve = (u: Usage): Quote | undefined => { if (!u.ref) return undefined; if (/^Q-/.test(u.ref)) return root(u.ref); const l = byContact.get(u.ref) ?? [], t = Date.parse(u.ts);
+    return l.find((q) => Date.parse(q.created) >= t && Date.parse(q.created) - t <= 6 * 3600e3) ?? [...l].reverse().find((q) => Date.parse(q.created) <= t && t - Date.parse(q.created) <= 60 * 864e5); };
+  const costOf = (u: Usage) => (typeof u.costUsd === "number" && u.costUsd > 0 ? u.costUsd : u.type !== "llm" && price[u.type] !== undefined ? price[u.type] * (u.qty || 1) : 0);
+  type Acc = { quoteUsd: number; fulfilUsd: number; aiCalls: number; messages: Record<string, number>; unpriced: number };
+  const acc = new Map<string, Acc>(), shared = { usd: 0, aiCalls: 0 }, ok = (s?: string) => !!s && /^\d{4}-\d{2}-\d{2}$/.test(s);
+  const from = ok(o.from) ? o.from! : "0000-00-00", to = ok(o.to) ? o.to! : utcDay(now), inR = (d: string) => d >= from && d <= to;
+  for (const u of usage) {
+    const q = resolve(u), c = costOf(u);
+    if (!q) { if (inR(u.ts.slice(0, 10)) && (c > 0 || u.type === "llm")) { shared.usd += c; if (u.type === "llm") shared.aiCalls += u.qty || 1; } continue; }
+    const a = acc.get(q.id) ?? { quoteUsd: 0, fulfilUsd: 0, aiCalls: 0, messages: {}, unpriced: 0 }, j = jobOf.get(q.id);
+    if (j && u.ts >= j.created) a.fulfilUsd += c; else a.quoteUsd += c;
+    if (u.type === "llm") a.aiCalls += u.qty || 1; else { a.messages[u.type] = (a.messages[u.type] ?? 0) + (u.qty || 1); if (!(typeof u.costUsd === "number") && price[u.type] === undefined && u.type !== "email_sent") a.unpriced += u.qty || 1; }
+    acc.set(q.id, a);
+  }
+  const rows = roots.filter((q) => inR(utcDay(new Date(q.created)))).map((q) => { const a = acc.get(q.id) ?? { quoteUsd: 0, fulfilUsd: 0, aiCalls: 0, messages: {}, unpriced: 0 }, j = jobOf.get(q.id);
+    return { quoteId: q.id, created: q.created, test: isTestQuote(q), client: q.contact?.company || q.contact?.name || "", airport: q.airport ?? "", litres: q.litres ?? null,
+      stage: j?.status === "fuelled" ? "fulfilled" : j ? "accepted" : q.status, quoteUsd: r4(a.quoteUsd), fulfilUsd: r4(a.fulfilUsd), totalUsd: r4(a.quoteUsd + a.fulfilUsd), aiCalls: a.aiCalls, messages: a.messages, unpricedMessages: a.unpriced }; })
+    .sort((a, b) => b.created.localeCompare(a.created));
+  const avg = (xs: number[]) => (xs.length ? r4(xs.reduce((s, x) => s + x, 0) / xs.length) : null), done = rows.filter((r) => r.stage === "fulfilled");
+  return { from: ok(o.from) ? from : rows.at(-1)?.created.slice(0, 10) ?? utcDay(now), to,
+    summary: { requests: rows.length, fulfilled: done.length, avgAnswerQuoteUsd: avg(rows.map((r) => r.quoteUsd)), avgFulfilUsd: avg(done.map((r) => r.fulfilUsd)), avgFullUsd: avg(done.map((r) => r.totalUsd)),
+      sharedUsd: r4(shared.usd), sharedAiCalls: shared.aiCalls, sharedPerRequestUsd: rows.length ? r4(shared.usd / rows.length) : null, unpricedMessages: rows.reduce((s, r) => s + r.unpricedMessages, 0) },
+    requests: rows.slice(0, 300) };
 }

@@ -1,3 +1,4 @@
+import { withCostRef, contactRef } from "./usage.js";
 import { runAgent } from "./agent.js";
 import { audit } from "./audit.js";
 import { buildAck } from "./ackModel.js";
@@ -18,7 +19,7 @@ export async function handleQuoteText(m: { channel: "sms" | "whatsapp"; from: st
   if (OPT_OUT.test(m.text)) { suppress(key, `stop by ${m.channel}`); return "handled"; } if (isSuppressed(key)) return "skipped";
   recordPromise(key, new Date(now.getTime() + cfg().slaMinutes * 60_000), m.text, now);
   const say = async (t: string) => { if (m.channel === "sms") await sendSms(m.from, t, { audience: "client" }); else await sendWhatsAppText(m.from, t, { audience: "client" }); };
-  if (cfg().ackInstantly && mayWrite(key, now)) { try { await say(await buildAck(m.echo ?? m.text, run, "short")); } catch (e) { audit({ type: "quote_ack_failed", channel: m.channel, error: String(e).slice(0, 120) }); } }
+  if (cfg().ackInstantly && mayWrite(key, now)) { try { await withCostRef(contactRef({ phone: num }), async () => say(await buildAck(m.echo ?? m.text, run, "short"))); } catch (e) { audit({ type: "quote_ack_failed", channel: m.channel, error: String(e).slice(0, 120) }); } }
   queueInbound({ channel: m.channel, from: num, text: m.text, openQuotes: openQuotesFor({ phone: num }).map((q) => q.id) }, now); audit({ type: "quote_text_handed_to_instinct", channel: m.channel });
   return "handled";
 }

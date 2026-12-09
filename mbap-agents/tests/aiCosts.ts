@@ -50,3 +50,43 @@ console.log("ai costs ok");
   assert.equal(instinctUsage({ costUsd: 0.01 }, t).status, 400);
   const mine = readUsage().filter((u) => u.agent === "instinct"); assert.equal(mine.length, 1); assert.deepEqual([mine[0].ts, mine[0].inTok, mine[0].outTok, mine[0].costUsd], ["2026-12-09T11:00:00.000Z", 1200, 300, 0.011]);
   console.log("instinct usage ok"); }
+
+// cost per request: every cost goes to the request it served; quote stage until the client accepted, fulfil after
+{ const { requestCosts } = await import("../src/core/aiCosts.js"); const { withCostRef, recordUsage, readUsage, contactRef } = await import("../src/core/usage.js"); const { saveJson } = await import("../src/core/persist.js");
+  await withCostRef("Q-0009", async () => { await Promise.resolve(); recordUsage({ type: "llm", agent: "x", model: "m", qty: 1, costUsd: 0.5 }); });
+  assert.equal(readUsage().at(-1)!.ref, "Q-0009", "a cost recorded inside withCostRef carries the request, across awaits");
+  recordUsage({ type: "llm", agent: "x", model: "m", qty: 1 }); assert.equal(readUsage().at(-1)!.ref, undefined, "and nothing outside it");
+  assert.equal(contactRef({ email: " Ops@Air.example " }), "contact:ops@air.example"); assert.equal(contactRef({ phone: "+971 50 123" }), "contact:97150123");
+  const q = (id: string, created: string, o: any = {}) => ({ id, created, updated: created, status: "sent", channel: "email", contact: { email: "ops@air.example", company: "Air" }, flags: [], missing: [], infoRequests: 0, ...o });
+  saveJson("quotes", { seq: 4, quotes: [q("Q-0001", "2026-12-09T08:00:05Z", { airport: "OMDB", litres: 8000, contact: { email: "ops@air.example", company: "TEST" } }), q("Q-0002", "2026-12-09T08:30:00Z", { revisionOf: "Q-0001" }),
+    q("Q-0003", "2026-12-09T09:00:00Z", { contact: { email: "other@b.example" } })], processed: [], acks: {}, promises: {} });
+  saveJson("logistics", { n: 1, jobs: [{ id: "U-0001", quoteId: "Q-0002", created: "2026-12-09T10:00:00Z", updated: "2026-12-10T09:00:00Z", status: "fuelled", events: [] }], messages: [], parties: [], alerts: [] });
+  process.env.MSG_PRICE_USD = "sms=0.05, whatsapp_text=0";
+  const L = (ts: string, ref: string | undefined, costUsd: number, o: any = {}) => ({ ts, type: "llm", qty: 1, model: "m", costUsd, ...(ref ? { ref } : {}), ...o });
+  const usage: any[] = [
+    L("2026-12-09T08:00:00Z", "contact:ops@air.example", 0.01),      // the "received" note, seconds before the quote existed
+    L("2026-12-09T08:00:06Z", "Q-0001", 0.10),                        // reading the client's words, review
+    L("2026-12-09T08:30:01Z", "Q-0002", 0.05),                        // a revision: same request
+    { ts: "2026-12-09T08:31:00Z", type: "email_sent", qty: 1, ref: "Q-0002" },
+    L("2026-12-09T10:00:00Z", "Q-0002", 0.20),                        // after acceptance: fulfil
+    { ts: "2026-12-09T11:00:00Z", type: "sms", qty: 2, ref: "Q-0001" }, // priced from MSG_PRICE_USD
+    { ts: "2026-12-09T11:05:00Z", type: "whatsapp_template", qty: 1, ref: "Q-0001" }, // no price: counted only
+    L("2026-12-11T09:00:00Z", "contact:ops@air.example", 0.03),      // a payment proof two days later: latest earlier request
+    L("2026-12-09T09:00:30Z", "Q-0003", 0.07),
+    L("2026-12-09T12:00:00Z", undefined, 0.40),                       // the owner's chat: shared
+    L("2026-12-09T12:00:00Z", "contact:nobody@z.example", 0.02),     // a client who never got a quote: shared
+  ];
+  const r = requestCosts({ from: "2026-12-09", to: "2026-12-11" }, new Date("2026-12-11T12:00:00Z"), usage);
+  const a = r.requests.find((x) => x.quoteId === "Q-0001")!, b = r.requests.find((x) => x.quoteId === "Q-0003")!;
+  assert.equal(r.requests.length, 2, "a revision is not a separate request");
+  assert.deepEqual([a.test, a.stage, a.quoteUsd, a.fulfilUsd, a.totalUsd, a.aiCalls, a.unpricedMessages], [true, "fulfilled", 0.16, 0.33, 0.49, 5, 1]);
+  assert.deepEqual(a.messages, { email_sent: 1, sms: 2, whatsapp_template: 1 });
+  assert.deepEqual([b.stage, b.quoteUsd, b.fulfilUsd], ["sent", 0.07, 0]);
+  assert.deepEqual([r.summary.requests, r.summary.fulfilled, r.summary.avgAnswerQuoteUsd, r.summary.avgFulfilUsd, r.summary.avgFullUsd, r.summary.sharedUsd, r.summary.sharedAiCalls], [2, 1, 0.115, 0.33, 0.49, 0.42, 2]);
+  delete process.env.MSG_PRICE_USD;
+  // Instinct can tag its calls with the quote, the job or the client
+  const { instinctUsage } = await import("../src/core/aiCosts.js"), t = new Date("2026-12-09T12:00:00Z");
+  assert.equal(instinctUsage({ calls: [{ model: "m", costUsd: 0.01, jobId: "U-0001" }, { model: "m", costUsd: 0.01, contactEmail: "Ops@Air.example" }, { model: "m", costUsd: 0.01, quoteId: "Q-0003" }] }, t).status, 200);
+  assert.deepEqual(readUsage().slice(-3).map((u) => u.ref), ["Q-0002", "contact:ops@air.example", "Q-0003"]);
+  assert.equal(instinctUsage({ model: "m", costUsd: 0.01, jobId: "U-9999" }, t).status, 400);
+  console.log("cost per request ok"); }

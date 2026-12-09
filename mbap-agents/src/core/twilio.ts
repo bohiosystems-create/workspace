@@ -2,7 +2,7 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import { appendFileSync, mkdirSync } from "node:fs";
 import { audit } from "./audit.js";
 import { DATA_DIR } from "./persist.js";
-import { recordUsage } from "./usage.js";
+import { recordUsage, withCostRef } from "./usage.js";
 import { scrubOutbound } from "./supplierSecrecy.js";
 import { checkGate, type Gate } from "./outgate.js";
 
@@ -20,7 +20,7 @@ async function post(kind: "sms" | "call", form: Record<string, string>): Promise
   if (!res.ok) throw new Error(`Twilio ${kind} failed (${res.status}): ${(await res.text()).slice(0, 200)}`);
   audit({ type: "twilio_sent", via: "twilio", id, kind, to: form.To }); return id;
 }
-export const sendSms = async (to: string, body: string, gate: Gate): Promise<string> => (checkGate(gate, to, "sms", "text"), post("sms", { To: plus(to), Body: scrubOutbound(body, to, "SMS").slice(0, 1500) }));
+export const sendSms = async (to: string, body: string, gate: Gate): Promise<string> => (checkGate(gate, to, "sms", "text"), withCostRef(gate.quoteId, () => post("sms", { To: plus(to), Body: scrubOutbound(body, to, "SMS").slice(0, 1500) })));
 const esc = (t: string) => t.replace(/[<>&"']/g, " ");
 /** An information-only call: it says the message twice and ends. Nothing can be approved by phone. */
 export const callOwner = (say: string) => !ownerPhone() ? Promise.reject(new Error("OWNER_PHONE is not set")) : post("call", { To: plus(ownerPhone()), Twiml: `<Response><Say voice="alice">${esc(say)}</Say><Pause length="1"/><Say voice="alice">${esc(say)}</Say></Response>` });

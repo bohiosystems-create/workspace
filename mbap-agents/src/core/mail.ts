@@ -46,7 +46,7 @@ export async function sendMail(m0: Mail): Promise<string> {
   checkGate(m0.gate, m0.to, "email", `${m0.kind} ${m0.ref}`);
   // house rule: no supplier is ever named to anyone but the owner (a supplier may see its own details)
   const m = withOwnerCc({ ...m0, subject: scrubOutbound(m0.subject, m0.to, "email", true), body: scrubOutbound(m0.body, m0.to, "email") });
-  recordUsage({ type: "email_sent", qty: 1 });
+  recordUsage({ type: "email_sent", qty: 1, ...(m0.gate?.quoteId ? { ref: m0.gate.quoteId } : {}) });
   const id = `MAIL-${Date.now().toString(36)}`;
   if (configured()) {
     const res = await fetch(`https://graph.microsoft.com/v1.0/users/${encodeURIComponent(m.from ?? process.env.MAIL_SENDER!)}/sendMail`, {
