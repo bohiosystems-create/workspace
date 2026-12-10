@@ -135,7 +135,7 @@ export function requestCosts(o: { from?: string; to?: string }, now = new Date()
     acc.set(q.id, a);
   }
   const rows = roots.filter((q) => inR(utcDay(new Date(q.created)))).map((q) => { const a = acc.get(q.id) ?? { quoteUsd: 0, fulfilUsd: 0, aiCalls: 0, messages: {}, unpriced: 0, unpricedAi: 0, estAi: 0 }, j = jobOf.get(q.id);
-    return { quoteId: q.id, created: q.created, test: isTestQuote(q), client: q.contact?.company || q.contact?.name || "", airport: q.airport ?? "", litres: q.litres ?? null,
+    return { quoteId: q.id, created: q.created, test: isTestQuote(q), client: q.contact?.company || q.contact?.name || q.contact?.email || q.contact?.phone || "", airport: q.airport ?? "", litres: q.litres ?? null,
       stage: j?.status === "fuelled" ? "fulfilled" : j ? "accepted" : q.status, quoteUsd: r4(a.quoteUsd), fulfilUsd: r4(a.fulfilUsd), totalUsd: r4(a.quoteUsd + a.fulfilUsd), aiCalls: a.aiCalls, estimatedAiCalls: a.estAi, unpricedAiCalls: a.unpricedAi, messages: a.messages, unpricedMessages: a.unpriced }; })
     .sort((a, b) => b.created.localeCompare(a.created));
   // Quote = only what producing and sending that quote cost; Fulfil = everything after the client accepted. Costs tied to no request

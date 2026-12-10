@@ -55,8 +55,19 @@ export function textToHtml(t: string): string {
   const esc = t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\*\*([^*\n]+)\*\*/g, "<b>$1</b>").replace(/\{\{client\}\}([\s\S]*?)\{\{\/client\}\}/g, '<div style="background:#e3f5e9;border-left:4px solid #11734b;padding:8px 12px;margin:0 0 12px;white-space:pre-wrap">$1</div>');
   return `<div style="font-family:Arial,sans-serif;font-size:14px;white-space:pre-wrap">${esc}</div>`;
 }
+/** While WhatsApp is not connected, the owner's emails never tell him to use it: clauses and sentences that mention it are taken out. */
+export function withoutWhatsApp(t: string): string {
+  if (process.env.WHATSAPP_TOKEN && (process.env.WHATSAPP_PHONE_ID || process.env.WHATSAPP_LINES)) return t;
+  return t.split("\n").map((line) => { if (!/whatsapp/i.test(line)) return line;
+    const l = line.replace(/\s*\([^()]*whatsapp[^()]*\)/gi, "") // "(email and WhatsApp)"
+      .replace(/\b(?:on\s+|by\s+|via\s+)?WhatsApp\s+(?:or|and)\s+/gi, "") // "WhatsApp or the Quotes tab"
+      .replace(/(^|[.!?]\s+)[^,.;!?]*\bWhatsApp\b[^,.;!?]*,\s*(?:or|and)\s+(\w)/gi, (_m, a, c) => `${a}${c.toUpperCase()}`) // "Reply YES on WhatsApp, or approve in tellus"
+      .replace(/,?\s*\b(?:or|and)\s+[^,.;!?]*?\bWhatsApp\b/gi, ""); // "..., or reply YES on WhatsApp" / "by email or WhatsApp"
+    return l.split(/(?<=[.!?])\s+/).filter((x) => !/whatsapp/i.test(x)).join(" "); }).join("\n").replace(/\n{3,}/g, "\n\n");
+}
 export async function sendMail(m0: Mail): Promise<string> {
   checkGate(m0.gate, m0.to, "email", `${m0.kind} ${m0.ref}`);
+  if (m0.gate?.audience === "owner") m0 = { ...m0, subject: withoutWhatsApp(m0.subject), body: withoutWhatsApp(m0.body) };
   // house rule: no supplier is ever named to anyone but the owner (a supplier may see its own details)
   const m = withOwnerCc({ ...m0, subject: scrubOutbound(m0.subject, m0.to, "email", true), body: scrubOutbound(m0.body, m0.to, "email") });
   recordUsage({ type: "email_sent", qty: 1, ...(m0.gate?.quoteId ? { ref: m0.gate.quoteId } : {}) });

@@ -1,3 +1,4 @@
+import { waConfigured } from "./whatsapp.js";
 import { dubaiDay } from "./clock.js";
 import { randomBytes } from "node:crypto";
 import { audit } from "./audit.js";
@@ -86,7 +87,7 @@ export async function holdAccept(quoteId: string, details: Omit<L.SaleInput, "qu
 /** The "Confirm acceptance" message to the owner (email and WhatsApp), sent once per held acceptance. */
 export async function askOwnerToConfirm(quoteId: string): Promise<void> {
     const s = pend(), q = Q.getQuote(quoteId); if (!q || !s[quoteId]) return; const d = s[quoteId].details, f = Object.entries(d).map(([k, v]) => `  ${k}: ${v}`).join("\n") || "  (no flight details yet)";
-    await tellOwner(`Confirm acceptance: ${q.id} ${q.airport ?? ""}`, `${q.contact.company ?? q.contact.name ?? q.contact.email ?? q.contact.phone} accepted ${q.id}: ${q.litres?.toLocaleString("en-US") ?? "?"} L at ${q.airport ?? "?"}, USD ${q.priceUsdPerL ?? "?"}/L.\n\nNothing has been recorded yet: no sale, no booking, no fuel arrangements. Check with the client if anything looks unusual.\n\nFlight details so far:\n${f}\n\nTo confirm: reply YES on WhatsApp (or "YES ${q.id}"), or tick it in tellus (Logistics, Waiting for you), or reply to this email with: confirm ${s[quoteId].code}\nTo refuse: NO on WhatsApp, the cross in tellus, or refuse ${s[quoteId].code} by email.`, `accept:${q.id}`).catch(() => undefined);
+    await tellOwner(`Confirm acceptance: ${q.id} ${q.airport ?? ""}`, `${q.contact.company ?? q.contact.name ?? q.contact.email ?? q.contact.phone} accepted ${q.id}: ${q.litres?.toLocaleString("en-US") ?? "?"} L at ${q.airport ?? "?"}, USD ${q.priceUsdPerL ?? "?"}/L.\n\nNothing has been recorded yet: no sale, no booking, no fuel arrangements. Check with the client if anything looks unusual.\n\nFlight details so far:\n${f}\n\n${waConfigured() ? `To confirm: reply YES on WhatsApp (or "YES ${q.id}"), or tick it in tellus (Logistics, Waiting for you), or reply to this email with: confirm ${s[quoteId].code}\nTo refuse: NO on WhatsApp, the cross in tellus, or refuse ${s[quoteId].code} by email.` : `To confirm: reply to this email with: confirm ${s[quoteId].code}, or tick it in tellus (Logistics, Waiting for you).\nTo refuse: reply with: refuse ${s[quoteId].code}, or the cross in tellus.`}`, `accept:${q.id}`).catch(() => undefined);
 }
 /** The owner's answer. Only the owner (panel, owner desk, verified owner email with the code, owner WhatsApp number) reaches this. */
 export async function decideAccept(quoteId: string, confirm: boolean, now = new Date()): Promise<string> {

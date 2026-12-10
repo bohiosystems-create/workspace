@@ -56,7 +56,7 @@ assert.ok(outbox().slice(n).some((m) => m.to === "owner@mbap.example" && m.subje
 // the acceptance: held, the owner asked at once, the client told it is being confirmed (and asked for what is missing)
 n = outbox().length; assert.equal(await DI.handleClientReply(Q.getQuote(q1.id)!, "Accepted. Registration 5Y-ABC, G650, ETA 2026-12-20 14:30 UTC.", W, V, NOW), "accept_held");
 const p = IG.pendingAccept(q1.id)!; assert.deepEqual([p.details.registration, p.details.aircraftType, p.details.eta], ["5Y-ABC", "G650", "2026-12-20 14:30 UTC"], "the AI reads an ETA written in a sentence; code checks it is there");
-const out1 = outbox().slice(n); assert.ok(out1.some((m) => m.to === "owner@mbap.example" && /^Confirm acceptance/.test(m.subject) && /reply YES on WhatsApp/.test(m.body)), "owner asked at once, with the one-tap YES");
+const out1 = outbox().slice(n); assert.ok(out1.some((m) => m.to === "owner@mbap.example" && /^Confirm acceptance/.test(m.subject) && /To confirm: reply to this email with: confirm [A-F0-9]{6}/.test(m.body) && !/WhatsApp/.test(m.body)), "owner asked at once, by email (WhatsApp is not connected here)");
 const note = out1.find((m) => m.to === "ops@charter.example")!; assert.match(note.body, /we have your acceptance of Q-\d{4}/); assert.match(note.body, /ETD \(date, time/); assert.doesNotMatch(note.body, /ETA \(date/); assert.equal(note.from, "sales@mbap.example");
 assert.equal(L.listJobs().length, 0, "nothing is recorded before the owner confirms");
 // the client sends the rest before the owner answers: kept on the held acceptance

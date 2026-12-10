@@ -73,4 +73,18 @@ export const quoteContextTool = betaZodTool({
   inputSchema: z.object({ id: z.string() }),
   run: async (i: any) => { if (actor() === "external") return NOT_FOR_CUSTOMERS; const q = Q.getQuote(i.id); return q ? JSON.stringify({ id: q.id, status: q.status, customerMessage: q.requestText ?? q.request, summaryByIntakeAgent: q.request, airport: q.airport, litres: q.litres, priceUsdPerL: q.priceUsdPerL, totalUsd: q.totalUsd, validUntil: q.validUntil, requestedPrice: q.requestedPrice, upliftDate: q.upliftDate, aircraft: q.aircraft, flags: q.flags, checks: q.checks }) : "unknown quote"; },
 });
+/** The owner tells the owner desk what to answer a client: it goes as a reply in that client's own email thread (or on their channel), signed by the desk. */
+export const replyToClientTool = betaZodTool({
+  name: "reply_to_client",
+  description: "OWNER ONLY. Send a message to the client of a quote (Q-0007) or order (U-0002), as a reply in the client's own email thread (or on WhatsApp/SMS if that is how they wrote). Use it when the owner tells you to answer a client. Write the message in plain words as the owner asked; no price unless the owner gave it, nothing internal (cost, margin, floor, supplier names). The desk signature is added by code.",
+  inputSchema: z.object({ ref: z.string().describe("Q-0007 or U-0002"), message: z.string().min(2).max(2000) }),
+  run: async (i: { ref: string; message: string }) => {
+    if (actor() !== "internal") return NOT_FOR_CUSTOMERS;
+    const ref = i.ref.trim().toUpperCase(), { getJob } = await import("../core/logistics.js"), q = /^U-\d+$/.test(ref) ? Q.getQuote(getJob(ref)?.quoteId ?? "") : Q.getQuote(ref); if (!q) return `REFUSED: no quote or order ${ref}.`;
+    const { looksInternal } = await import("../core/instinctRelay.js"), { signed } = await import("../core/clientWriter.js");
+    if (looksInternal(i.message) || /\b(margin|floor|our cost|supplier)\b/i.test(i.message)) return "REFUSED: the message contains internal wording (cost, margin, floor or supplier). Rewrite it without that.";
+    try { const via = await Q.messageClient(q.id, `Re: ${q.threadSubject?.replace(/^re:\s*/i, "") ?? "your fuel request"} (${ref})`, signed(i.message)); return `Sent to ${q.contact.email ?? q.contact.phone} (${via}${q.thread ? ", in their email thread" : ""}).`; }
+    catch (e) { return `FAILED: ${String((e as Error).message ?? e).slice(0, 200)}`; }
+  },
+});
 export const quoteTools = [clientSaidNoTool, reviewQuoteTool, quoteContextTool, draftQuoteTool, negotiateQuoteTool, myQuotesTool, todaysPriceTool, decideQuoteTool, editQuoteTool, setClientPriceTool];

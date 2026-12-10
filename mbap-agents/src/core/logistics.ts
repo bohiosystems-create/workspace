@@ -18,7 +18,7 @@ import { isSuppressed, ownerMailbox } from "./outreach.js";
 import { sendWhatsAppText, waConfigured, digits } from "./whatsapp.js";
 import { isOwnerNumber } from "./lines.js";
 import { looksLikePnl } from "./pnlGuard.js";
-import { getQuote, threadOf, markConfirmed, mayWrite, servedAirports, type Contact, type Quote } from "./quoting.js";
+import { getQuote, threadOf, setDetailsAsked, markConfirmed, mayWrite, servedAirports, type Contact, type Quote } from "./quoting.js";
 import { listSuppliers } from "./procurement.js";
 import { getAirport } from "../data/airports.js";
 import type { Session } from "./types.js";
@@ -100,6 +100,7 @@ export async function confirmSale(i: SaleInput, o: Origin | "panel", now = new D
   const s = st(); let j = s.jobs.find((x) => x.quoteId === q.id && x.status !== "cancelled"), created = false;
   if (!j) { { const std = q.standardUsdPerL ?? q.priceUsdPerL; if (std !== undefined && q.priceUsdPerL !== undefined) recordSale(q.id, q.litres, discountOf(std, q.priceUsdPerL, q.litres), q.upliftDate, now); if (q.priceUsdPerL !== undefined) logBooking({ quoteId: q.id, client: [q.contact.company, q.contact.name].filter(Boolean).join(", ") || (q.contact.email ?? q.contact.phone ?? "?"), airport: q.airport!, upliftDate: q.upliftDate, priceUsdPerL: q.priceUsdPerL, litres: q.litres }, now); } j = { id: `U-${String(++s.seq).padStart(4, "0")}`, quoteId: q.id, created: now.toISOString(), updated: now.toISOString(), status: "awaiting_details", channel: q.channel, contact: { ...q.contact }, mailbox: q.mailbox, threadSubject: q.threadSubject, airport: q.airport, airportName: q.airportName ?? q.airport, quotedLitres: q.litres, details: {}, infoRequests: 0, events: [] }; s.jobs.push(j); created = true; }
   if (j.status === "fuelled") return { ok: false, error: `${j.id} is already fuelled` };
+  if (created) { if (q.litres) j.details.litres ??= q.litres; if (q.aircraft) j.details.aircraftType ??= q.aircraft; if (q.registration && /^[A-Z0-9-]{2,10}$/.test(q.registration)) j.details.registration ??= q.registration; } // what the quotation already has is never asked again
   const before = JSON.stringify(j.details), d = j.details;
   const set = (k: keyof Details, v: string | undefined, n = 80) => { const t = clean(v, n); if (t) (d as any)[k] = t; };
   set("aircraftType", i.aircraftType, 60); set("operatorName", i.operatorName, 100); set("itinerary", i.itinerary, 200); set("crewName", i.crewName, 80); set("crewPhone", i.crewPhone, 40);
@@ -121,10 +122,13 @@ export async function confirmSale(i: SaleInput, o: Origin | "panel", now = new D
   if (missing.length && j.status === "awaiting_details") await askCustomer(j, missing, now);
   return { ok: true, job: getJob(j.id)!, missing, created };
 }
-export const detailsRequestText = (j: Job, missing: string[]) => `Thank you for confirming. To arrange your fuel at ${j.airportName} (${j.airport}) we need the following for the refuelling team (reference ${j.id}):\n\n${missing.map((k) => `- ${REQUIRED_LABELS[k] ?? k}`).join("\n")}\n\nPlease reply with these details. Your confirmed quotation stands for ${j.quotedLitres.toLocaleString("en-US")} litres.\n\nMBAP Logistics`;
+export const detailsRequestText = (j: Job, missing: string[]) => `Thank you for confirming. To arrange your fuel at ${j.airportName} (${j.airport}) we need the following for the refuelling team (reference ${j.id}):\n\n${missing.map((k) => `- ${REQUIRED_LABELS[k] ?? k}`).join("\n")}\n\nPlease reply with these details. Your confirmed quotation stands for ${j.quotedLitres.toLocaleString("en-US")} litres.`;
+/** One "details needed" email: none when the client was already asked for exactly these (in the acceptance note) within two days, or has answered them. */
 async function askCustomer(j: Job, missing: string[], now: Date) {
+  const q = getQuote(j.quoteId), asked = q?.detailsAsked; if (asked && Date.parse(asked.at) > now.getTime() - 48 * 36e5 && missing.every((k) => asked.items.includes(k))) { audit({ type: "logistics_ask_skipped", job: j.id, why: "already asked" }); return; }
   if (j.infoRequests >= 3 || !mayWrite(j.contact.email ?? j.contact.phone ?? "", now)) return;
-  try { await deliverCustomer(j, `Re: ${j.threadSubject?.replace(/^re:\s*/i, "") ?? "your fuel order"} (${j.id}: flight details)`, detailsRequestText(j, missing)); const s = st(), x = s.jobs.find((y) => y.id === j.id); if (x) { x.infoRequests++; save(s); } } catch (e) { audit({ type: "logistics_ask_failed", job: j.id, error: String(e).slice(0, 120) }); }
+  try { const { writeClient } = await import("./clientWriter.js"), w = await writeClient({ purpose: `Thank them for confirming their order (reference ${j.id}, ${j.airportName} ${j.airport}) and say that to arrange the fuel with the refuelling team we need a few flight details, listed after your text.`, clientWords: q?.requestText ?? "", facts: [`reference ${j.id}`, `airport ${j.airportName} (${j.airport})`, `${j.quotedLitres.toLocaleString("en-US")} litres`], questions: missing.map((k) => REQUIRED_LABELS[k] ?? k), fallback: `Thank you for confirming. To arrange your fuel at ${j.airportName} (${j.airport}) with the refuelling team, please send us (reference ${j.id}):` });
+    await deliverCustomer(j, `Re: ${j.threadSubject?.replace(/^re:\s*/i, "") ?? "your fuel order"} (${j.id}: flight details)`, w.text); const s = st(), x = s.jobs.find((y) => y.id === j.id); if (x) { x.infoRequests++; save(s); } if (q) setDetailsAsked(q.id, missing, now); } catch (e) { audit({ type: "logistics_ask_failed", job: j.id, error: String(e).slice(0, 120) }); }
 }
 async function deliverCustomer(j: Job, subject: string, body: string) {
   if (j.channel === "instinct") { // older jobs opened through Instinct: queued as before, and a client with an email address gets it from the quote mailbox straight away
