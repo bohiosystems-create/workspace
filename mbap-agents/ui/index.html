@@ -58,7 +58,7 @@ textarea{width:100%;min-height:240px;resize:vertical}
 .legend{display:flex;gap:14px;font-size:.85em;margin:2px 0 6px}.legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px;vertical-align:-1px}
 .tip{position:absolute;pointer-events:none;background:#fff;border:1px solid var(--line);padding:6px 9px;font-size:12px;box-shadow:0 3px 12px rgba(0,0,0,.15);white-space:nowrap;z-index:2}
 .tip b{font-size:13px;font-variant-numeric:tabular-nums}.tip .key{display:inline-block;width:12px;height:2px;vertical-align:middle;margin-right:6px}
-.tcard{border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin-top:14px;box-shadow:0 3px 12px rgba(0,0,0,.12)}.tcard table.an{width:100%;margin-top:6px}.tcard td,.tcard th{white-space:nowrap}
+.vbar{display:inline-block;width:70px;height:8px;background:#e6e6e6;border-radius:4px;vertical-align:middle;overflow:hidden}.vbar span{display:block;height:100%;background:#2a4ca6;border-radius:4px}.vrec{margin-left:8px;font-size:.78em;font-weight:700;padding:1px 7px;border-radius:9px;background:#e3f5e9;color:#11734b;border:1px solid #11734b}td.vname{text-align:left!important}td.vwhy{white-space:normal!important;text-align:left!important;min-width:260px;font-size:.88em}.tcard{border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin-top:14px;box-shadow:0 3px 12px rgba(0,0,0,.12)}.tcard table.an{width:100%;margin-top:6px}.tcard td,.tcard th{white-space:nowrap}
 table.an{border-collapse:collapse;font-variant-numeric:tabular-nums;font-size:.9em}table.an th,table.an td{border-bottom:1px solid #ddd;padding:4px 10px;text-align:right}table.an th:first-child,table.an td:first-child{text-align:left}
 #login{position:fixed;inset:0;background:var(--bg);display:flex;align-items:center;justify-content:center;z-index:9}
 #login form{display:flex;flex-direction:column;gap:12px;width:min(320px,90vw)}
@@ -168,7 +168,7 @@ table.an{border-collapse:collapse;font-variant-numeric:tabular-nums;font-size:.9
         <div class="note">The day after a due day with no price, a short reminder goes to that supplier (if switched on in Settings) and you are told. Only approved suppliers are chased.</div>
         <div id="supBox"></div>
       </details>
-      <details class="past pfold" id="pfVol"><summary>Supplier volumes and recommendations</summary><div id="volBox"></div></details>
+      <details class="past pfold" id="pfVol"><summary id="pfVolSum">Supplier volumes and recommendations</summary><div id="volBox"></div></details>
       <details class="past pfold" id="pfSend"><summary id="pfSendSum">Supplier emails waiting to send</summary><div id="sendBox"></div></details>
       <details class="past pfold" id="pfSrc"><summary id="pfSrcSum">Sourcing new airports</summary>
         <div class="note">Instinct finds suppliers; code writes the enquiry. For a TEST quote or before launch nothing is sent: you see what would have been sent.</div>
@@ -464,7 +464,7 @@ function pFilter() { const q = pFold($("pSearch").value.trim()), viaSup = new Se
   for (const x of pSups) x.node.classList.toggle("hide", !!q && !x.hay.includes(q) && !x.airports.some((a) => viaAp.has(a)));
   say("pCount", q ? `${n} of ${pRows.length} airport${pRows.length === 1 ? "" : "s"}` : ""); }
 $("pSearch").oninput = pFilter;
-const pfTouched = new Set(); // sections the owner opened or closed himself keep his choice, also across reloads
+const pfTouched = new Set(); // sections the owner opened or closed himself keep their choice, also across reloads
 for (const d of document.querySelectorAll("details.pfold")) { try { if (localStorage.getItem("pf:" + d.id) === "1") { d.open = true; pfTouched.add(d.id); } else if (localStorage.getItem("pf:" + d.id) === "0") pfTouched.add(d.id); } catch {} d.querySelector("summary").addEventListener("click", () => setTimeout(() => { pfTouched.add(d.id); try { localStorage.setItem("pf:" + d.id, d.open ? "1" : "0"); } catch {} }, 0)); } // only the owner's own clicks are remembered
 async function loadPrices() {
   const d = await get("/api/quotes"), box = $("pBox"); box.textContent = "";
@@ -510,7 +510,52 @@ async function loadPrices() {
     const info = el("span", x.lateSince ? "late" : "note", x.status !== "approved" && x.status !== "incumbent" ? `${x.status}: never chased` : x.lateSince ? `LATE: prices due ${x.lateSince} not received${x.chasedFor === x.lateSince ? " (chased)" : ""}` : x.cadence ? `last price ${x.lastPrice || "none"} · next due ${x.nextDue}` : `last price ${x.lastPrice || "none"}`);
     const stSel = el("select"); for (const v of ["approved", "incumbent", "prospect", "blocked"]) { const o = el("option", "", v); o.value = v; stSel.append(o); } stSel.value = x.status; stSel.title = "Status"; stSel.onchange = () => act("/api/suppliers/status", { id: x.id, status: stSel.value }, x.name + " is now " + stSel.value);
     row.append(el("b", "", x.name), el("span", "note", (x.airports || []).join(" ") + (x.email ? " · " + x.email : " · no email")), stSel, ev, wd, dm, b, info); sb.append(row); pSups.push({ node: row, airports: (x.airports || []).map((a) => String(a).toUpperCase()), hay: pFold([x.name, x.country].join(" ")) }); }
-  pFilter();
+  pFilter(); loadVolumes().catch((e) => { $("volBox").textContent = e.message; });
+}
+/* Litres we bring each supplier (worldwide and per continent) and which supplier tellus recommends for each order. The owner always chooses. */
+async function loadVolumes() {
+  const d = await get("/api/suppliers/volumes"), box = $("volBox"); box.textContent = ""; { const m = el("div", "", ""); m.id = "volMsg"; m.setAttribute("role", "status"); m.style.fontWeight = "700"; box.append(m); }
+  const L = (n) => Math.round(n).toLocaleString("en-US") + " L", pc = (x) => Math.round(x * 100) + "%", usd4 = (x) => x.toFixed(4);
+  $("pfVolSum").textContent = `Supplier volumes and recommendations${d.waiting.length ? ` (${d.waiting.length} to choose)` : ""}`;
+  if (d.waiting.length && !pfTouched.has("pfVol")) $("pfVol").open = true;
+  const act = async (path, body) => { try { const r = await post(path, body); if (r.error) throw new Error(r.error); await loadVolumes(); say("volMsg", r.result || "Saved"); } catch (e) { say("volMsg", e.message); } };
+  const candTable = (rec, pick) => { const head = ["Supplier", "Cost USD/L", "vs cheapest", "Extra on order", "Our litres worldwide", `In ${rec.continent}`, "Why"], t = el("table", "an"), hr = el("tr");
+    if (pick) head.unshift(""); for (const h of head) hr.append(el("th", "", h)); t.append(hr);
+    for (const c of rec.candidates) { const tr = el("tr"), td = (x) => { const e = el("td", "", x); tr.append(e); return e; };
+      if (pick) { const r = el("input"); r.type = "radio"; r.name = pick.name; r.value = c.supplierId; r.checked = c.recommended; r.setAttribute("aria-label", c.name); const cell = el("td"); cell.append(r); tr.append(cell); }
+      const nm = td(""); nm.className = "vname"; nm.append(el("b", "", c.name)); if (c.recommended) nm.append(el("span", "vrec", "recommended")); if (c.cheapest) nm.append(el("span", "note", " cheapest")); if (!c.allowed) nm.append(el("span", "late", " outside the rules"));
+      td(usd4(c.costUsdPerL)); td(c.premiumUsdPerL ? "+" + usd4(c.premiumUsdPerL) : "–"); td(c.extraUsd ? "USD " + c.extraUsd.toLocaleString("en-US") : "–");
+      { const cell = td(""), bar = el("span", "vbar"), fill = el("span"); fill.style.width = Math.max(c.globalShare * 100, c.globalShare ? 2 : 0) + "%"; bar.append(fill); cell.append(bar, el("span", "", " " + pc(c.globalShare))); }
+      td(pc(c.continentShare)); const w = td(c.reasons.join("; ")); w.className = "vwhy"; t.append(tr); }
+    const sc = el("div"); sc.style.overflowX = "auto"; sc.append(t); return sc; };
+  { const w = el("div", "tcard"); w.append(el("div", "k", d.waiting.length ? "Choose the supplier for these orders" : "Orders waiting for a supplier choice"));
+    if (!d.waiting.length) w.append(el("div", "note", "None. When an order opens at an airport with more than one supplier, tellus recommends one here and the fuel request waits for your choice."));
+    for (const j of d.waiting) { const name = "pick-" + j.id, h = el("p"); h.append(el("b", "", `${j.id}  ${j.airportName} (${j.airport}), ${L(j.litres)}`)); w.append(h, el("div", "", j.rec.text), candTable(j.rec, { name }));
+      const b = el("button", "primary", "Use the selected supplier"); b.onclick = () => { const v = document.querySelector(`input[name="${name}"]:checked`); if (v) act("/api/suppliers/choose", { jobId: j.id, supplierId: v.value }); }; const row = el("div", "row"); row.append(b); w.append(row); }
+    box.append(w); }
+  { const w = el("div", "tcard"), conts = Object.keys(d.continents).sort((a, b) => d.continents[b] - d.continents[a]);
+    w.append(el("div", "k", `Our litres per supplier, ${d.since} to ${d.to}`), el("div", "note", `${L(d.totalL)} in all: delivered uplifts, booked ones, and earlier volume you entered (counted worldwide only, not per continent). TEST orders never count.`));
+    const t = el("table", "an"), hr = el("tr"); for (const h of ["Supplier", "Total", "Share", "Delivered", "Booked", "Earlier", ...conts, "Uplifts", "Our airports"]) hr.append(el("th", "", h)); t.append(hr);
+    for (const v of d.suppliers) { const tr = el("tr"); tr.append(el("td", "", v.name), el("td", "", L(v.totalL)));
+      { const cell = el("td"), bar = el("span", "vbar"), fill = el("span"); fill.style.width = Math.max(v.share * 100, v.share ? 2 : 0) + "%"; bar.append(fill); cell.append(bar, el("span", "", " " + pc(v.share))); tr.append(cell); }
+      for (const x of [v.deliveredL, v.bookedL, v.earlierL, ...conts.map((c) => v.byContinent[c] || 0)]) tr.append(el("td", "", x ? L(x) : "–")); tr.append(el("td", "", String(v.uplifts)), el("td", "", String(v.airportsPresent))); t.append(tr); }
+    const sc = el("div"); sc.style.overflowX = "auto"; sc.append(d.suppliers.length ? t : el("div", "note", "No cleared fuel supplier yet.")); w.append(sc);
+    if (d.suppliers.length) { const row = el("div", "row"), sel = el("select"), li = el("input"), b = el("button", "", "Save earlier volume"); sel.setAttribute("aria-label", "Supplier");
+      for (const v of d.suppliers) { const o = el("option", "", v.name); o.value = v.supplierId; sel.append(o); } li.type = "number"; li.min = "0"; li.placeholder = "litres, last 12 months"; li.setAttribute("aria-label", "Earlier litres");
+      b.onclick = () => act("/api/suppliers/policy", { supplierId: sel.value, litres: +li.value || 0 }); row.append(el("span", "note", "Volume done with a supplier before tellus:"), sel, li, b); w.append(row); }
+    box.append(w); }
+  { const w = el("div", "tcard"), row = el("div", "row"), ap = el("input"), li = el("input"), b = el("button", "", "Recommend"), out = el("div");
+    ap.placeholder = "ICAO, e.g. FAOR"; ap.setAttribute("list", "apList"); ap.autocomplete = "off"; ap.oninput = apSearch(ap); ap.setAttribute("aria-label", "Airport"); ap.style.width = "140px"; li.type = "number"; li.value = "10000"; li.min = "1"; li.setAttribute("aria-label", "Litres"); li.style.width = "110px";
+    b.onclick = async () => { out.textContent = ""; try { const r = await get(`/api/suppliers/recommend?icao=${encodeURIComponent(ap.value.trim().split(/\s/)[0])}&litres=${+li.value || 10000}`); if (r.error) throw new Error(r.error); out.append(el("div", "", r.text)); if (r.candidates.length) out.append(candTable(r)); } catch (e) { out.append(el("div", "late", e.message)); } };
+    row.append(el("span", "", "Which supplier at"), ap, el("span", "", "for"), li, el("span", "", "litres?"), b); w.append(el("div", "k", "Check an airport"), row, out);
+    const p = d.policy, r2 = el("div", "row"), mp = el("input"), ms = el("input"), sv = el("button", "", "Save rules");
+    mp.type = "number"; mp.step = "0.001"; mp.min = "0"; mp.max = "0.05"; mp.value = p.maxPremiumUsdPerL; mp.style.width = "90px"; mp.setAttribute("aria-label", "Most paid above cheapest, USD per litre");
+    ms.type = "number"; ms.min = "30"; ms.max = "100"; ms.value = Math.round(p.maxShare * 100); ms.style.width = "70px"; ms.setAttribute("aria-label", "Concentration cap percent");
+    sv.onclick = () => act("/api/suppliers/policy", { maxPremiumUsdPerL: +mp.value, maxShare: +ms.value / 100 });
+    r2.append(el("span", "", "Pay at most"), mp, el("span", "", "USD/L above the cheapest for volume; no extra weight above"), ms, el("span", "", "% of a continent"), sv);
+    w.append(el("div", "k", "Rules"), r2, el("div", "note", "Leverage = 45% share of our litres worldwide + 35% share on the airport's continent + 20% share of our airports where the supplier is present. The pick is the lowest price after subtracting leverage × the amount above. Never a supplier that costs more than that amount above the cheapest, or that leaves less than the absolute floor fee on the quote. tellus recommends; you choose."));
+    box.append(w); }
+  if (d.chosen.length) { const w = el("div", "tcard"); w.append(el("div", "k", "Recent choices"), aTableOf(["Order", "Airport", "Supplier", "How", "Status"], d.chosen.map((c) => [c.id, c.airport, c.supplier || "–", c.by === "only_one" ? "only supplier with a price" : c.followedRec ? "you, as recommended" : "you, different from the recommendation", c.status]))); box.append(w); }
 }
 $("qOn").onchange = async () => { const on = $("qOn").checked; let password;
   if (!on) { password = prompt("Turning this off means quotation requests are no longer answered. Enter your tellus password to turn it off:"); if (!password) { $("qOn").checked = true; return; } }
@@ -558,7 +603,7 @@ async function loadLogi() {
       cd.append(it); } }
 }
 $("lgSave").onclick = async () => { try { const r = await post("/api/logistics", { enabled: $("lgOn").checked, autoSend: $("lgAuto").checked, customerUpdates: $("lgCust").checked, checkMinutes: +$("lgMin").value, chaseHours: +$("lgChase").value, maxChases: +$("lgMax").value }); say("lgMsg", r.error || "Saved"); } catch (e) { say("lgMsg", e.message); } };
-let apT = 0; $("lpIcao").oninput = () => { clearTimeout(apT); const q = $("lpIcao").value.trim(); if (q.length < 2 || /^[A-Z]{4}$/.test(q)) return; apT = setTimeout(async () => { try { const r = await get("/api/airports/search?q=" + encodeURIComponent(q)), dl = $("apList"); dl.textContent = ""; for (const a of r.airports) { const o = el("option"); o.value = a.icao; o.label = `${a.name}${a.iata ? " (" + a.iata + ")" : ""}, ${a.country}`; dl.append(o); } } catch {} }, 200); };
+let apT = 0; const apSearch = (inp) => () => { clearTimeout(apT); const q = inp.value.trim(); if (q.length < 2 || /^[A-Z]{4}$/.test(q)) return; apT = setTimeout(async () => { try { const r = await get("/api/airports/search?q=" + encodeURIComponent(q)), dl = $("apList"); dl.textContent = ""; for (const a of r.airports) { const o = el("option"); o.value = a.icao; o.label = `${a.name}${a.iata ? " (" + a.iata + ")" : ""}, ${a.country}`; dl.append(o); } } catch {} }, 200); }; $("lpIcao").oninput = apSearch($("lpIcao"));
 $("lpAdd").onclick = async () => { try { const r = await post("/api/logistics/party", { icao: $("lpIcao").value, role: $("lpRole").value, name: $("lpName").value, email: $("lpEmail").value, phone: $("lpPhone").value }); say("lgMsg", r.error || r.result); if (!r.error) loadLogi(); } catch (e) { say("lgMsg", e.message); } };
 
 fetch("/api/session", { credentials: "same-origin" }).then((r) => (r.ok ? r.json() : Promise.reject())).then((j) => { csrf = j.csrf; return load(); }).then(() => $("login").classList.add("hide")).catch(() => showLogin());

@@ -1,4 +1,5 @@
-import { chaseOwner } from "./ownerNotify.js";
+import { chaseOwner, tellOwner } from "./ownerNotify.js";
+import { recommendSupplier } from "./supplierVolume.js";
 import { parseUtc } from "./clock.js";
 import { utcDay } from "./clock.js";
 import { costInUse, listQuotes, quoteIsLive } from "./procurement.js";
@@ -11,7 +12,7 @@ import { audit } from "./audit.js";
 import { queueRelay } from "./instinctRelay.js";
 import { loadJson, saveJson } from "./persist.js";
 import { sendMail } from "./mail.js";
-import { blockSupplierMail } from "./supplierGuard.js";
+import { blockSupplierMail, isTestQuote } from "./supplierGuard.js";
 import { mailboxOf } from "./mailboxes.js";
 import { getSettings } from "./settings.js";
 import { isSuppressed, ownerMailbox } from "./outreach.js";
@@ -39,6 +40,10 @@ export interface Job {
   id: string; quoteId: string; created: string; updated: string; status: JobStatus; channel: Quote["channel"]; contact: Contact; mailbox?: string; threadSubject?: string;
   airport: string; airportName: string; quotedLitres: number; details: Details; originalQuantity?: { value: number; unit: "litres" | "usgal" };
   infoRequests: number; confirmedSlot?: string; releaseRef?: string; refuellerContact?: string; actualLitres?: number; deliveryDoc?: string; events: { ts: string; text: string }[]; planned?: boolean; cancelled?: string; etaAlerted?: boolean;
+  /** the fuel supplier for this uplift: chosen by the owner (or the only one with a live price). Its litres count toward that supplier's volume (supplierVolume.ts). */
+  supplierId?: string; supplierName?: string; supplierCostUsdPerL?: number; supplierChoice?: { by: "owner" | "only_one"; at: string; followedRec: boolean };
+  /** tellus's recommendation when the order was opened; the fuel request waits for the owner's choice while more than one supplier is possible */
+  supplierRec?: { supplierId?: string; name?: string; cheapestId?: string; candidates: number; text: string; at: string };
 }
 export type MKind = "fuel_request" | "depot_release" | "handler_notice" | "update" | "chase" | "clarification" | "cancel" | "customer_update";
 export interface JMsg { id: string; jobId: string; partyId?: string; role?: Role | "customer"; to: string; subject: string; body: string; kind: MKind; status: "pending" | "sent" | "rejected"; created: string; resolved?: string }
@@ -116,7 +121,7 @@ export async function confirmSale(i: SaleInput, o: Origin | "panel", now = new D
   if (!already && q.validUntil && q.validUntil < day(now)) return { ok: false, error: `quote ${q.id} expired on ${q.validUntil}: a new quotation is needed` };
   if (!q.airport || !q.litres) return { ok: false, error: "the quote has no airport or quantity" };
   const s = st(); let j = s.jobs.find((x) => x.quoteId === q.id && x.status !== "cancelled"), created = false;
-  if (!j) { { const std = q.standardUsdPerL ?? q.priceUsdPerL; if (std !== undefined && q.priceUsdPerL !== undefined) recordSale(q.id, q.litres, discountOf(std, q.priceUsdPerL, q.litres), q.upliftDate, now); if (q.priceUsdPerL !== undefined) logBooking({ quoteId: q.id, client: [q.contact.company, q.contact.name].filter(Boolean).join(", ") || (q.contact.email ?? q.contact.phone ?? "?"), airport: q.airport!, upliftDate: q.upliftDate, priceUsdPerL: q.priceUsdPerL, litres: q.litres }, now); } j = { id: `U-${String(++s.seq).padStart(4, "0")}`, quoteId: q.id, created: now.toISOString(), updated: now.toISOString(), status: "awaiting_details", channel: q.channel, contact: { ...q.contact }, mailbox: q.mailbox, threadSubject: q.threadSubject, airport: q.airport, airportName: q.airportName ?? q.airport, quotedLitres: q.litres, details: {}, infoRequests: 0, events: [] }; s.jobs.push(j); created = true; }
+  if (!j) { { const std = q.standardUsdPerL ?? q.priceUsdPerL; if (std !== undefined && q.priceUsdPerL !== undefined) recordSale(q.id, q.litres, discountOf(std, q.priceUsdPerL, q.litres), q.upliftDate, now); if (q.priceUsdPerL !== undefined) logBooking({ quoteId: q.id, client: [q.contact.company, q.contact.name].filter(Boolean).join(", ") || (q.contact.email ?? q.contact.phone ?? "?"), airport: q.airport!, upliftDate: q.upliftDate, priceUsdPerL: q.priceUsdPerL, litres: q.litres }, now); } j = { id: `U-${String(++s.seq).padStart(4, "0")}`, quoteId: q.id, created: now.toISOString(), updated: now.toISOString(), status: "awaiting_details", channel: q.channel, contact: { ...q.contact }, mailbox: q.mailbox, threadSubject: q.threadSubject, airport: q.airport, airportName: q.airportName ?? q.airport, quotedLitres: q.litres, details: {}, infoRequests: 0, events: [] }; s.jobs.push(j); created = true; recommendAtStart(s, j, q, now); }
   if (j.status === "fuelled") return { ok: false, error: `${j.id} is already fuelled` };
   if (created) { if (q.litres) j.details.litres ??= q.litres; if (q.aircraft) j.details.aircraftType ??= q.aircraft; if (q.registration && /^[A-Z0-9-]{2,10}$/.test(q.registration)) j.details.registration ??= q.registration; } // what the quotation already has is never asked again
   const before = JSON.stringify(j.details), d = j.details;
@@ -177,9 +182,13 @@ export function buildMessage(j: Job, p: Party, kind: MKind, note?: string): { su
 }
 const FREE_TEXT_BAD = /(price|pricing|margin|cost|usd|\$|discount|rate per|invoice|payment term)/i;
 /** Queue (or send) the opening messages: refueller, depot, handler. Parties come from code only. */
+/** The refuellers a fuel request goes to: a supplier-refueller only if it is the chosen supplier (or nobody was chosen and there is no choice to make). */
+const refuellersFor = (j: Job, ps: Party[]) => ps.filter((p) => p.role === "refueller" && (!p.id.startsWith("SUP:") || !j.supplierId || p.id === `SUP:${j.supplierId}`));
+const waitsForSupplier = (j: Job) => !j.supplierId && (j.supplierRec?.candidates ?? 0) > 1;
 async function planMessages(j: Job, kind?: MKind, note?: string, now = new Date(), s = st()): Promise<number> {
   const ps = partiesFor(j.airport); let n = 0;
-  const targets: [MKind, Party[]][] = kind ? [[kind, ps]] : [["fuel_request", ps.filter((p) => p.role === "refueller")], ["depot_release", ps.filter((p) => p.role === "depot")], ["handler_notice", ps.filter((p) => p.role === "handler" || p.role === "airport_ops")]];
+  if (!kind && waitsForSupplier(j)) alert(s, j.id, `${j.id}: choose the fuel supplier (tellus, Prices, Supplier volumes). The fuel request waits for your choice. ${j.supplierRec?.text ?? ""}`, false, now);
+  const targets: [MKind, Party[]][] = kind ? [[kind, ps]] : [["fuel_request", waitsForSupplier(j) ? [] : refuellersFor(j, ps)], ["depot_release", ps.filter((p) => p.role === "depot")], ["handler_notice", ps.filter((p) => p.role === "handler" || p.role === "airport_ops")]];
   for (const [k, list] of targets) for (const p of list) { const b = buildMessage(j, p, k, note); n += (await addMessage(s, j, p, k, b, now)) ? 1 : 0; }
   if (!kind) { j.planned = true; if (!ps.some((p) => p.role === "refueller")) alert(s, j.id, `No refuelling partner is on file for ${j.airport}: add one in the Logistics tab. ${j.id} cannot be arranged until then.`, true, now); }
   return n;
@@ -191,6 +200,34 @@ async function addMessage(s: Store, j: Job, p: Party, kind: MKind, b: { subject:
   const m: JMsg = { id: `UM-${String(++s.mseq).padStart(4, "0")}`, jobId: j.id, partyId: p.id, role: p.role, to: p.email, subject: b.subject, body: b.body, kind, status: "pending", created: now.toISOString() }; s.messages.push(m);
   if (cfg().autoSend || awayJob(j.quoteId)) { save(s); try { await deliverMsg(s, m, now); } catch (e) { if (!String(e).includes("UNPAID")) throw e; } } // unpaid: it waits for the payment
   return true;
+}
+/** When an order opens: tellus works out which supplier it recommends. One possible supplier is simply used; several are the owner's choice. */
+function recommendAtStart(s: Store, j: Job, q: Quote, now: Date) {
+  try {
+    const r = recommendSupplier(j.airport, j.quotedLitres, { sellUsdPerL: q.priceUsdPerL }, now), pick = r.candidates.find((c) => c.recommended);
+    j.supplierRec = { supplierId: r.recommended, name: pick?.name, cheapestId: r.cheapest, candidates: r.candidates.length, text: r.text, at: now.toISOString() };
+    if (r.candidates.length === 1 && pick) { j.supplierId = pick.supplierId; j.supplierName = pick.name; j.supplierCostUsdPerL = pick.costUsdPerL; j.supplierChoice = { by: "only_one", at: now.toISOString(), followedRec: true }; j.events.push({ ts: now.toISOString(), text: `supplier: ${pick.name} (the only one with a live price here)` }); return; }
+    if (r.candidates.length > 1) { j.events.push({ ts: now.toISOString(), text: `supplier to choose: ${r.text}` });
+      const lines = r.candidates.map((c) => `- ${c.name}: ${c.costUsdPerL} USD/L${c.premiumUsdPerL ? ` (+${c.premiumUsdPerL.toFixed(4)}, ${c.extraUsd.toLocaleString("en-US")} USD on this order)` : " (cheapest)"}${c.recommended ? " **recommended**" : ""}; ${c.reasons.join("; ")}`).join("\n");
+      void tellOwner(`Choose the supplier for ${j.id} at ${j.airport}${isTestQuote(q) ? " (TEST)" : ""}`, `${j.id}: ${j.quotedLitres.toLocaleString("en-US")} L at ${j.airportName} (${j.airport}).\n\n${r.text}\n\n${lines}\n\nYou decide: tick it in tellus (Prices, Supplier volumes and recommendations), or tell the desk "use <supplier> for ${j.id}". The fuel request waits for your choice.`, j.id).catch(() => undefined); }
+  } catch (e) { audit({ type: "supplier_rec_failed", jobId: j.id, error: String(e).slice(0, 120) }); }
+}
+/** The owner's final choice of fuel supplier for an order. If the fuel request already went to another supplier, it must be cancelled first. */
+export async function chooseSupplier(jobId: string, supplierId: string, actor: Session["actor"]["kind"], now = new Date()): Promise<string> {
+  const d = ownerOnly(actor); if (d) return d;
+  const s = st(), j = s.jobs.find((x) => x.id === jobId.trim().toUpperCase()); if (!j) return "REFUSED: unknown order.";
+  if (j.status === "fuelled" || j.status === "cancelled") return `REFUSED: ${j.id} is ${j.status}.`;
+  const sup = listSuppliers().find((x) => x.id === supplierId || x.name.toLowerCase() === supplierId.trim().toLowerCase()); if (!sup) return "REFUSED: unknown supplier.";
+  if (sup.status !== "incumbent" && sup.status !== "approved") return `REFUSED: ${sup.name} is not a cleared supplier.`;
+  const sentElsewhere = s.messages.find((m) => m.jobId === j.id && m.kind === "fuel_request" && m.status === "sent" && m.partyId?.startsWith("SUP:") && m.partyId !== `SUP:${sup.id}`);
+  if (sentElsewhere) return `REFUSED: the fuel request for ${j.id} already went to ${sentElsewhere.to}. Cancel it with them first, then choose again.`;
+  const r = recommendSupplier(j.airport, j.details.litres ?? j.quotedLitres, { sellUsdPerL: getQuote(j.quoteId)?.priceUsdPerL }, now), c = r.candidates.find((x) => x.supplierId === sup.id);
+  s.messages = s.messages.filter((m) => !(m.jobId === j.id && m.kind === "fuel_request" && m.status === "pending" && m.partyId?.startsWith("SUP:") && m.partyId !== `SUP:${sup.id}`)); // a waiting request to another supplier is dropped
+  j.supplierId = sup.id; j.supplierName = sup.name; j.supplierCostUsdPerL = c?.costUsdPerL; j.supplierChoice = { by: "owner", at: now.toISOString(), followedRec: r.recommended === sup.id }; j.updated = now.toISOString();
+  j.events.push({ ts: now.toISOString(), text: `supplier chosen by the owner: ${sup.name}${c ? ` at ${c.costUsdPerL} USD/L` : " (no live price on file)"}${r.recommended && r.recommended !== sup.id ? ` (tellus recommended ${r.candidates.find((x) => x.recommended)?.name})` : ""}` });
+  audit({ type: "supplier_chosen", jobId: j.id, supplierId: sup.id, followedRec: j.supplierChoice.followedRec }); save(s);
+  let queued = 0; if (j.planned && !s.messages.some((m) => m.jobId === j.id && m.kind === "fuel_request")) { for (const p of refuellersFor(j, partiesFor(j.airport))) queued += (await addMessage(s, j, p, "fuel_request", buildMessage(j, p, "fuel_request"), now)) ? 1 : 0; save(s); }
+  return `${j.id}: ${sup.name} is the supplier${c ? ` (${c.costUsdPerL} USD/L)` : ""}.${queued ? ` Fuel request ${cfg().autoSend ? "sent or queued" : "queued for your approval"} (it still waits for the payment).` : ""}${c ? "" : " Note: no live price from them at this airport is on file."}`;
 }
 function alert(s: Store, jobId: string | undefined, text: string, urgent: boolean, now: Date) { s.alerts.push({ ts: now.toISOString(), jobId, text, urgent }); if (s.alerts.length > 100) s.alerts.shift(); audit({ type: "logistics_alert", jobId, urgent }); if (urgent) void chaseOwner(`Logistics ${jobId ?? ""}: ${text}`, jobId ?? "alert").catch(() => undefined); } // a chase: WhatsApp only, the alert stays in tellus
 async function deliverMsg(s: Store, m: JMsg, now: Date) {
