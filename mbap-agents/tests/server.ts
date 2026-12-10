@@ -35,8 +35,7 @@ assert.equal((await call("/api/chat", { session: "e", message: "hi", agent: "own
 assert.equal((await call("/api/settings", { ownerEmail: "not-an-email" })).status, 400);
 assert.equal((await call("/api/settings", { ownerEmail: "owner@example.com" })).status, 200);
 assert.equal((await fetch(base + "/api/stt", { method: "POST", headers: { authorization: "Bearer t0k-0123456789abcdef0123456789abcdef" }, body: "x" })).status, 501);
-assert.deepEqual(await (await call("/api/drafts")).json(), { pending: [], recentSent: [], suppressed: 0 });
-assert.equal((await call("/api/drafts/DR-abc123/approve", {})).status, 409);
+assert.equal((await call("/api/drafts")).status, 404, "the Drafts tab and its endpoints are gone");
 const integ = (await (await call("/api/state")).json() as any).integrations;
 assert.deepEqual([integ.microsoft365, integ.whatsapp, integ.elevenlabs], [false, false, false]); assert.equal(integ.llm.provider, "openrouter");
 // WhatsApp webhook: public, but only Meta's signed requests are accepted

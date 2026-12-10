@@ -13,7 +13,6 @@ import { getSession, saveSession, chatLog } from "./core/sessions.js";
 import { handleWhatsApp, handleSms } from "./core/inbound.js";
 import { handleWebRfq, corsHeaders } from "./core/webForm.js";
 import { verifyTwilio, parseTwilio } from "./core/twilio.js";
-import { listDrafts, resolveDraft } from "./core/outreach.js";
 import { graphConfigured } from "./core/mail.js";
 import { lines } from "./core/lines.js";
 import { mailboxOf } from "./core/mailboxes.js";
@@ -191,9 +190,6 @@ createServer(async (req, res) => {
     }
     if (req.method === "POST" && path === "/api/cron/tick") return json(res, 200, { ran: await tick() });
 
-    if (req.method === "GET" && path === "/api/drafts") return json(res, 200, listDrafts());
-    const dr = /^\/api\/drafts\/(DR-[a-f0-9]+)\/(approve|reject)$/.exec(path);
-    if (req.method === "POST" && dr) { try { return json(res, 200, { result: await resolveDraft(dr[1], dr[2] === "approve") }); } catch (e) { return json(res, 409, { error: String((e as Error).message) }); } }
     if (req.method === "GET" && path === "/api/quotes") { const sh = currentSheet(); return json(res, 200, { ...QT.quotesOverview(), sheet: sh && { ...sh, rows: sh.rows.map((r) => { const ap = getAirport(r.icao); return { ...r, iata: ap?.iata ?? null, airportName: ap?.name ?? null }; }) }, pricing: s.pricing, awaitingSuppliers: awaitingPrices() }); }
     if (req.method === "POST" && path === "/api/quotes/answering") { // on by default; off only with the owner's password (a stray click or an open laptop cannot stop the quotes)
       const b = JSON.parse((await readBody(req, 5_000)).toString() || "{}") as Record<string, any>, { passwordMode, verifyPassword } = await import("./core/panelAuth.js");

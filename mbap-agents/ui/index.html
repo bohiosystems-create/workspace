@@ -100,12 +100,12 @@ table.an{border-collapse:collapse;font-variant-numeric:tabular-nums;font-size:.9
 
 <header>
   <h1>tellus</h1>
-  <nav aria-label="Sections"><div class="tabs"><button id="tChat" class="on">Chat</button><button id="tDrafts">Drafts</button><button id="tQuotes">Quotes</button><button id="tPrices">Prices</button><button id="tLogi">Logistics</button><button id="tRep">Reports</button><button id="tAna" aria-haspopup="true" aria-expanded="false">Analytics &#9662;</button></div></nav>
+  <nav aria-label="Sections"><div class="tabs"><button id="tChat" class="on">Chat</button><button id="tQuotes">Quotes</button><button id="tPrices">Prices</button><button id="tLogi">Logistics</button><button id="tAna" aria-haspopup="true" aria-expanded="false">Analytics &#9662;</button></div></nav>
   <span class="sp"></span>
   <button id="cogBtn" class="cog" aria-label="Settings" title="Settings"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button>
 </header>
 
-<div class="ddm hide" id="anaMenu" role="menu"><button id="mBiz" role="menuitem">Business dashboard</button><button id="mTok" role="menuitem">Token spend</button></div>
+<div class="ddm hide" id="anaMenu" role="menu"><button id="mBiz" role="menuitem">Business dashboard</button><button id="mTok" role="menuitem">Token spend</button><button id="mRep" role="menuitem">Reports</button></div>
 <main>
   <section>
 
@@ -116,7 +116,6 @@ table.an{border-collapse:collapse;font-variant-numeric:tabular-nums;font-size:.9
     </div>
 
 
-    <div class="view hide" id="draftsView"><div id="draftsBox"></div></div>
 
     <div class="view hide" id="anaView">
       <div class="k" id="aTitle"></div>
@@ -182,7 +181,6 @@ table.an{border-collapse:collapse;font-variant-numeric:tabular-nums;font-size:.9
       <div class="item">
         <div class="row" id="agentSwitches"></div>
         <div class="row"><label><input type="checkbox" id="speak"> Speak replies</label></div>
-        <div class="row"><label id="modeBox">Emails the owner desk writes: <select id="mode"><option value="send">send them</option><option value="ask">keep as drafts for me</option></select></label></div>
         <div class="k" style="margin-top:8px">Reports and alerts go to</div>
         <div class="row"><span id="ownerShown"></span></div>
       </div>
@@ -270,7 +268,7 @@ function render() {
   const a = state.agents.find((x) => x.id === sel);
   $("picker").textContent = ""; for (const x of state.agents) { const o = el("option", "", label(x)); o.value = x.id; o.selected = x.id === sel; $("picker").append(o); }
   $("who").textContent = label(a) + (a.enabled ? "" : " is switched off (Settings)"); $("picker").classList.toggle("hide", state.agents.length < 2);
-  $("modeBox").classList.toggle("hide", false); $("mode").value = a.emailMode;
+
   $("msg").disabled = $("send").disabled = !a.enabled;
 }
 async function update(id, body) { try { await post("/api/agents/" + id, body); await load(); } catch (e) { alert(e.message); } }
@@ -279,16 +277,15 @@ plus("spPlus", "spBox");
 $("spAdd").onclick = async () => { try { const r = await post("/api/suppliers/save", { name: $("spName").value, country: $("spCountry").value, airports: $("spAir").value, email: $("spEmail").value, category: $("spCat").value, status: $("spStatus").value }); if (r.error) throw new Error(r.error); say("pMsg", r.result); for (const k of ["spName", "spCountry", "spAir", "spEmail"]) $(k).value = ""; loadPrices(); } catch (e) { say("pMsg", e.message); } };
 $("lpPlus").onclick = () => { const open = $("lpBox").classList.toggle("hide") === false; $("lpPlus").textContent = open ? "\u2212" : "+"; $("lpPlus").setAttribute("aria-expanded", String(open)); };
 $("picker").onchange = () => { sel = $("picker").value; render(); showLog(); };
-$("mode").onchange = () => update(sel, { emailMode: $("mode").value });
 
-const TABS = { Chat: "chatView", Drafts: "draftsView", Quotes: "quotesView", Prices: "pricesView", Logi: "logiView", Rep: "repView", Ana: "anaView" };
-for (const k of Object.keys(TABS)) if (k !== "Ana") $("t" + k).onclick = () => tab(k);
-const anaMenu = (open) => { const m = $("anaMenu"), b = $("tAna"); m.classList.toggle("hide", !open); b.setAttribute("aria-expanded", String(open)); if (open) { const r = b.getBoundingClientRect(); m.style.top = r.bottom + "px"; m.style.left = Math.min(r.left, innerWidth - 216) + "px"; $("mBiz").classList.toggle("on", $("aWhat").value === "biz"); $("mTok").classList.toggle("on", $("aWhat").value === "ai"); } };
+const TABS = { Chat: "chatView", Quotes: "quotesView", Prices: "pricesView", Logi: "logiView", Rep: "repView", Ana: "anaView" };
+for (const k of Object.keys(TABS)) if ($("t" + k) && k !== "Ana") $("t" + k).onclick = () => tab(k); // Reports and the dashboards open from the Analytics menu
+const anaMenu = (open) => { const m = $("anaMenu"), b = $("tAna"); m.classList.toggle("hide", !open); b.setAttribute("aria-expanded", String(open)); if (open) { const r = b.getBoundingClientRect(); m.style.top = r.bottom + "px"; m.style.left = Math.min(r.left, innerWidth - 216) + "px"; const onRep = !$("repView").classList.contains("hide"), onAna = !$("anaView").classList.contains("hide"); $("mBiz").classList.toggle("on", onAna && $("aWhat").value === "biz"); $("mTok").classList.toggle("on", onAna && $("aWhat").value === "ai"); $("mRep").classList.toggle("on", onRep); } };
 $("tAna").onclick = (e) => { e.stopPropagation(); anaMenu($("anaMenu").classList.contains("hide")); };
 document.addEventListener("click", () => anaMenu(false)); addEventListener("resize", () => anaMenu(false)); document.addEventListener("keydown", (e) => { if (e.key === "Escape") anaMenu(false); });
-$("mBiz").onclick = () => { $("aWhat").value = "biz"; tab("Ana"); }; $("mTok").onclick = () => { $("aWhat").value = "ai"; tab("Ana"); };
-function tab(k) { $("setView").classList.add("hide"); $("cogBtn").classList.remove("on"); for (const [n, v] of Object.entries(TABS)) { $(v).classList.toggle("hide", v !== TABS[k]); $("t" + n).classList.toggle("on", n === k); } ({ Drafts: loadDrafts, Quotes: loadQuotes, Prices: loadPrices, Logi: loadLogi, Rep: loadReports, Ana: loadAnalytics })[k]?.(); } // the tab always reads "Analytics"; the open menu shows which page is on
-$("cogBtn").onclick = () => { if (!$("setView").classList.contains("hide")) return tab("Chat"); for (const [n, v] of Object.entries(TABS)) { $(v).classList.add("hide"); $("t" + n).classList.remove("on"); } $("setView").classList.remove("hide"); $("cogBtn").classList.add("on"); loadQuoteSettings(); loadLogi(); };
+$("mBiz").onclick = () => { $("aWhat").value = "biz"; tab("Ana"); }; $("mTok").onclick = () => { $("aWhat").value = "ai"; tab("Ana"); }; $("mRep").onclick = () => tab("Rep");
+function tab(k) { $("setView").classList.add("hide"); $("cogBtn").classList.remove("on"); for (const [n, v] of Object.entries(TABS)) { $(v).classList.toggle("hide", v !== TABS[k]); $("t" + n)?.classList.toggle("on", n === k); } if (k === "Rep") $("tAna").classList.add("on"); ({ Quotes: loadQuotes, Prices: loadPrices, Logi: loadLogi, Rep: loadReports, Ana: loadAnalytics })[k]?.(); } // the tab always reads "Analytics"; the open menu shows which page is on
+$("cogBtn").onclick = () => { if (!$("setView").classList.contains("hide")) return tab("Chat"); for (const [n, v] of Object.entries(TABS)) { $(v).classList.add("hide"); $("t" + n)?.classList.remove("on"); } $("setView").classList.remove("hide"); $("cogBtn").classList.add("on"); loadQuoteSettings(); loadLogi(); };
 
 const say = (id, t) => { $(id).textContent = t; };
 
@@ -302,19 +299,6 @@ async function send(override) {
 $("send").onclick = () => send(); $("msg").onkeydown = (e) => { if (e.key === "Enter") send(); };
 async function speak(text) { try { const r = await api("/api/tts", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text }) }); new Audio(URL.createObjectURL(await r.blob())).play(); } catch (e) { add(e.message, "err"); } }
 
-async function loadDrafts() {
-  const d = await get("/api/drafts"), box = $("draftsBox"); box.textContent = "";
-  if (!d.pending.length) box.append(el("div", "", "No drafts"));
-  for (const x of d.pending) {
-    const c = el("div", "item"), r = el("div", "row"), ok = el("button", "primary", "Send"), no = el("button", "", "Reject"), m = el("span");
-    ok.onclick = async () => { try { await post(`/api/drafts/${x.id}/approve`, {}); loadDrafts(); } catch (e) { m.textContent = e.message; } };
-    no.onclick = async () => { await post(`/api/drafts/${x.id}/reject`, {}); loadDrafts(); };
-    if (x.channel === "whatsapp") { ok.textContent = "Mark as sent"; const a = el("a", "", "Open WhatsApp"); a.href = x.waLink; a.target = "_blank"; a.rel = "noopener"; a.style.cssText = "color:inherit;border:1px solid #000;padding:6px 10px;text-decoration:none"; r.append(a); }
-    r.append(ok, no, m); c.append(el("div", "", `${x.channel === "whatsapp" ? "WhatsApp" : "Email"}, ${x.kind}, to ${x.to}`), x.channel === "email" ? el("div", "k", x.subject) : el("div"), el("pre", "", x.body), r); box.append(c);
-  }
-  if (d.recentSent.length) box.append(el("div", "k", "Sent"));
-  for (const x of d.recentSent) box.append(el("div", "", `${x.ts.slice(0, 16).replace("T", " ")}  ${x.agent} to ${x.to}`));
-}
 const usd = (n) => (n === null || n === undefined ? "n/a" : (n < 0 ? "-$" : "$") + Math.abs(n).toLocaleString("en-US", { maximumFractionDigits: Math.abs(n) >= 100 ? 0 : 2 }));
 async function download(path, fallback) { const r = await api(path), blob = await r.blob(), a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = (r.headers.get("x-file-name") || fallback); document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); }
 // An Excel file named in a reply (pnl-....xlsx) becomes a download button.
