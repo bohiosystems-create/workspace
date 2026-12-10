@@ -64,7 +64,7 @@ const saveFails = () => { const t = Date.now(); for (const [k, v] of fails) if (
 const edge = { cf: false, access: false, direct: false };
 export const edgeWarnings = (): string[] => [
   ...(edge.cf && process.env.TRUST_PROXY !== "1" ? ["Security: tellus is behind Cloudflare but TRUST_PROXY=1 is not set on the server, so wrong-password lockouts count Cloudflare's address instead of the visitor's. Add TRUST_PROXY=1 to /etc/mbap/mbap.env and restart."] : []),
-  ...(edge.cf && !edge.access ? ["Security: tellus is not behind Cloudflare Access (no Access sign-in was seen). Add an Access application for mbapenergy.com/tellus1 and /api in Cloudflare Zero Trust, so only you can reach the login page."] : []),
+  ...(edge.cf && !edge.access ? ["Security: tellus is not behind Cloudflare Access (no Access sign-in was seen). In Cloudflare Zero Trust add an Access application for mbapenergy.com/tellus1 and mbapenergy.com/api/login (only those two: the rest of /api is the website form, Instinct and webhooks), so only you can reach the login."] : []),
   ...(process.env.PRELAUNCH !== "1" && !process.env.TURNSTILE_SECRET ? ["Security: the website quote form has no robot check (Cloudflare Turnstile). Set TURNSTILE_SITEKEY and TURNSTILE_SECRET before launch."] : []),
 ];
 /** The visitor's address. Behind Cloudflare (TRUST_PROXY=1) it is CF-Connecting-IP, which Cloudflare sets itself. Never the first X-Forwarded-For entry: a visitor can write that one. */
