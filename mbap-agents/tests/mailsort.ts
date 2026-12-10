@@ -21,6 +21,7 @@ let inbox: any[] = []; const sent: any[] = [], marked: string[] = []; const hdrs
 const { pollInbox, senderKind, ownerMailGenuine } = await import("../src/core/inbound.js");
 const { inboundSince, looksInternal, queueInbound, WITHHELD } = await import("../src/core/instinctRelay.js");
 const { configWarnings } = await import("../src/core/configCheck.js");
+{ const { getSettings, saveSettings } = await import("../src/core/settings.js"); getSettings().quotes.enabled = false; saveSettings(); } // answering is on by default; this file tests the sorting with it off
 
 // ---------------------------------------------------------------- who is who
 assert.equal(senderKind("RFQ@mbapenergy.com"), "self"); assert.equal(senderKind("mb@jeddahsicon.com"), "owner"); assert.equal(senderKind("ops@client.example"), "other");

@@ -30,7 +30,7 @@ import { loadJson, saveJson } from "./persist.js";
 import { lookalikeOf, brokerSigns, releaseWords, bankChangeWords, isOurDomain, moneyWords } from "./fraudGuard.js";
 import { supplierByEmail, handleSupplierMail } from "./supplierInbox.js";
 import { tellOwner } from "./ownerNotify.js";
-import { isLogisticsParty } from "./logistics.js";
+import { isLogisticsParty, airfieldOf } from "./logistics.js";
 import type { AgentDef } from "./types.js";
 import { stripQuoted, hasTestMarker } from "./quoted.js";
 export { stripQuoted };
@@ -195,7 +195,7 @@ async function pollMailbox(mailbox: string): Promise<number> {
           if (!g.ok) { audit({ type: "supplier_mail_unverified", supplier: sup.id, how: g.how }); await tellOwner(`Supplier mail NOT verified: ${sup.name}`, `An email carrying ${sup.name}'s address (${addr}) failed Microsoft's sender check (${g.how}). Nothing in it was recorded. If ${sup.name} really sent prices, enter them yourself after checking with them by phone.\n\nSubject: ${(m.subject ?? "").slice(0, 200)}`, `supunv:${m.id}`).catch(() => undefined); }
           else { try { let body = stripQuoted(m.body.content); // price lists often come as attachments: text, CSV and PDF are read too
               if (m.hasAttachments) { const ar = await fetch(`https://graph.microsoft.com/v1.0/users/${box}/messages/${m.id}/attachments?$select=name,contentType,contentBytes&$top=5`, { headers: auth }); if (ar.ok) for (const a of ((await ar.json()) as { value: { name: string; contentType: string; contentBytes?: string }[] }).value) body += `\n[attachment ${a.name}]\n` + ((a.contentBytes ? await attachmentText(a.name, a.contentType, Buffer.from(a.contentBytes, "base64")).catch(() => null) : null) ?? "(could not be read automatically: open it in the mailbox)"); }
-              const asParty = sup.category === "depot_into_plane" ? (sup.airports ?? []).map((icao) => ({ id: `SUP:${sup.id}`, icao, role: "refueller" as const, name: sup.name, email: addr })) : []; // a cleared into-plane supplier is also the refueller: its slot or delivery ticket fills the job
+              const asParty = (sup.airports ?? []).filter((icao) => sup.category === "depot_into_plane" || airfieldOf(icao)?.by === "supplier").map((icao) => ({ id: `SUP:${sup.id}`, icao, role: "refueller" as const, name: sup.name, email: addr })); // a cleared into-plane supplier (or the supplier where the owner said it refuels) is also the refueller: its slot or delivery ticket fills the job
               if (!(asParty.length && (await partyUpdate(asParty, `${m.subject ?? ""}\n${body}`.slice(0, 20000), "email")))) await handleSupplierMail(sup, m.subject ?? "", body.slice(0, 20000)); } catch (e) { audit({ type: "supplier_mail_failed", error: String(e).slice(0, 120) }); } } }
         await markRead(m.id); handled++; return;
       }

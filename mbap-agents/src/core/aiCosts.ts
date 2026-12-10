@@ -134,15 +134,18 @@ export function requestCosts(o: { from?: string; to?: string }, now = new Date()
     if (u.type === "llm") a.aiCalls += u.qty || 1; else { a.messages[u.type] = (a.messages[u.type] ?? 0) + (u.qty || 1); if (!(typeof u.costUsd === "number") && price[u.type] === undefined && u.type !== "email_sent") a.unpriced += u.qty || 1; }
     acc.set(q.id, a);
   }
+  const sentRoots = new Set(quotes.filter((q) => q.sent || ["sent", "accepted", "expired"].includes(q.status as string)).map((q) => root(q.id)?.id ?? q.id));
   const rows = roots.filter((q) => inR(utcDay(new Date(q.created)))).map((q) => { const a = acc.get(q.id) ?? { quoteUsd: 0, fulfilUsd: 0, aiCalls: 0, messages: {}, unpriced: 0, unpricedAi: 0, estAi: 0 }, j = jobOf.get(q.id);
     return { quoteId: q.id, created: q.created, test: isTestQuote(q), client: q.contact?.company || q.contact?.name || q.contact?.email || q.contact?.phone || "", airport: q.airport ?? "", litres: q.litres ?? null,
-      stage: j?.status === "fuelled" ? "fulfilled" : j ? "accepted" : q.status, quoteUsd: r4(a.quoteUsd), fulfilUsd: r4(a.fulfilUsd), totalUsd: r4(a.quoteUsd + a.fulfilUsd), aiCalls: a.aiCalls, estimatedAiCalls: a.estAi, unpricedAiCalls: a.unpricedAi, messages: a.messages, unpricedMessages: a.unpriced }; })
+      stage: j?.status === "fuelled" ? "fulfilled" : j ? "accepted" : q.status, quoted: sentRoots.has(q.id) || !!j, quoteUsd: r4(a.quoteUsd), fulfilUsd: r4(a.fulfilUsd), totalUsd: r4(a.quoteUsd + a.fulfilUsd), aiCalls: a.aiCalls, estimatedAiCalls: a.estAi, unpricedAiCalls: a.unpricedAi, messages: a.messages, unpricedMessages: a.unpriced }; })
     .sort((a, b) => b.created.localeCompare(a.created));
   // Quote = only what producing and sending that quote cost; Fulfil = everything after the client accepted. Costs tied to no request
   // (the owner's general chats, supplier price mail) stay in the period totals and are not spread over requests.
-  const avg = (xs: number[]) => (xs.length ? r4(xs.reduce((s, x) => s + x, 0) / xs.length) : null), done = rows.filter((r) => r.stage === "fulfilled");
+  // A request is one whole process (many AI calls and messages), never one call. Quote average: only requests that actually got a
+  // quotation sent (a declined or unanswered request is not a quote, and would pull the average down). Fulfil and Total: delivered ones only.
+  const avg = (xs: number[]) => (xs.length ? r4(xs.reduce((s, x) => s + x, 0) / xs.length) : null), done = rows.filter((r) => r.stage === "fulfilled"), quoted = rows.filter((r) => r.quoted);
   return { from: ok(o.from) ? from : rows.at(-1)?.created.slice(0, 10) ?? utcDay(now), to,
-    summary: { requests: rows.length, fulfilled: done.length, avgAnswerQuoteUsd: avg(rows.map((r) => r.quoteUsd)), avgFulfilUsd: avg(done.map((r) => r.fulfilUsd)), avgFullUsd: avg(done.map((r) => r.totalUsd)),
+    summary: { requests: rows.length, quoted: quoted.length, fulfilled: done.length, avgAnswerQuoteUsd: avg(quoted.map((r) => r.quoteUsd)), notQuotedUsd: r4(rows.filter((r) => !r.quoted).reduce((s, r) => s + r.quoteUsd, 0)), avgFulfilUsd: avg(done.map((r) => r.fulfilUsd)), avgFullUsd: avg(done.map((r) => r.totalUsd)),
       sharedUsd: r4(shared.usd), sharedAiCalls: shared.aiCalls, sharedPerRequestUsd: rows.length ? r4(shared.usd / rows.length) : null, unpricedMessages: rows.reduce((s, r) => s + r.unpricedMessages, 0), estimatedAiCalls: rows.reduce((s, r) => s + r.estimatedAiCalls, 0), unpricedAiCalls: rows.reduce((s, r) => s + r.unpricedAiCalls, 0) },
     requests: rows.slice(0, 300) };
 }

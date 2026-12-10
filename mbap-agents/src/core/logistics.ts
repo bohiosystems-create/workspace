@@ -18,6 +18,7 @@ import { isSuppressed, ownerMailbox } from "./outreach.js";
 import { sendWhatsAppText, waConfigured, digits } from "./whatsapp.js";
 import { isOwnerNumber } from "./lines.js";
 import { looksLikePnl } from "./pnlGuard.js";
+import { countryOf } from "../data/countries.js";
 import { getQuote, threadOf, setDetailsAsked, markConfirmed, mayWrite, servedAirports, type Contact, type Quote } from "./quoting.js";
 import { listSuppliers } from "./procurement.js";
 import { getAirport } from "../data/airports.js";
@@ -41,7 +42,9 @@ export interface Job {
 }
 export type MKind = "fuel_request" | "depot_release" | "handler_notice" | "update" | "chase" | "clarification" | "cancel" | "customer_update";
 export interface JMsg { id: string; jobId: string; partyId?: string; role?: Role | "customer"; to: string; subject: string; body: string; kind: MKind; status: "pending" | "sent" | "rejected"; created: string; resolved?: string }
-interface Store { seq: number; mseq: number; pseq: number; jobs: Job[]; messages: JMsg[]; parties: Party[]; alerts: { ts: string; jobId?: string; text: string; urgent: boolean }[] }
+/** Who puts the fuel into the aircraft at an airport: the fuel supplier itself (Total, Vivo...), or a separate third-party refueller (where the oil companies are not on the field). */
+export interface Airfield { by: "supplier" | "third_party"; note?: string; updated: string }
+interface Store { seq: number; mseq: number; pseq: number; jobs: Job[]; messages: JMsg[]; parties: Party[]; alerts: { ts: string; jobId?: string; text: string; urgent: boolean }[]; airfields?: Record<string, Airfield> }
 const st = (): Store => loadJson<Store>("logistics", { seq: 0, mseq: 0, pseq: 0, jobs: [], messages: [], parties: [], alerts: [] });
 const save = (s: Store) => saveJson("logistics", s);
 const clean = (v: unknown, n = 160): string | undefined => { const t = String(v ?? "").replace(/[\r\n\t]+/g, " ").replace(/\s+/g, " ").trim().slice(0, n); return t || undefined; };
@@ -59,12 +62,27 @@ export const jobMessages = (jobId?: string) => st().messages.filter((m) => !jobI
 export const pendingMessages = () => st().messages.filter((m) => m.status === "pending");
 /** Explicit parties the owner entered, plus cleared depot/into-plane suppliers from Procurement that serve the airport (as refuellers). Never anyone else. */
 export function partiesFor(icao: string): Party[] {
-  const s = st(), I = icao.toUpperCase(), own = s.parties.filter((p) => p.icao === I), haveRefueller = own.some((p) => p.role === "refueller");
-  const fromProc = listSuppliers().filter((x) => (x.status === "incumbent" || x.status === "approved") && x.category === "depot_into_plane" && x.email && x.airports.includes(I) && !own.some((p) => p.email.toLowerCase() === x.email!.toLowerCase()) && !haveRefueller)
+  const s = st(), I = icao.toUpperCase(), own = s.parties.filter((p) => p.icao === I), haveRefueller = own.some((p) => p.role === "refueller"), by = s.airfields?.[I]?.by;
+  // the owner said the supplier refuels here: a cleared fuel supplier at the airport is the refueller too; a third-party airfield needs its refueller listed by name
+  const fromProc = by === "third_party" ? [] : listSuppliers().filter((x) => (x.status === "incumbent" || x.status === "approved") && (x.category === "depot_into_plane" || (by === "supplier" && x.category === "fuel_supply")) && x.email && x.airports.includes(I) && !own.some((p) => p.email.toLowerCase() === x.email!.toLowerCase()) && !haveRefueller)
     .map((x): Party => ({ id: `SUP:${x.id}`, icao: I, role: "refueller", name: x.name, email: x.email!, phone: x.phone, notes: "from Procurement (cleared supplier)" }));
   return [...own, ...fromProc];
 }
 export const allParties = () => st().parties;
+export const airfieldOf = (icao: string): Airfield | undefined => st().airfields?.[icao.toUpperCase()];
+/** The owner records who refuels at an airport, and any nuance ("Total supplies, Swissport puts it in", "handler must be booked 24 h ahead"). */
+export function setAirfield(icao: string, by: Airfield["by"], note: string | undefined, actor: Session["actor"]["kind"], now = new Date()): string {
+  const d = ownerOnly(actor); if (d) return d; const a = getAirport(icao); if (!a) return "REFUSED: unknown airport."; if (by !== "supplier" && by !== "third_party") return "REFUSED: by must be supplier or third_party.";
+  const s = st(); s.airfields ??= {}; s.airfields[a.icao] = { by, note: clean(note, 400), updated: now.toISOString() }; save(s); audit({ type: "airfield_saved", icao: a.icao, by });
+  return `${a.icao}: ${by === "supplier" ? "the fuel supplier refuels" : "a third-party refueller puts the fuel in"}${s.airfields[a.icao].note ? ` (${s.airfields[a.icao].note})` : ""}.`;
+}
+/** Every airport we serve or have people at, by country, with its people and who refuels there. */
+export function airfieldsByCountry() {
+  const s = st(), icaos = [...new Set([...servedAirports(), ...s.parties.map((p) => p.icao)])];
+  const rows = icaos.map((icao) => { const a = getAirport(icao), c = countryOf(icao), f = s.airfields?.[icao]; return { icao, iata: a?.iata ?? null, name: a?.name ?? icao, country: c.country, continent: c.continent, by: f?.by ?? null, note: f?.note ?? "", parties: partiesFor(icao), served: servedAirports().includes(icao) }; });
+  const by = new Map<string, typeof rows>(); for (const r of rows) by.set(r.country, [...(by.get(r.country) ?? []), r]);
+  return [...by.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([country, airports]) => ({ country, continent: airports[0].continent, airports: airports.sort((x, y) => x.name.localeCompare(y.name)) }));
+}
 /** Served airports with nobody to arrange the fuel: no refueller on file and no cleared into-plane supplier. Every one needs one before launch. */
 export const airportsWithoutRefueller = (): string[] => servedAirports().filter((icao) => !partiesFor(icao).some((p) => p.role === "refueller"));
 export function saveParty(i: { id?: string; icao: string; role: Role; name: string; email: string; phone?: string; notes?: string }, actor: Session["actor"]["kind"]): string {
@@ -233,7 +251,7 @@ export function dueChases(now = new Date()): { jobId: string; partyId: string; n
   }
   return out;
 }
-export const logisticsOverview = (now = new Date()) => { const s = st(); return { jobs: listJobs().slice(0, 60), messages: s.messages.filter((m) => m.status === "pending" || Date.parse(m.created) > now.getTime() - 7 * 864e5).slice(-80), parties: s.parties, alerts: s.alerts.slice(-20).reverse(), settings: cfg(), due: dueChases(now), readyToInvoice: s.jobs.filter((j) => j.status === "fuelled"), required: REQUIRED_LABELS }; };
+export const logisticsOverview = (now = new Date()) => { const s = st(); return { jobs: listJobs().slice(0, 60), messages: s.messages.filter((m) => m.status === "pending" || Date.parse(m.created) > now.getTime() - 7 * 864e5).slice(-80), parties: s.parties, alerts: s.alerts.slice(-20).reverse(), settings: cfg(), airfields: airfieldsByCountry(), due: dueChases(now), readyToInvoice: s.jobs.filter((j) => j.status === "fuelled"), required: REQUIRED_LABELS }; };
 export const addEvent = (jobId: string, text: string, now = new Date()) => { const s = st(), j = s.jobs.find((x) => x.id === jobId); if (!j) return "REFUSED: unknown job."; j.events.push({ ts: now.toISOString(), text: clean(text, 300) ?? "" }); j.updated = now.toISOString(); save(s); return "Logged."; };
 
 /** Code watches the clock: an uplift less than 24 hours away that the refueller has not confirmed is raised with the owner once, urgently. */

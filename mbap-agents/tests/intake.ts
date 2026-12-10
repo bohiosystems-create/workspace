@@ -71,7 +71,7 @@ assert.equal(await IG.acceptCommand("+971500000001", "yes"), null, "nothing wait
 // ---------------------------------------------------------------- the refueller confirms the slot, then sends the delivery ticket
 L.saveParty({ icao: "HKJK", role: "refueller", name: "NIP", email: "ops@nip.example", phone: "+254 711 000000" }, "internal");
 assert.equal(PU.partyByPhone("254711000000")!.name, "NIP"); assert.deepEqual(L.airportsWithoutRefueller(), []);
-assert.equal(await PU.partyUpdate(PU.partiesByEmail("ops@nip.example"), "Slot confirmed 20 Dec 14:30Z for 5Y-ABC", "email", NOW), true); assert.deepEqual([L.getJob("U-0001")!.status, L.getJob("U-0001")!.confirmedSlot], ["confirmed", "20 Dec 14:30Z"]);
+assert.equal(await PU.partyUpdate(PU.partiesByEmail("ops@nip.example"), "Slot confirmed 20 Dec 14:30Z for 5Y-ABC", "email", NOW), true); assert.deepEqual([L.getJob("U-0001")!.status, L.getJob("U-0001")!.confirmedSlot], ["confirmed", "2026-12-20 14:30 UTC"]);
 assert.equal(await PU.partyUpdate([PU.partyByPhone("+254711000000")!], "Delivery ticket U-0001: quantity delivered 2,000 L", "WhatsApp", NOW), false, "litres far from the job are not filled in");
 assert.equal(await PU.partyUpdate([PU.partyByPhone("+254711000000")!], "Delivery ticket U-0001\nQuantity delivered: 9,950 L", "WhatsApp", NOW), true); assert.deepEqual([L.getJob("U-0001")!.status, L.getJob("U-0001")!.actualLitres], ["fuelled", 9950]);
 assert.ok(outbox().some((m) => m.to === "owner@mbap.example" && /^U-0001 updated from NIP/.test(m.subject)), "the owner is told what was filled in");
