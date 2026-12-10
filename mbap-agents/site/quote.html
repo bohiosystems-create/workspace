@@ -11,7 +11,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin="">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=EB+Garamond:ital,wght@1,600;1,700;1,800&amp;display=swap">
-<link rel="stylesheet" href="assets/css/style.css?v=2026121001">
+<link rel="stylesheet" href="assets/css/style.css?v=2026121002">
 <style>
 /* SVG filter reference must stay in the page (see #aliasPx in the body) */
 h2,h3,.pxh,.t90{filter:url(#aliasPx)}
@@ -89,6 +89,48 @@ h2,h3,.pxh,.t90{filter:url(#aliasPx)}
 </div>
 </div>
 
+<script>
+// Dropdowns in the site's own style. The real <select> stays underneath (its value is what the form sends); this draws the field and the list.
+(function () {
+  var arrow = '<svg aria-hidden="true" width="12" height="12" viewBox="0 0 6 6" shape-rendering="crispEdges"><path fill="#13224A" d="M0 1h6v1h-6zM1 2h4v1h-4zM2 3h2v1h-2z"/></svg>';
+  document.querySelectorAll('#quote-form select').forEach(function (sel, n) {
+    var wrap = document.createElement('div'); wrap.className = 'dd'; sel.parentNode.insertBefore(wrap, sel); wrap.appendChild(sel);
+    sel.tabIndex = -1; sel.setAttribute('aria-hidden', 'true');
+    var btn = document.createElement('button'), list = document.createElement('ul'), lid = sel.id + '-list';
+    btn.type = 'button'; btn.className = 'dd-btn'; btn.id = sel.id + '-btn'; btn.setAttribute('aria-haspopup', 'listbox'); btn.setAttribute('aria-expanded', 'false'); btn.setAttribute('aria-controls', lid);
+    btn.innerHTML = '<span class="dd-v"></span><span class="dd-a">' + arrow + '</span>';
+    var lab = document.querySelector('label[for="' + sel.id + '"]'); if (lab) { lab.htmlFor = btn.id; btn.setAttribute('aria-labelledby', (lab.id = lab.id || sel.id + '-lab') + ' ' + btn.id); } else btn.setAttribute('aria-label', sel.getAttribute('aria-label') || '');
+    list.className = 'dd-list'; list.id = lid; list.setAttribute('role', 'listbox'); list.hidden = true; list.tabIndex = -1;
+    var opts = Array.prototype.slice.call(sel.options), items = opts.map(function (o, i) {
+      var li = document.createElement('li'); li.setAttribute('role', 'option'); li.id = lid + '-' + i; li.textContent = o.textContent; if (!o.value) li.className = 'ph';
+      li.addEventListener('mousedown', function (e) { e.preventDefault(); pick(i); close(); btn.focus(); }); li.addEventListener('mousemove', function () { hi(i, false); }); list.appendChild(li); return li; });
+    wrap.appendChild(btn); wrap.appendChild(list);
+    var cur = -1, typed = '', tt;
+    function show() { var o = sel.options[sel.selectedIndex], v = btn.querySelector('.dd-v'); v.textContent = o ? o.textContent : ''; v.className = 'dd-v' + (!sel.value ? ' ph' : ''); items.forEach(function (li, i) { li.setAttribute('aria-selected', String(i === sel.selectedIndex)); }); }
+    function hi(i, scroll) { if (cur >= 0 && items[cur]) items[cur].classList.remove('on'); cur = i; if (items[i]) { items[i].classList.add('on'); btn.setAttribute('aria-activedescendant', items[i].id); if (scroll) items[i].scrollIntoView({ block: 'nearest' }); } }
+    function pick(i) { sel.selectedIndex = i; sel.dispatchEvent(new Event('input', { bubbles: true })); sel.dispatchEvent(new Event('change', { bubbles: true })); show(); }
+    function open() { if (!list.hidden) return; list.hidden = false; btn.setAttribute('aria-expanded', 'true'); hi(Math.max(0, sel.selectedIndex), true); }
+    function close() { list.hidden = true; btn.setAttribute('aria-expanded', 'false'); btn.removeAttribute('aria-activedescendant'); }
+    btn.addEventListener('click', function () { list.hidden ? open() : close(); });
+    btn.addEventListener('blur', function () { close(); });
+    btn.addEventListener('keydown', function (e) {
+      var k = e.key, last = items.length - 1;
+      if (k === 'ArrowDown' || k === 'ArrowUp') { e.preventDefault(); if (list.hidden) { open(); return; } hi(Math.min(last, Math.max(0, cur + (k === 'ArrowDown' ? 1 : -1))), true); }
+      else if (k === 'Home' || k === 'End') { if (!list.hidden) { e.preventDefault(); hi(k === 'Home' ? 0 : last, true); } }
+      else if (k === 'PageDown' || k === 'PageUp') { if (!list.hidden) { e.preventDefault(); hi(Math.min(last, Math.max(0, cur + (k === 'PageDown' ? 8 : -8))), true); } }
+      else if (k === 'Enter' || k === ' ') { if (k === ' ' && typed) { e.preventDefault(); return; } e.preventDefault(); if (list.hidden) open(); else { pick(cur); close(); } }
+      else if (k === 'Escape') { if (!list.hidden) { e.preventDefault(); close(); } }
+      else if (k === 'Tab') { if (!list.hidden) { pick(cur); close(); } }
+      else if (k.length === 1 && /\S/.test(k)) { // type to jump: "ka" goes to Kinshasa, "14" to 14:00
+        clearTimeout(tt); typed += k.toLowerCase(); tt = setTimeout(function () { typed = ''; }, 700);
+        var j = items.findIndex(function (li) { return li.textContent.toLowerCase().indexOf(typed) === 0; }); if (j >= 0) { if (list.hidden) pick(j); else hi(j, true); } }
+    });
+    sel.addEventListener('focus', function () { btn.focus(); });
+    sel.form.addEventListener('reset', function () { setTimeout(show, 0); });
+    show();
+  });
+})();
+</script>
 <script>
 // Quote form: inline "please fill out this field" flags, then the request goes to our intake (POST /api/rfq).
 // If that fails (offline, blocked), the visitor's mail app opens with the same details.
