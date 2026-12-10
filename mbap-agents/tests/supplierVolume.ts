@@ -53,4 +53,9 @@ assert.equal(L.getJob(j.id)!.supplierChoice!.followedRec, false); assert.match(L
 // switching to Bravo drops the waiting request to Alpha and asks Bravo
 assert.match(await L.chooseSupplier(j.id, B, "internal", NOW), /Bravo Energy is the supplier/);
 { const fr = L.jobMessages(j.id).filter((m) => m.kind === "fuel_request"); assert.deepEqual(fr.map((m) => m.partyId), [`SUP:${B}`]); }
+// the owner's one fee: every new quote is cost + that fee
+S.pricing.fixedFeeUsdPerL = 0.01; DP.computeDailyPrices(NOW);
+{ const fq = (Q.draftQuote({ airport: "FAOR", litres: 5000, company: "Fee Air" }, { channel: "email" as const, email: "fee@air.example", subject: "fee" }, NOW) as any).quote; assert.equal(fq.priceUsdPerL, 0.81, "0.800 cost + 0.010 fee"); assert.ok(!fq.flags.some((f: string) => /fee lift|fee capped/.test(f))); }
+S.pricing.fixedFeeUsdPerL = null; DP.computeDailyPrices(NOW);
+{ const pq = (Q.draftQuote({ airport: "FAOR", litres: 5000, company: "Plan Air" }, { channel: "email" as const, email: "plan@air.example", subject: "plan" }, NOW) as any).quote; assert.equal(pq.priceUsdPerL, 0.823, "back to the quarterly plan (0.0223)"); }
 console.log("supplier volume ok"); process.exit(0);

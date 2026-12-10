@@ -221,6 +221,12 @@ createServer(async (req, res) => {
       if (b.decision === "edit") return json(res, 200, { result: "updated" });
       const r = await QT.approveQuote(id, "internal"); return r.startsWith("REFUSED") || r.startsWith("FAILED") ? json(res, 400, { error: r }) : json(res, 200, { result: r });
     }
+    if (req.method === "POST" && path === "/api/prices/fee") { // the one fee every quote uses (or back to the quarterly plan)
+      const b = JSON.parse((await readBody(req, 2_000)).toString() || "{}") as Record<string, any>, c = s.pricing;
+      if (b.mode === "plan") c.fixedFeeUsdPerL = null;
+      else { const v = Number(b.usdPerL); if (!(Number.isFinite(v) && v > 0 && v <= 0.2)) return json(res, 400, { error: "the fee must be above 0 and at most 0.2 USD per litre" });
+        if (v < (c.absoluteFloorUsdPerL ?? 0)) return json(res, 400, { error: `the fee cannot be below the absolute floor fee (${c.absoluteFloorUsdPerL} USD/L)` }); c.fixedFeeUsdPerL = +v.toFixed(6); }
+      saveSettings(); audit({ type: "fee_set", fixed: c.fixedFeeUsdPerL ?? null }); const sh = computeDailyPrices(); return json(res, 200, { pricing: c, sheet: sh, result: c.fixedFeeUsdPerL ? `Every new quote now uses a fee of ${c.fixedFeeUsdPerL} USD per litre.` : "New quotes use the quarterly plan again." }); }
     if (req.method === "POST" && path === "/api/prices/settings") {
       const b = JSON.parse((await readBody(req, 20_000)).toString() || "{}") as Record<string, any>, c = s.pricing;
       for (const k of ["requestDaily", "requestAutoSend", "chaseLate"] as const) if (typeof b[k] === "boolean") c[k] = b[k];

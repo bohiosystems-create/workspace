@@ -78,7 +78,7 @@ const asDate = (d: Date | string) => (typeof d === "string" ? new Date(d + "T00:
 /** fee lift for the year of a date, as known at asOf: 0 at plan, else the floor in force minus the planned average fee. A date in another year than asOf has none yet. */
 export function feeLift(date: Date | string = new Date(), asOf: Date = typeof date === "string" ? new Date() : date): number { const y = yearOf(quarterOf(date)); if (y !== yearOf(quarterOf(asOf))) return 0; return +Math.max(0, floorInForce(asOf).floorUsdPerL - plannedAvgFee(y)).toFixed(6); }
 /** the fee charged: fee + lift, never above the cap from the cap quarter on (Y1 Q2); year 1 Q1 is exempt */
-export function standardMarkup(date: Date | string = new Date(), asOf?: Date): number { const p = getSettings().pricing, raw = feeFor(date) + feeLift(date, asOf); return +(quarterOf(date) + 1 >= p.feeCapFromQuarter ? Math.min(p.feeCapUsdPerL, raw) : raw).toFixed(6); }
+export function standardMarkup(date: Date | string = new Date(), asOf?: Date): number { const p = getSettings().pricing; if (typeof p.fixedFeeUsdPerL === "number" && p.fixedFeeUsdPerL > 0) return +p.fixedFeeUsdPerL.toFixed(6); /* the owner chose one fee for every quote */ const raw = feeFor(date) + feeLift(date, asOf); return +(quarterOf(date) + 1 >= p.feeCapFromQuarter ? Math.min(p.feeCapUsdPerL, raw) : raw).toFixed(6); }
 /** how much of the lift the cap swallowed (0 when none) */
 export const liftLost = (date: Date | string = new Date(), asOf?: Date) => +Math.max(0, feeFor(date) + feeLift(date, asOf) - standardMarkup(date, asOf)).toFixed(6);
 /** the floor mark-up: the lower of the floor in force and the fee charged */
