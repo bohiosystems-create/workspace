@@ -375,6 +375,9 @@ const k2 = Q.draftQuote({ airport: "HKJK", litres: 7000 }, { channel: "email", e
   { const slow = (async (_u: any, o: any) => new Promise((_r, rej) => o.signal.addEventListener("abort", () => rej(new Error("timeout"))))) as any; process.env.TURNSTILE_SECRET = "s"; const t0 = Date.now(); assert.equal(await WF.turnstileOk("tok", "1.1.1.1", slow), false, "a hanging check fails closed"); assert.ok(Date.now() - t0 < 9500); delete process.env.TURNSTILE_SECRET; }
   process.env.RFQ_FORM_KEY = "k"; assert.equal((await WF.handleWebRfq({ email: "w@web.example", airport: "FZAA" }, "1.1.1.4", "wrong", run, NOW)).code, 401); delete process.env.RFQ_FORM_KEY;
   for (let i = 0; i < 5; i++) await WF.handleWebRfq({ email: "r@web.example", airport: "FZAA", quantity: "1" }, "9.9.9.9", undefined, run, NOW); assert.equal((await WF.handleWebRfq({ email: "r@web.example", airport: "FZAA", quantity: "1" }, "9.9.9.9", undefined, run, NOW)).code, 429);
+  // one recipient: at most 3 website requests a day, whatever addresses the sender comes from (nobody can make us mail a stranger again and again)
+  { const codes = []; for (let i = 0; i < 4; i++) codes.push((await WF.handleWebRfq({ email: "victim@web.example", airport: "FZAA", quantity: "5000" }, `7.7.7.${i}`, undefined, run, NOW)).code);
+    assert.deepEqual(codes, [200, 200, 200, 429]); assert.equal(WF.webRecipientAllowed("matteobvilacqua@gmail.com", NOW) && WF.webRecipientAllowed("matteobvilacqua@gmail.com", NOW) && WF.webRecipientAllowed("matteobvilacqua@gmail.com", NOW) && WF.webRecipientAllowed("matteobvilacqua@gmail.com", NOW), true, "the owner's own test address is never capped"); }
 }
 {
   const WF = await import("../src/core/webForm.js"); const twOut2 = () => readFileSync(join(D, "twilio-outbox.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));

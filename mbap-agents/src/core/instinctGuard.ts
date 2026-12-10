@@ -20,12 +20,14 @@ import * as L from "./logistics.js";
 
 // ---- (a) wrong keys -------------------------------------------------------------------------------------------
 const WINDOW = 15 * 60_000, LIMIT = 10;
-const fails = new Map<string, number[]>(), alerted = new Map<string, number>();
-export const apiLockedOut = (ip: string, now = Date.now()) => (fails.get(ip) ?? []).filter((t) => now - t < WINDOW).length >= LIMIT;
-export const clearApiFails = () => { fails.clear(); alerted.clear(); };
+// kept on disk, so a restart does not wipe the count of wrong keys
+let failsMem: Map<string, number[]> | null = null; const alerted = new Map<string, number>();
+const failMap = () => (failsMem ??= new Map(Object.entries(loadJson<Record<string, number[]>>("api-fails", {}))));
+const saveApiFails = () => { const t = Date.now(), f = failMap(); for (const [k, v] of f) if (!v.some((x) => t - x < WINDOW)) f.delete(k); saveJson("api-fails", Object.fromEntries(f)); };
+export const apiLockedOut = (ip: string, now = Date.now()) => (failMap().get(ip) ?? []).filter((t) => now - t < WINDOW).length >= LIMIT;
+export const clearApiFails = () => { failMap().clear(); saveApiFails(); alerted.clear(); };
 export async function noteApiFail(ip: string, path: string, now = new Date()): Promise<void> {
-  const t = now.getTime(), l = (fails.get(ip) ?? []).filter((x) => t - x < WINDOW); l.push(t); fails.set(ip, l);
-  if (fails.size > 5000) for (const [k, v] of fails) if (!v.some((x) => t - x < WINDOW)) fails.delete(k);
+  const fails = failMap(), t = now.getTime(), l = (fails.get(ip) ?? []).filter((x) => t - x < WINDOW); l.push(t); fails.set(ip, l); saveApiFails();
   audit({ type: "instinct_bad_key", ip, path }); bump(now, (d) => { d.badKeys++; });
   if (l.length >= LIMIT && t - (alerted.get(ip) ?? 0) > 3_600_000) {
     alerted.set(ip, t); audit({ type: "instinct_locked_out", ip }); bump(now, (d) => { if (!d.blocked.includes(ip)) d.blocked.push(ip); });

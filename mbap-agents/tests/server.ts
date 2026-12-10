@@ -159,6 +159,12 @@ assert.match(await (await fetch(base + "/tellus1")).text(), /id="tQuotes"/);
   const t0 = Date.now(); PA.startSession(t0); const s1 = PA.startSession(t0); assert.ok(PA.readSession(`mbap_session=${s1.id}`, t0 + 59 * 60_000), "alive inside the idle limit"); assert.equal(PA.readSession(`mbap_session=${s1.id}`, t0 + 59 * 60_000 + 61 * 60_000), null, "idle for an hour: closed");
   const s2 = PA.startSession(t0); assert.equal(PA.readSession(`mbap_session=${s2.id}`, t0 + 13 * 3600_000), null, "twelve hours at most");
   for (let k = 0; k < 6; k++) PA.startSession(); assert.equal(PA.readSession(`mbap_session=${s1.id}`), null, "only 5 sessions at once: the oldest is dropped");
+  // a restart keeps sessions (only hashes on disk) and the wrong-password count
+  { const s3 = PA.startSession(); const { readFileSync: rf } = await import("node:fs"), disk = rf(`${process.env.MBAP_DATA_DIR}/panel-sessions.json`, "utf8"); assert.ok(!disk.includes(s3.id), "the session id itself is never written");
+    const PA2 = await import("../src/core/panelAuth.js?restart=1" as string); assert.ok(PA2.readSession(`mbap_session=${s3.id}`), "still signed in after a restart");
+    await fetch(`${base}/`, { headers: { "cf-connecting-ip": "203.0.113.50" } }); { const w = srv.edgeWarnings().join("\n"); assert.match(w, /TRUST_PROXY=1 is not set/); assert.match(w, /not behind Cloudflare Access/); }
+    await fetch(`${base}/tellus1`, { headers: { "cf-connecting-ip": "203.0.113.50", "cf-access-jwt-assertion": "x" } }); assert.doesNotMatch(srv.edgeWarnings().join("\n"), /Cloudflare Access/, "seen through Access: no warning");
+    srv.noteFail("198.51.100.7"); assert.match(rf(`${process.env.MBAP_DATA_DIR}/login-fails.json`, "utf8"), /198\.51\.100\.7/, "wrong passwords are counted on disk"); }
   PA.endAllSessions(); delete process.env.MBAP_PASSWORD_HASH; delete process.env.MBAP_USERNAME; srv.clearFails();
 }
 {

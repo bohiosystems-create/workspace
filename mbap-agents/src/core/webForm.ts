@@ -8,17 +8,18 @@ import { sendMail } from "./mail.js";
 import { prelaunch, testModeAddress } from "./prelaunch.js";
 import { loadJson, saveJson } from "./persist.js";
 
-/** Pre-launch form notes: at most 3 to one address in 24 hours, so the form cannot be used to flood someone's inbox from rfq@. */
-export const PRELAUNCH_WEB_CAP = 3;
+/** At most 3 website requests per email address or phone number in 24 hours (live and test mode), so nobody can use the form to send our quotes to a stranger again and again. The owner's own test addresses are exempt. */
+export const WEB_RECIPIENT_CAP = 3, PRELAUNCH_WEB_CAP = WEB_RECIPIENT_CAP;
 /** The same person sending exactly the same details again within 24 hours: answered at once on the page, no second email, no second record copy. */
 function sameAsLast(email: string, lines: string[], now: Date): boolean {
   const fp = createHash("sha256").update(lines.join("\n").toLowerCase().replace(/\s+/g, " ")).digest("hex").slice(0, 32), t = now.getTime(), st = loadJson<Record<string, { fp: string; t: number }>>("prelaunch-web-last", {});
   const same = st[email]?.fp === fp && t - st[email].t < 86_400_000; if (same) return true;
   st[email] = { fp, t }; for (const k of Object.keys(st)) if (t - st[k].t >= 86_400_000) delete st[k]; saveJson("prelaunch-web-last", st); return false;
 }
-function prelaunchWebAllowed(email: string, now: Date): boolean {
-  const st = loadJson<Record<string, number[]>>("prelaunch-web", {}), t = now.getTime(), l = (st[email] ?? []).filter((x) => t - x < 86_400_000);
-  if (l.length >= PRELAUNCH_WEB_CAP) return false; l.push(t); st[email] = l; for (const k of Object.keys(st)) if (!st[k].some((x) => t - x < 86_400_000)) delete st[k]; saveJson("prelaunch-web", st); return true;
+export function webRecipientAllowed(who: string, now: Date): boolean {
+  if (testModeAddress(who)) return true;
+  const st = loadJson<Record<string, number[]>>("prelaunch-web", {}), t = now.getTime(), l = (st[who] ?? []).filter((x) => t - x < 86_400_000);
+  if (l.length >= WEB_RECIPIENT_CAP) return false; l.push(t); st[who] = l; for (const k of Object.keys(st)) if (!st[k].some((x) => t - x < 86_400_000)) delete st[k]; saveJson("prelaunch-web", st); return true;
 }
 
 /**
@@ -41,6 +42,7 @@ export async function handleWebRfq(b: Record<string, unknown>, ip: string, key: 
   if (!(await turnstileOk(clean(b["cf-turnstile-response"] ?? b.turnstile, 2000), ip, f))) return { code: 403, body: { error: "captcha failed" } };
   const email = clean(b.email, 120).toLowerCase(), phone = clean(b.phone, 30), digits = phone.replace(/\D/g, ""), goodEmail = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email);
   if (!goodEmail && !(digits.length >= 8 && digits.length <= 15)) return { code: 400, body: { error: "a valid email address or phone number is required" } };
+  if (!webRecipientAllowed(goodEmail ? email : "+" + digits, now)) { audit({ type: "web_rfq_recipient_capped", to: (goodEmail ? email : digits).slice(0, 80) }); return { code: 429, body: { error: "We already have several requests from this address today and will answer them. If anything changes, simply reply to our email." } }; }
   const F: [string, string][] = [["Name", "name"], ["Company", "company"], ["Phone", "phone"], ["Airport", "airport"], ["Uplift date", "uplift_date"], ["Quantity", "quantity"], ["Unit", "unit"], ["Aircraft", "aircraft"], ["Product", "product"], ["Message", "message"]];
   const lines = F.map(([l, k]) => [l, clean(b[k] ?? b[k.replace(/_./g, (m) => m[1].toUpperCase())], k === "message" ? 1500 : 120)]).filter(([, v]) => v).map(([l, v]) => `${l}: ${v}`);
   { const qi = lines.findIndex((l) => l.startsWith("Quantity: ")), ui = lines.findIndex((l) => l.startsWith("Unit: ")); if (qi >= 0 && ui >= 0) { lines[qi] += " " + lines[ui].slice(6); lines.splice(ui, 1); } } // "Quantity: 5000 litres" on one line, so code can read it

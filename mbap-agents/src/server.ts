@@ -5,6 +5,7 @@ import { audit } from "./core/audit.js";
 import { passwordMode, verifyLogin, panelUsername, startSession, readSession, endSession, sessionCookie, clearCookie, csrfOk } from "./core/panelAuth.js";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { readFileSync, existsSync, statSync } from "node:fs";
+import { loadJson, saveJson } from "./core/persist.js";
 import { timingSafeEqual } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
@@ -56,12 +57,21 @@ async function readBody(req: IncomingMessage, limit = 10_000_000): Promise<Buffe
   return Buffer.concat(chunks);
 }
 /** Failed panel logins per address: 10 in 15 minutes locks that address out for 15 minutes. */
-const fails = new Map<string, number[]>();
+// kept on disk, so a restart does not wipe the count of wrong passwords
+const fails = new Map<string, number[]>(Object.entries(loadJson<Record<string, number[]>>("login-fails", {})));
+const saveFails = () => { const t = Date.now(); for (const [k, v] of fails) if (!v.some((x) => t - x < 900_000)) fails.delete(k); saveJson("login-fails", Object.fromEntries(fails)); };
+/** What the server has seen of Cloudflare in front of it: shown in Settings when tellus is reachable without Cloudflare Access, or the real visitor address is not used. */
+const edge = { cf: false, access: false, direct: false };
+export const edgeWarnings = (): string[] => [
+  ...(edge.cf && process.env.TRUST_PROXY !== "1" ? ["Security: tellus is behind Cloudflare but TRUST_PROXY=1 is not set on the server, so wrong-password lockouts count Cloudflare's address instead of the visitor's. Add TRUST_PROXY=1 to /etc/mbap/mbap.env and restart."] : []),
+  ...(edge.cf && !edge.access ? ["Security: tellus is not behind Cloudflare Access (no Access sign-in was seen). Add an Access application for mbapenergy.com/tellus1 and /api in Cloudflare Zero Trust, so only you can reach the login page."] : []),
+  ...(process.env.PRELAUNCH !== "1" && !process.env.TURNSTILE_SECRET ? ["Security: the website quote form has no robot check (Cloudflare Turnstile). Set TURNSTILE_SITEKEY and TURNSTILE_SECRET before launch."] : []),
+];
 /** The visitor's address. Behind Cloudflare (TRUST_PROXY=1) it is CF-Connecting-IP, which Cloudflare sets itself. Never the first X-Forwarded-For entry: a visitor can write that one. */
 const ipOf = (req: IncomingMessage) => String((process.env.TRUST_PROXY === "1" ? req.headers["cf-connecting-ip"] || String(req.headers["x-forwarded-for"] ?? "").split(",").at(-1) : "") || req.socket.remoteAddress || "").trim();
 export const lockedOut = (ip: string, now = Date.now()) => (fails.get(ip) ?? []).filter((t) => now - t < 900_000).length >= 10;
-export const clearFails = () => { fails.clear(); clearApiFails(); };
-export const noteFail = (ip: string, now = Date.now()) => { const l = (fails.get(ip) ?? []).filter((t) => now - t < 900_000); l.push(now); fails.set(ip, l); };
+export const clearFails = () => { fails.clear(); saveFails(); clearApiFails(); };
+export const noteFail = (ip: string, now = Date.now()) => { const l = (fails.get(ip) ?? []).filter((t) => now - t < 900_000); l.push(now); fails.set(ip, l); saveFails(); };
 const SEC_HEADERS: Record<string, string> = { "x-content-type-options": "nosniff", "x-frame-options": "DENY", "referrer-policy": "no-referrer", "permissions-policy": "camera=(), geolocation=(), payment=()", "strict-transport-security": "max-age=31536000; includeSubDomains", "content-security-policy": "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'", "cache-control": "no-store" };
 const bearerOk = (req: IncomingMessage): boolean => {
   const token = process.env.MBAP_API_TOKEN; if (!token || token.length < 32) return false;
@@ -93,6 +103,7 @@ function sitePage(path: string): { headers: Record<string, string>; body: Buffer
 
 createServer(async (req, res) => {
   for (const [k, v] of Object.entries(SEC_HEADERS)) res.setHeader(k, v);
+  if (req.headers["cf-connecting-ip"]) { edge.cf = true; if (req.headers["cf-access-jwt-assertion"]) edge.access = true; }
   try {
     const url = new URL(req.url ?? "/", "http://x");
     const path = url.pathname;
@@ -172,7 +183,7 @@ createServer(async (req, res) => {
     if (req.method === "GET" && path === "/api/state") {
       return json(res, 200, { ownerEmail: s.ownerEmail, timezone: s.timezone, voice: voiceEnabled(),
         whatsappLines: Object.values(lines()).length, integrations: { llm: { provider: provider(), configured: llmConfigured() }, microsoft365: graphConfigured(), whatsapp: waConfigured(), elevenlabs: voiceEnabled(), instinct: apiEnabled() },
-        setup: ((m) => (m.length ? [`No refueller on file for ${m.join(", ")}: add one in Logistics (+) before launch, or nobody can be asked to fuel there.`] : []))(LG.airportsWithoutRefueller()),
+        setup: ((m) => [...edgeWarnings(), ...(m.length ? [`No refueller on file for ${m.join(", ")}: add one in Logistics (+) before launch, or nobody can be asked to fuel there.`] : [])])(LG.airportsWithoutRefueller()),
         agents: agents.map((a) => ({ id: a.id, name: a.name, audience: "internal", model: a.model, tools: a.tools.length, mailbox: mailboxOf(a.id) ?? null, ...s.agents[a.id] })) });
     }
     if (req.method === "POST" && path === "/api/settings") {

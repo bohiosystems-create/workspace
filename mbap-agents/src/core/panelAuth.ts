@@ -1,11 +1,12 @@
 import { scryptSync, randomBytes, timingSafeEqual, createHash } from "node:crypto";
+import { loadJson, saveJson } from "./persist.js";
 
 /**
  * Username and password login for the control panel.
  *  - The username is MBAP_USERNAME (not secret, but required).
  *  - The password is never stored: MBAP_PASSWORD_HASH holds a salted scrypt hash made by `npm run set-password`.
  *  - A correct password opens a session: a random 256-bit id in an HttpOnly, SameSite=Strict cookie (Secure over HTTPS). Only its SHA-256 is kept in memory.
- *  - Sessions end after 12 hours, or 60 minutes without use, or on logout, or when the server restarts.
+ *  - Sessions end after 12 hours, or 60 minutes without use, or on logout. They survive a restart: only the SHA-256 of each id is written to disk (owner-only file).
  *  - Every change made through the panel must carry the session's CSRF token in the x-mbap-csrf header.
  */
 const N = 1 << 15, R = 8, P = 1, KEYLEN = 32;
@@ -37,22 +38,25 @@ export function passwordProblem(pw: string): string | null {
 }
 
 interface Sess { csrf: string; created: number; seen: number }
-const sessions = new Map<string, Sess>();
+let mem: Map<string, Sess> | null = null;
+const sess = () => (mem ??= new Map(Object.entries(loadJson<Record<string, Sess>>("panel-sessions", {}))));
+const persist = () => saveJson("panel-sessions", Object.fromEntries(sess()), 0o600);
 const IDLE = 60 * 60_000, MAX_AGE = 12 * 3600_000, MAX_SESSIONS = 5, COOKIE = "mbap_session";
 const key = (id: string) => createHash("sha256").update(id).digest("hex");
 export function startSession(now = Date.now()): { id: string; csrf: string } {
-  for (const [k, s] of sessions) if (now - s.seen > IDLE || now - s.created > MAX_AGE) sessions.delete(k);
+  const sessions = sess(); for (const [k, s] of sessions) if (now - s.seen > IDLE || now - s.created > MAX_AGE) sessions.delete(k);
   while (sessions.size >= MAX_SESSIONS) sessions.delete(sessions.keys().next().value as string);
-  const id = randomBytes(32).toString("base64url"), csrf = randomBytes(24).toString("base64url"); sessions.set(key(id), { csrf, created: now, seen: now }); return { id, csrf };
+  const id = randomBytes(32).toString("base64url"), csrf = randomBytes(24).toString("base64url"); sessions.set(key(id), { csrf, created: now, seen: now }); persist(); return { id, csrf };
 }
 export function readSession(cookieHeader: string | undefined, now = Date.now()): { id: string; csrf: string } | null {
   const m = new RegExp(`(?:^|;\\s*)${COOKIE}=([A-Za-z0-9_-]{20,80})`).exec(cookieHeader ?? ""); if (!m) return null;
-  const s = sessions.get(key(m[1])); if (!s) return null;
-  if (now - s.seen > IDLE || now - s.created > MAX_AGE) { sessions.delete(key(m[1])); return null; }
-  s.seen = now; return { id: m[1], csrf: s.csrf };
+  const sessions = sess(), s = sessions.get(key(m[1])); if (!s) return null;
+  if (now - s.seen > IDLE || now - s.created > MAX_AGE) { sessions.delete(key(m[1])); persist(); return null; }
+  const was = s.seen; s.seen = now; if (now - was > 60_000) persist(); // the idle clock on disk is at most a minute behind
+  return { id: m[1], csrf: s.csrf };
 }
-export const endSession = (cookieHeader: string | undefined) => { const s = readSession(cookieHeader); if (s) sessions.delete(key(s.id)); };
-export const endAllSessions = () => sessions.clear();
+export const endSession = (cookieHeader: string | undefined) => { const s = readSession(cookieHeader); if (s) { sess().delete(key(s.id)); persist(); } };
+export const endAllSessions = () => { sess().clear(); persist(); };
 export const sessionCookie = (id: string, secure: boolean) => `${COOKIE}=${id}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${MAX_AGE / 1000}${secure ? "; Secure" : ""}`;
 export const clearCookie = (secure: boolean) => `${COOKIE}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0${secure ? "; Secure" : ""}`;
 export const csrfOk = (a: string, b: string) => { const x = Buffer.from(a), y = Buffer.from(b); return x.length > 0 && x.length === y.length && timingSafeEqual(x, y); };
