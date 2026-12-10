@@ -13,7 +13,7 @@ import { chunk, isOwnerNumber } from "./lines.js";
 import { speechToText, voiceEnabled } from "./voice.js";
 import { suppress } from "./outreach.js";
 import { handleQuoteMail, QUOTE_INTENT, quoteMailbox } from "./quoteJobs.js";
-import { quoteRefIn, handleClientReply } from "./directIntake.js";
+import { replyTarget, askWhichRequest, handleClientReply } from "./directIntake.js";
 import { looksInternal } from "./instinctRelay.js";
 import { partyUpdate, partyByPhone, partiesByEmail } from "./partyUpdates.js";
 import { acceptEmail, acceptCommand } from "./instinctGuard.js";
@@ -32,6 +32,8 @@ import { supplierByEmail, handleSupplierMail } from "./supplierInbox.js";
 import { tellOwner } from "./ownerNotify.js";
 import { isLogisticsParty } from "./logistics.js";
 import type { AgentDef } from "./types.js";
+import { stripQuoted, hasTestMarker } from "./quoted.js";
+export { stripQuoted };
 
 /**
  * Before operations start (PRELAUNCH=1): anyone who writes to the quote mailbox gets one fixed thank-you note, and nothing
@@ -98,16 +100,15 @@ export async function handleWhatsApp(from: string, text: string, msgId: string, 
   await passToOwner("WhatsApp", digits(from), "", message);
 }
 /** A client message that is not a quote request or a reply about a quote: the owner reads it (Instinct is no longer in the client lane). */
-async function passToOwner(channel: string, from: string, subject: string, text: string) {
+async function passToOwner(channel: string, from: string, subject: string, text: string, raw?: string) {
   const to = ownerMailbox(); audit({ type: "client_message_to_owner", channel }); if (!to) return;
-  if (looksInternal(`${subject}\n${text}`)) { try { await sendMail({ to, subject: "Withheld: internal text arrived as a client message", body: `${from} sent, by ${channel}, a message that contains our internal wording (margin, floor or an approval code), probably a forward of one of our alerts. Nothing was done with it and nothing was answered. Check who forwarded it.`, kind: "report", ref: "client-message", gate: { audience: "owner" } }); } catch { /* recorded in the audit log */ } audit({ type: "inbound_internal_withheld", channel }); return; }
+  if (looksInternal(`${subject}\n${raw ?? text}`)) /* the whole message, quoted part included: a forward of our own alert is withheld */ { try { await sendMail({ to, subject: "Withheld: internal text arrived as a client message", body: `${from} sent, by ${channel}, a message that contains our internal wording (margin, floor or an approval code), probably a forward of one of our alerts. Nothing was done with it and nothing was answered. Check who forwarded it.`, kind: "report", ref: "client-message", gate: { audience: "owner" } }); } catch { /* recorded in the audit log */ } audit({ type: "inbound_internal_withheld", channel }); return; }
   const open = openQuotesFor(channel === "email" ? { email: from } : { phone: from }).map((q) => `${q.id} (${q.status})`);
   try { await sendMail({ to, subject: `${channel === "email" ? "Email" : channel} from ${from}${subject ? `: ${subject.slice(0, 120)}` : ""}`, body: `${from} wrote${open.length ? ` (open quotes: ${open.join(", ")})` : ""}. It was not a quotation request or a reply about a quote, so nothing was done automatically. Answer them yourself, or tell the owner desk what to do.\n\n${text.slice(0, 4000)}`, kind: "report", ref: "client-message", gate: { audience: "owner" } }); } catch (e) { audit({ type: "client_message_to_owner_failed", error: String(e).slice(0, 120) }); }
 }
 
 // ---- email replies (Microsoft Graph inbox of MAIL_SENDER; needs Mail.ReadWrite application permission)
 const AUTO = /(automatic reply|out of office|undeliverable|delivery status|auto-?reply)/i, ROBOT = /(no-?reply|mailer-daemon|postmaster)/i;
-const stripQuoted = (b: string) => b.split(/\n(?:On .{5,120} wrote:|-{2,}\s*Original Message\s*-{2,}|From:\s.+\n(?:Sent|Date):)/i)[0].trim().slice(0, 4000);
 
 /** Our own addresses: mail from them is never a client and never reaches Instinct. */
 export const selfAddresses = (): Set<string> => new Set([...pollTargets(), process.env.MAIL_SENDER, process.env.QUOTE_MAILBOX, process.env.INSTINCT_MAILBOX].map((x) => (x ?? "").trim().toLowerCase()).filter(Boolean));
@@ -159,9 +160,11 @@ export async function pollInbox(): Promise<number> {
 
 async function pollMailbox(mailbox: string): Promise<number> {
   const box = encodeURIComponent(mailbox), auth = { authorization: `Bearer ${await graphToken()}` };
-  const res = await fetch(`https://graph.microsoft.com/v1.0/users/${box}/mailFolders/inbox/messages?$filter=${encodeURIComponent("isRead eq false")}&$top=20&$select=id,subject,from,body,hasAttachments`, { headers: { ...auth, prefer: 'outlook.body-content-type="text"' } });
+  const res = await fetch(`https://graph.microsoft.com/v1.0/users/${box}/mailFolders/inbox/messages?$filter=${encodeURIComponent("isRead eq false")}&$top=20&$select=id,subject,from,body,uniqueBody,conversationId,hasAttachments`, { headers: { ...auth, prefer: 'outlook.body-content-type="text"' } });
   if (!res.ok) throw new Error(`inbox read failed (${res.status})`);
-  const { value } = (await res.json()) as { value: { id: string; subject: string; hasAttachments?: boolean; from?: { emailAddress: { address: string } }; body: { content: string } }[] };
+  const { value } = (await res.json()) as { value: { id: string; subject: string; hasAttachments?: boolean; from?: { emailAddress: { address: string } }; body: { content: string }; uniqueBody?: { content?: string }; conversationId?: string }[] };
+  const rawBody = new Map(value.map((m) => [m.id, m.body.content] as const)); // kept for the internal-text check only
+  for (const m of value) { const u = (m.uniqueBody?.content ?? "").trim(); if (u) m.body = { content: u }; } // Microsoft's own "new part only": earlier messages of the conversation are left out before anything reads it (stripQuoted still runs as a second layer)
   let handled = 0;
   const headersOf = async (id: string) => { try { const hr = await fetch(`https://graph.microsoft.com/v1.0/users/${box}/messages/${id}?$select=internetMessageHeaders`, { headers: auth }); if (hr.ok) return ((await hr.json()) as { internetMessageHeaders?: { name: string; value: string }[] }).internetMessageHeaders ?? []; } catch { /* no headers: not confirmed */ } return []; };
   const markRead = (id: string) => fetch(`https://graph.microsoft.com/v1.0/users/${box}/messages/${id}`, { method: "PATCH", headers: { ...auth, "content-type": "application/json" }, body: JSON.stringify({ isRead: true }) });
@@ -211,7 +214,7 @@ async function pollMailbox(mailbox: string): Promise<number> {
       if (releaseWords(t) && !isLogisticsParty(addr) && !dedupe("rel:" + m.id)) { audit({ type: "release_from_unknown", mailbox }); await tellOwner(`Fuel release from an unknown sender: ${addr}`, `${addr} sent something that looks like a fuel or depot release, but it is not a refueller or depot on file. Do not treat it as a release: confirm with the refueller on the number you have on file.\n\nSubject: ${(m.subject ?? "").slice(0, 200)}`, `rel:${m.id}`).catch(() => undefined); }
       if (bankChangeWords(t) && !dedupe("bank:" + m.id)) { audit({ type: "bank_change_words", mailbox }); await tellOwner(`Bank details mentioned: ${addr}`, `An email from ${addr} talks about new or changed bank or payment details. Nothing was changed. Before paying anything, call them on a number you already have (not one in the email).\n\nSubject: ${(m.subject ?? "").slice(0, 200)}`, `bank:${m.id}`).catch(() => undefined); }
     }
-    const tester = prelaunch() && mailbox.toLowerCase() === quoteMailbox() && prelaunchTester(addr) && (/^\s*TEST\b/.test(stripQuoted(m.body.content)) || [...(m.subject ?? "").matchAll(/\bQ-\d{4,}\b/g)].some((x) => isTestQuote(getQuote(x[0])))); // a TEST request, or the tester's reply on a TEST quote (acceptance, payment proof)
+    const tester = prelaunch() && mailbox.toLowerCase() === quoteMailbox() && prelaunchTester(addr) && (hasTestMarker(stripQuoted(m.body.content)) || [...(m.subject ?? "").matchAll(/\bQ-\d{4,}\b/g)].some((x) => isTestQuote(getQuote(x[0])))); // a TEST request, or the tester's reply on a TEST quote (acceptance, payment proof)
     if (tester) audit({ type: "prelaunch_test_mail", from: addr }); // the owner's own TEST request from an address he listed: goes through as a TEST quote
     if (prelaunch() && mailbox.toLowerCase() === quoteMailbox() && !tester) { // not open yet: a fixed thank-you, nothing else
       if (addr && !ROBOT.test(addr) && !AUTO.test(m.subject ?? "")) { try { await prelaunchReply(addr, m.subject ?? "", mailbox); } catch (e) { audit({ type: "prelaunch_reply_failed", error: String(e).slice(0, 120) }); return; } }
@@ -223,17 +226,20 @@ async function pollMailbox(mailbox: string): Promise<number> {
       await handlePaymentProof({ text: t, sender: addr, source: "email", filename: names.join(", ") || undefined }); await fetch(`https://graph.microsoft.com/v1.0/users/${box}/messages/${m.id}`, { method: "PATCH", headers: { ...auth, "content-type": "application/json" }, body: JSON.stringify({ isRead: true }) }); handled++; return;
     }
     if (mailbox.toLowerCase() === quoteMailbox() && addr && !ROBOT.test(addr) && !AUTO.test(m.subject ?? "")) { // a reply about one of the sender's quotes (details, acceptance): handled here, no Instinct hop
-      const body = stripQuoted(m.body.content), q = quoteRefIn(m.subject ?? "", body, { email: addr });
-      if (q) { if (!dedupe("em:" + m.id)) { try { audit({ type: "intake_reply", quote: q.id, result: await handleClientReply(q, body, { email: addr }, { channel: "email", mailbox, subject: m.subject ?? "" }) }); } catch (e) { audit({ type: "intake_reply_failed", quote: q.id, error: String(e).slice(0, 160) }); } }
+      const body = stripQuoted(m.body.content), via = { channel: "email" as const, mailbox, subject: m.subject ?? "", messageId: m.id, conversationId: m.conversationId };
+      const t = dedupe("tg:" + m.id) ? {} : await replyTarget(m.subject ?? "", body, { email: addr }, m.conversationId); // the thread, a reference, or the meaning: never the subject line alone
+      if (t.ask) { if (!dedupe("em:" + m.id)) await askWhichRequest(t.ask, body, { email: addr }, via); await markRead(m.id); handled++; return; }
+      const q = t.q;
+      if (q) { if (!dedupe("em:" + m.id)) { try { audit({ type: "intake_reply", quote: q.id, result: await handleClientReply(q, body, { email: addr }, via) }); } catch (e) { audit({ type: "intake_reply_failed", quote: q.id, error: String(e).slice(0, 160) }); } }
         await markRead(m.id); handled++; return; }
     }
     if (mailbox.toLowerCase() === quoteMailbox() && addr && !ROBOT.test(addr) && !AUTO.test(m.subject ?? "") && QUOTE_INTENT.test(`${m.subject ?? ""} ${m.body.content}`)) { // a request for a quotation: handled within seconds
-      const r = await handleQuoteMail({ id: m.id, subject: m.subject ?? "", from: addr, body: stripQuoted(m.body.content) }, mailbox);
+      const r = await handleQuoteMail({ id: m.id, subject: m.subject ?? "", from: addr, body: stripQuoted(m.body.content), conversationId: m.conversationId }, mailbox);
       if (r === "handled") { await fetch(`https://graph.microsoft.com/v1.0/users/${box}/messages/${m.id}`, { method: "PATCH", headers: { ...auth, "content-type": "application/json" }, body: JSON.stringify({ isRead: true }) }); handled++; return; }
     }
     // any other mail from a person (not a robot, not an auto-reply): passed to the owner by email, then marked read so it is read once
     if (!addr || ROBOT.test(addr) || AUTO.test(m.subject ?? "") || dedupe("em:" + m.id) || mailbox.toLowerCase() !== quoteMailbox()) return;
-    await passToOwner("email", addr, m.subject ?? "", stripQuoted(m.body.content));
+    await passToOwner("email", addr, m.subject ?? "", stripQuoted(m.body.content), rawBody.get(m.id));
     await fetch(`https://graph.microsoft.com/v1.0/users/${box}/messages/${m.id}`, { method: "PATCH", headers: { ...auth, "content-type": "application/json" }, body: JSON.stringify({ isRead: true }) }); handled++;
   };
   // one sender's messages in order (a reply never overtakes its details); different senders at the same time, INTAKE_CONCURRENCY at once (default 4)

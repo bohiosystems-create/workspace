@@ -7,7 +7,7 @@ import { randomBytes } from "node:crypto";
 import { audit } from "./audit.js";
 import { queueRelay } from "./instinctRelay.js";
 import { loadJson, saveJson } from "./persist.js";
-import { sendMail } from "./mail.js";
+import { sendMail, type Thread } from "./mail.js";
 import { mailboxOf } from "./mailboxes.js";
 import { getSettings, saveSettings, type QuoteTemplate } from "./settings.js";
 import { isSuppressed, ownerMailbox, ownerAddressList } from "./outreach.js";
@@ -49,7 +49,7 @@ export interface Quote {
   airport?: string; airportName?: string; product: string; litres?: number; upliftDate?: string; aircraft?: string; /** the aircraft registration (tail number) the client gave */ registration?: string; request: string; requestedPrice?: number;
   /** regulated ceiling in force at the airport when quoted */ ceilingUsdPerL?: number; ceilingAdvisoryUsdPerL?: number; tooLowForCeiling?: boolean; /** the client asked in kg or lb: weight shown on the quote only then, and only with the supplier density */ asked?: { mass: number; unit: "kg" | "lb"; kgPerL: number };
   priceUsdPerL?: number; /** the CFO sheet price when the quote was drafted: a lower price is a discount charged to the launch budget */ standardUsdPerL?: number; /** our cost per litre on the sheet when the quote was priced (for the fee earned) */ costUsdPerL?: number; /** what the client pays now, told by the owner */ clientPriceUsdPerL?: number; totalUsd?: number; /** the owner took this quote to the absolute floor on purpose */ strategic?: boolean; validUntil?: string; flags: string[]; missing: string[]; mailbox?: string; threadSubject?: string;
-  revisionOf?: string; edited?: boolean; sent?: { at: string; by: "owner" | "auto"; via: string }; decided?: { at: string; note?: string }; infoRequests: number; ownerNotified?: boolean; emailCode?: string; counters?: number; requestText?: string; dueBy?: string; prepared?: { by: string; sheetDate: string; at: string }; checks?: Check[]; review?: { by: string; ok: boolean; issues: string[]; at: string }; chases?: number; called?: boolean; clientAt?: string; clientChases?: number; clientChaseAt?: string; closedNo?: boolean; declinedSent?: boolean; confirmed?: { at: string; jobId: string }; /** how code and the AI readers read the client's own words (see extract.ts) */ extraction?: Extraction & { mismatch: string[] };
+  revisionOf?: string; edited?: boolean; sent?: { at: string; by: "owner" | "auto"; via: string }; decided?: { at: string; note?: string }; infoRequests: number; ownerNotified?: boolean; emailCode?: string; counters?: number; requestText?: string; dueBy?: string; prepared?: { by: string; sheetDate: string; at: string }; checks?: Check[]; review?: { by: string; ok: boolean; issues: string[]; at: string }; chases?: number; called?: boolean; clientAt?: string; clientChases?: number; clientChaseAt?: string; closedNo?: boolean; declinedSent?: boolean; confirmed?: { at: string; jobId: string }; /** how code and the AI readers read the client's own words (see extract.ts) */ extraction?: Extraction & { mismatch: string[] }; /** the client's email thread: every email about this enquiry is a reply in it (one conversation in the client's mailbox) */ thread?: Thread; /** questions we asked the client that are not answered yet: the quote stays needs_info until they are */ openQuestions?: string[]; /** the exact questions last asked, so the same ones are never sent twice in a row */ askedFor?: string;
 }
 export interface Check { id: string; ok: boolean; detail: string; /** a failing hard check blocks sending, for everyone */ hard: boolean }
 interface Store { seq: number; quotes: Quote[]; processed: string[]; acks: Record<string, number>; promises: Record<string, { dueBy: string; text: string; at: string }> }
@@ -87,6 +87,10 @@ const floorOf = (q: { airport?: string; strategic?: boolean; validUntil?: string
 function sweep(s: Store, now: Date): boolean { let ch = false; for (const q of s.quotes) if (q.status === "sent" && q.validUntil && q.validUntil < day(now)) { q.status = "expired"; ch = true; } return ch; }
 export function listQuotes(status?: QStatus, now = new Date()): Quote[] { const s = st(); if (sweep(s, now)) save(s); return s.quotes.filter((q) => !status || q.status === status).sort((a, b) => lastTime(b).localeCompare(lastTime(a))); }
 /** Keep the client's own words with the quote: the checks compare the quote against them. */
+/** The client's latest email in this enquiry's thread: the next email we send replies to it. Revisions keep the same thread. */
+export function setThread(id: string, t: Thread) { const s = st(), q = s.quotes.find((x) => x.id === id); if (!q) return; const prev = q.thread; q.thread = { ...t, conversationId: t.conversationId ?? prev?.conversationId, subject: (prev?.subject ?? t.subject)?.slice(0, 150) }; save(s); }
+/** The thread of a quote, or of the quote it revises (a new quotation in the same conversation stays in it). */
+export function threadOf(q: Quote): Thread | undefined { let x: Quote | undefined = q; for (let i = 0; x && i < 5; i++) { if (x.thread) return x.thread; x = x.revisionOf ? getQuote(x.revisionOf) : undefined; } return undefined; }
 export function attachRequest(id: string, text: string, now = new Date()) { const s = st(), q = s.quotes.find((x) => x.id === id); if (!q) return; q.requestText = text.slice(0, 1500); if (q.status === "pending_owner") q.checks = verifyQuote(q, now); save(s); }
 /** Store how the client's words were read. Questions and mismatches keep the quote from going out on its own and are shown to the owner. */
 export function attachExtraction(id: string, x: Extraction, mismatch: string[], warnings: string[]) { const s = st(), q = s.quotes.find((y) => y.id === id); if (!q) return; q.extraction = { ...x, warnings: [...x.warnings, ...warnings], mismatch }; save(s); }
@@ -104,7 +108,7 @@ const evidenceLines = (q: Quote) => { const x = q.extraction; if (!x) return q.r
 export const getQuote = (id: string): Quote | undefined => st().quotes.find((q) => q.id === id);
 export const openQuotesFor = (c: { email?: string; phone?: string }): Quote[] => st().quotes.filter((q) => ["needs_info", "pending_owner", "sent"].includes(q.status) && ((c.email && q.contact.email?.toLowerCase() === c.email.toLowerCase()) || (c.phone && q.contact.phone && digits(q.contact.phone) === digits(c.phone))));
 
-export interface DraftInput { id?: string; airport?: string; registration?: string; /** asked instead of the plain "which airport" when the client's words fit more than one served airport */ airportQuestion?: string; litres?: number; product?: string; upliftDate?: string; aircraft?: string; company?: string; contactName?: string; requestSummary?: string; requestedPriceUsdPerL?: number; /** the client wants a full tank of this aircraft: litres come from the tank table when none were given */ fullTank?: boolean; /** the client asked for the quantity in kg or lb */ mass?: number; massUnit?: "kg" | "lb" }
+export interface DraftInput { id?: string; airport?: string; registration?: string; /** asked instead of the plain "which airport" when the client's words fit more than one served airport */ airportQuestion?: string; litres?: number; product?: string; upliftDate?: string; aircraft?: string; company?: string; contactName?: string; requestSummary?: string; requestedPriceUsdPerL?: number; /** the client wants a full tank of this aircraft: litres come from the tank table when none were given */ fullTank?: boolean; /** the client asked for the quantity in kg or lb */ mass?: number; massUnit?: "kg" | "lb"; /** questions for the client from reading their words (an ambiguity, a contradiction): while any is open the quote stays needs_info. Undefined keeps the current ones. */ questions?: string[] }
 export interface Origin { channel: Quote["channel"]; email?: string; phone?: string; mailbox?: string; subject?: string }
 
 /** Build or update a quotation draft. The price is the code's, never the agent's. */
@@ -142,9 +146,10 @@ export function draftQuote(i: DraftInput, o: Origin, now = new Date()): { ok: tr
     q.status = "declined"; q.missing = []; q.priceUsdPerL = q.totalUsd = q.validUntil = undefined; q.checks = undefined; q.review = undefined; q.updated = now.toISOString(); q.decided = { at: now.toISOString(), note: `product "${clean(q.product, 40)}" is not sold` };
     q.flags.push(`product requested is "${clean(q.product, 40)}": m.b.a.p. sells Jet A-1 only, the customer is told`); if (isNew) s.quotes.push(q); save(s); audit({ type: "quote_product_declined", id: q.id, product: q.product }); return { ok: true, quote: q };
   }
+  if (i.questions) q.openQuestions = i.questions.map((x) => clean(x, 220)!).filter(Boolean).slice(0, 4);
   q.missing = [...(q.airport ? [] : [i.airportQuestion ? clean(i.airportQuestion, 300)! : "the airport (name or ICAO/IATA code)"]), ...(q.litres ? [] : ["the quantity in litres"])];
   q.updated = now.toISOString(); q.channel = q.channel ?? o.channel;
-  if (q.missing.length) { q.status = "needs_info"; q.priceUsdPerL = q.totalUsd = q.validUntil = undefined; }
+  if (q.missing.length || q.openQuestions?.length) { q.status = "needs_info"; q.priceUsdPerL = q.totalUsd = q.validUntil = undefined; }
   else {
     q.status = "pending_owner"; const ap = q.airport!;
     if (!/jet\s*a-?1/i.test(q.product)) q.flags.push(`product requested is "${q.product}", not Jet A-1`);
@@ -294,6 +299,15 @@ export function renderQuote(q: Quote, now = new Date()): { subject: string; body
   ].filter((x, i, a) => !(x === "" && a[i - 1] === "")).join("\n");
   return { subject: `${q.threadSubject && /^re:/i.test(q.threadSubject) ? "" : "Quotation "}${q.id}: Jet A-1 at ${q.airport ?? "your airport"}`, body, missing: [...new Set(missing)] };
 }
+/** What we ask the client: the open questions first, then the missing details not already covered by one of them. */
+export function askList(q: Quote): string[] {
+  const qs = q.openQuestions ?? [], covers = (re: RegExp) => qs.some((x) => re.test(x));
+  const miss = q.missing.filter((m) => !(/quantit|litre/i.test(m) && covers(/quantit|litre|liter|gallon|how much/i)) && !(/airport/i.test(m) && covers(/airport|icao|iata|where/i)));
+  return [...qs, ...miss.map((m) => (/\?$/.test(m) ? m : `Please confirm ${m}.`))];
+}
+/** The facts of a quote a client email may state (never a price unless asked for). */
+export function quoteFacts(q: Quote): string[] { return [`reference ${q.id}`, q.airport && `airport ${q.airportName ?? ""} (${q.airport})`, q.litres && `${q.litres.toLocaleString("en-US")} litres`, q.upliftDate && `uplift date ${q.upliftDate}`, q.aircraft && `aircraft ${q.aircraft}`, q.registration && `registration ${q.registration}`, "product Jet A-1"].filter(Boolean) as string[]; }
+export function markAsked(id: string, list: string[]) { const s = st(), q = s.quotes.find((x) => x.id === id); if (!q) return; q.infoRequests++; q.askedFor = JSON.stringify(list); save(s); }
 export const infoRequestText = (q: Quote) => `Thank you for contacting MBAP. To prepare your Jet A-1 quotation (reference ${q.id}) we need:\n\n${q.missing.map((m) => `- ${m}`).join("\n")}\n\nIf you can also tell us the aircraft type and the uplift date, we can quote more precisely.\n\n${cfg().template.signatoryName || "The MBAP sales team"}${cfg().template.legalName ? "\n" + cfg().template.legalName : ""}`;
 const hhmm = (d: Date, tz: string) => new Intl.DateTimeFormat("en-GB", { timeZone: tz, hour: "2-digit", minute: "2-digit", hour12: false }).format(d);
 /** The immediate "received" note: says we are calculating, repeats the customer's own request word for word, and gives the exact time to expect the quotation. */
@@ -322,7 +336,7 @@ async function deliver(q: Quote, subject: string, body: string, attachments?: { 
   if (q.channel === "sms" && q.contact.phone) { await sendSms(q.contact.phone, `${subject}\n\n${body}`, { audience: "client", quoteId: q.id }); return "sms"; }
   if (q.channel === "whatsapp" || (!q.contact.email && q.contact.phone)) { await sendWhatsAppText(q.contact.phone!, `${subject}\n\n${body}`, { audience: "client", quoteId: q.id }); return "whatsapp"; }
   if (!q.contact.email) throw new Error("no email address");
-  const from = q.mailbox ?? mailboxOf("sdr-ae"); await sendMail({ to: q.contact.email, subject, body, kind: "care", ref: q.id, ...(attachments?.length ? { attachments } : {}), ...(from ? { from } : {}), gate: { audience: "client", quoteId: q.id } }); return "email";
+  const from = q.mailbox ?? mailboxOf("sdr-ae"), thread = threadOf(q); await sendMail({ to: q.contact.email, subject, body, kind: "care", ref: q.id, ...(thread && thread.mailbox.toLowerCase() === (from ?? thread.mailbox).toLowerCase() ? { thread } : {}), ...(attachments?.length ? { attachments } : {}), ...(from ? { from } : {}), gate: { audience: "client", quoteId: q.id } }); return "email";
 }
 /** A message to the client about a quote, on the channel the request came in on (from the quote mailbox for email). */
 export async function messageClient(id: string, subject: string, body: string): Promise<string> { const q = getQuote(id); if (!q) throw new Error("unknown quote"); return deliver(q, subject, body); }
@@ -434,8 +448,10 @@ let sourcing: ((q: Quote, now: Date) => Promise<string>) | null = null; export c
 export async function notifyAfter(q0: Quote, now = new Date()): Promise<string> {
   const s = st(), q = s.quotes.find((x) => x.id === q0.id); if (!q) return "unknown";
   if (q.status === "needs_info") {
-    if (q.infoRequests >= 2 || !mayWrite(q.contact.email ?? q.contact.phone ?? "", now)) return "no further question sent";
-    try { await deliver(q, `Re: ${q.threadSubject?.replace(/^re:\s*/i, "") ?? "your fuel request"} (${q.id})`, infoRequestText(q)); q.infoRequests++; save(s); return "asked for the missing details"; } catch (e) { unwrite(q.contact.email ?? q.contact.phone ?? "", now); audit({ type: "quote_info_failed", id: q.id, error: String(e).slice(0, 120) }); return "could not ask"; }
+    const list = askList(q); if (q.askedFor === JSON.stringify(list)) return "already asked";
+    if (q.infoRequests >= 3 || !mayWrite(q.contact.email ?? q.contact.phone ?? "", now)) return "no further question sent";
+    try { const { writeClient } = await import("./clientWriter.js"); const w = await writeClient({ purpose: `Thank them for their Jet A-1 request (reference ${q.id}) and say we need a couple of points before we can quote.`, clientWords: q.requestText ?? q.request ?? "", facts: quoteFacts(q), questions: list, fallback: `Thank you for your Jet A-1 request (reference ${q.id}). Before we can quote, please confirm:` });
+      await deliver(q, `Re: ${q.threadSubject?.replace(/^re:\s*/i, "") ?? "your fuel request"} (${q.id})`, w.text); q.infoRequests++; q.askedFor = JSON.stringify(list); save(s); return "asked for the missing details"; } catch (e) { unwrite(q.contact.email ?? q.contact.phone ?? "", now); audit({ type: "quote_info_failed", id: q.id, error: String(e).slice(0, 120) }); return "could not ask"; }
   }
   if (q.status === "declined" && q.decided?.note?.startsWith("product ") && !q.declinedSent) {
     if (!mayWrite(q.contact.email ?? q.contact.phone ?? "", now)) return "no message sent";

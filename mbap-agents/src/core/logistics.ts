@@ -18,7 +18,7 @@ import { isSuppressed, ownerMailbox } from "./outreach.js";
 import { sendWhatsAppText, waConfigured, digits } from "./whatsapp.js";
 import { isOwnerNumber } from "./lines.js";
 import { looksLikePnl } from "./pnlGuard.js";
-import { getQuote, markConfirmed, mayWrite, servedAirports, type Contact, type Quote } from "./quoting.js";
+import { getQuote, threadOf, markConfirmed, mayWrite, servedAirports, type Contact, type Quote } from "./quoting.js";
 import { listSuppliers } from "./procurement.js";
 import { getAirport } from "../data/airports.js";
 import type { Session } from "./types.js";
@@ -132,7 +132,7 @@ async function deliverCustomer(j: Job, subject: string, body: string) {
     const { sendQueued } = await import("./instinctSend.js"), r = await sendQueued(id); if (r.status !== 200) audit({ type: "logistics_direct_send_failed", job: j.id, msg: id, status: r.status }); return; }
   if (j.channel === "sms" && j.contact.phone) { await sendSms(j.contact.phone, `${subject}\n\n${body}`, { audience: "client", quoteId: j.quoteId }); return; }
   if (j.channel === "whatsapp" || (!j.contact.email && j.contact.phone)) { await sendWhatsAppText(j.contact.phone!, `${subject}\n\n${body}`, { audience: "client", quoteId: j.quoteId }); return; }
-  if (!j.contact.email) throw new Error("no email address"); const from = j.mailbox ?? mailboxOf("sdr-ae"); await sendMail({ to: j.contact.email, subject, body, kind: "care", ref: j.id, ...(from ? { from } : {}), gate: { audience: "client", quoteId: j.quoteId } });
+  if (!j.contact.email) throw new Error("no email address"); const from = j.mailbox ?? mailboxOf("sdr-ae"), q = getQuote(j.quoteId), thread = q ? threadOf(q) : undefined; await sendMail({ to: j.contact.email, subject, body, kind: "care", ref: j.id, ...(thread && thread.mailbox.toLowerCase() === (from ?? thread.mailbox).toLowerCase() ? { thread } : {}), ...(from ? { from } : {}), gate: { audience: "client", quoteId: j.quoteId } });
 }
 
 // ---------------------------------------------------------------- the messages (fixed templates: no price, cost or margin exists in them)

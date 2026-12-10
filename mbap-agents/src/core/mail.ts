@@ -9,7 +9,10 @@ import { checkGate, type Gate } from "./outgate.js";
 export interface Mail { to: string; subject: string; body: string; html?: boolean; kind: "invoice" | "collection" | "report" | "outreach" | "onbehalf" | "care" | "procurement" | "logistics"; ref: string;
   /** Mailbox to send from (the owner's, for on-behalf mail). Defaults to MAIL_SENDER. Must be inside the app's Exchange access policy. */
   from?: string; /** visible copy (set by the caller only) */ cc?: string[]; bcc?: string[]; /** where "Reply" goes (e.g. the client, on our own record copy of a web request) */ replyTo?: string; attachments?: { name: string; contentType: string; bytes: Buffer }[];
-  /** who this is for: checked by the outgoing gate (outgate.ts) before anything is sent */ gate: Gate }
+  /** who this is for: checked by the outgoing gate (outgate.ts) before anything is sent */ gate: Gate;
+  /** send as a reply to this message (the client's latest email), so every email about one enquiry stays in ONE thread. The reply comes from that mailbox. */
+  thread?: Thread }
+export interface Thread { mailbox: string; messageId: string; conversationId?: string; subject?: string }
 
 /**
  * Mail adapter. Sends through Microsoft 365 (Microsoft Graph, app-only) when configured:
@@ -42,24 +45,51 @@ function withOwnerCc(m: Mail): Mail {
   const have = [m.to, ...(m.cc ?? []), ...(m.bcc ?? [])].map((x) => x.toLowerCase()); if (have.includes(o)) return m;
   return { ...m, bcc: [...(m.bcc ?? []), o] };
 }
+const BOLD = /\*\*[^*\n]+\*\*|\{\{client\}\}/;
+/** For the owner's own emails only: what the client wrote, shown at the top in a green box so a short message is not lost in a long email. */
+export const clientWordsBlock = (text: string) => `\n\n{{client}}What they wrote:\n${text.trim().slice(0, 3000)}{{/client}}`;
+/** Moves the client's words (clientWordsBlock) to the top of the email. */
+export const clientWordsFirst = (body: string) => { const m = /\n*\{\{client\}\}[\s\S]*?\{\{\/client\}\}/.exec(body); return m ? `${m[0].trim()}\n\n${body.replace(m[0], "").trim()}` : body; };
+/** Plain text as simple HTML: line breaks kept, and **words** in bold (the quotation's labels). Nothing else is interpreted. */
+export function textToHtml(t: string): string {
+  const esc = t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\*\*([^*\n]+)\*\*/g, "<b>$1</b>").replace(/\{\{client\}\}([\s\S]*?)\{\{\/client\}\}/g, '<div style="background:#e3f5e9;border-left:4px solid #11734b;padding:8px 12px;margin:0 0 12px;white-space:pre-wrap">$1</div>');
+  return `<div style="font-family:Arial,sans-serif;font-size:14px;white-space:pre-wrap">${esc}</div>`;
+}
 export async function sendMail(m0: Mail): Promise<string> {
   checkGate(m0.gate, m0.to, "email", `${m0.kind} ${m0.ref}`);
   // house rule: no supplier is ever named to anyone but the owner (a supplier may see its own details)
   const m = withOwnerCc({ ...m0, subject: scrubOutbound(m0.subject, m0.to, "email", true), body: scrubOutbound(m0.body, m0.to, "email") });
   recordUsage({ type: "email_sent", qty: 1, ...(m0.gate?.quoteId ? { ref: m0.gate.quoteId } : {}) });
   const id = `MAIL-${Date.now().toString(36)}`;
+  if (configured() && m.thread) { try { await sendInThread(m); audit({ type: "email_sent", via: "m365-thread", id, to: m.to, kind: m.kind, ref: m.ref, subject: m.thread.subject ?? m.subject }); return id; } catch (e) { audit({ type: "thread_reply_failed", ref: m.ref, error: String(e).slice(0, 160) }); } } // the client's message is gone: a new email instead
   if (configured()) {
     const res = await fetch(`https://graph.microsoft.com/v1.0/users/${encodeURIComponent(m.from ?? process.env.MAIL_SENDER!)}/sendMail`, {
       method: "POST",
       headers: { authorization: `Bearer ${await graphToken()}`, "content-type": "application/json" },
-      body: JSON.stringify({ message: { subject: m.subject, body: { contentType: m.html ? "HTML" : "Text", content: m.body }, toRecipients: [{ emailAddress: { address: m.to } }], ...(m.replyTo ? { replyTo: [{ emailAddress: { address: m.replyTo } }] } : {}), ...(m.attachments?.length ? { attachments: m.attachments.map((a) => ({ "@odata.type": "#microsoft.graph.fileAttachment", name: a.name, contentType: a.contentType, contentBytes: a.bytes.toString("base64") })) } : {}), ...(m.cc?.length ? { ccRecipients: m.cc.map((a) => ({ emailAddress: { address: a } })) } : {}), ...(m.bcc?.length ? { bccRecipients: m.bcc.map((a) => ({ emailAddress: { address: a } })) } : {}) }, saveToSentItems: true }),
+      body: JSON.stringify({ message: { subject: m.subject, body: m.html ? { contentType: "HTML", content: m.body } : BOLD.test(m.body) ? { contentType: "HTML", content: textToHtml(m.body) } : { contentType: "Text", content: m.body }, toRecipients: [{ emailAddress: { address: m.to } }], ...(m.replyTo ? { replyTo: [{ emailAddress: { address: m.replyTo } }] } : {}), ...(m.attachments?.length ? { attachments: m.attachments.map((a) => ({ "@odata.type": "#microsoft.graph.fileAttachment", name: a.name, contentType: a.contentType, contentBytes: a.bytes.toString("base64") })) } : {}), ...(m.cc?.length ? { ccRecipients: m.cc.map((a) => ({ emailAddress: { address: a } })) } : {}), ...(m.bcc?.length ? { bccRecipients: m.bcc.map((a) => ({ emailAddress: { address: a } })) } : {}) }, saveToSentItems: true }),
     });
     if (res.status !== 202) throw new Error(`Microsoft Graph sendMail failed (${res.status}): ${(await res.text()).slice(0, 300)}`);
     audit({ type: "email_sent", via: "m365", id, to: m.to, kind: m.kind, ref: m.ref, subject: m.subject });
     return id;
   }
   mkdirSync(DATA_DIR(), { recursive: true });
-  appendFileSync(`${DATA_DIR()}/outbox.jsonl`, JSON.stringify({ id, ts: new Date().toISOString(), ...m, gate: undefined, attachments: m.attachments?.map((a) => ({ name: a.name, bytes: a.bytes.length })) }) + "\n");
+  appendFileSync(`${DATA_DIR()}/outbox.jsonl`, JSON.stringify({ id, ts: new Date().toISOString(), ...m, ...(m.thread ? { subject: `Re: ${(m.thread.subject ?? m.subject).replace(/^\s*re:\s*/i, "")}`, inReplyTo: m.thread.messageId } : {}), thread: undefined, gate: undefined, attachments: m.attachments?.map((a) => ({ name: a.name, bytes: a.bytes.length })) }) + "\n");
   audit({ type: "email_sent", via: "outbox-stub", id, to: m.to, kind: m.kind, ref: m.ref, subject: m.subject });
   return id;
+}
+
+/**
+ * A reply in the client's own thread (Microsoft Graph createReply: the In-Reply-To and References headers and the "RE:" subject are set by Microsoft, so Gmail and
+ * Outlook keep it in the same conversation). Only to the address code chose (never reply-all), with the owner's hidden copy and any attachment, then sent.
+ */
+async function sendInThread(m: Mail): Promise<void> {
+  const t = m.thread!, box = encodeURIComponent(t.mailbox), h = { authorization: `Bearer ${await graphToken()}`, "content-type": "application/json" }, G = "https://graph.microsoft.com/v1.0";
+  const cr = await fetch(`${G}/users/${box}/messages/${encodeURIComponent(t.messageId)}/createReply`, { method: "POST", headers: h, body: "{}" });
+  if (!cr.ok) throw new Error(`createReply ${cr.status}: ${(await cr.text()).slice(0, 200)}`);
+  const draft = ((await cr.json()) as { id: string }).id, at = `${G}/users/${box}/messages/${encodeURIComponent(draft)}`;
+  const html = m.html ? m.body : textToHtml(m.body);
+  const up = await fetch(at, { method: "PATCH", headers: h, body: JSON.stringify({ body: { contentType: "HTML", content: html }, toRecipients: [{ emailAddress: { address: m.to } }], ccRecipients: (m.cc ?? []).map((a) => ({ emailAddress: { address: a } })), bccRecipients: (m.bcc ?? []).map((a) => ({ emailAddress: { address: a } })) }) });
+  if (!up.ok) { await fetch(at, { method: "DELETE", headers: h }).catch(() => undefined); throw new Error(`reply draft ${up.status}: ${(await up.text()).slice(0, 200)}`); }
+  for (const a of m.attachments ?? []) { const r = await fetch(`${at}/attachments`, { method: "POST", headers: h, body: JSON.stringify({ "@odata.type": "#microsoft.graph.fileAttachment", name: a.name, contentType: a.contentType, contentBytes: a.bytes.toString("base64") }) }); if (!r.ok) { await fetch(at, { method: "DELETE", headers: h }).catch(() => undefined); throw new Error(`attachment ${r.status}`); } }
+  const sd = await fetch(`${at}/send`, { method: "POST", headers: h }); if (sd.status !== 202) throw new Error(`send ${sd.status}: ${(await sd.text()).slice(0, 200)}`);
 }

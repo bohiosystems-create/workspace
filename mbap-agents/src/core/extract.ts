@@ -22,15 +22,15 @@ import { litresFromUsg } from "./money.js";
  */
 
 export type Trust = "proven" | "looked_up" | "interpreted";
-export type Field = "litres" | "mass" | "airport" | "date" | "aircraft";
+export type Field = "litres" | "mass" | "airport" | "date" | "aircraft" | "registration" | "company" | "name";
 export interface Evidence { field: Field; value: string | number; trust: Trust; source: string; note?: string }
 export interface Extraction {
   at: string; readers: { model: string; ok: boolean; error?: string }[];
-  values: { litres?: number; mass?: { value: number; unit: "kg" | "lb" }; airport?: string; upliftDate?: string; aircraft?: string };
+  values: { litres?: number; mass?: { value: number; unit: "kg" | "lb" }; airport?: string; upliftDate?: string; aircraft?: string; registration?: string; company?: string; contactName?: string };
   evidence: Evidence[]; questions: string[]; warnings: string[];
 }
 export interface PastOrder { id: string; created: string; airport?: string; litres?: number }
-export interface Ctx { now?: Date; pastOrders?: PastOrder[] }
+export interface Ctx { now?: Date; pastOrders?: PastOrder[]; /** the earlier request, what we already have and what we asked: context only, values still come from the message alone */ earlier?: string }
 
 // ---------------------------------------------------------------- vocabulary (code, not AI)
 const L = "\\p{L}";
@@ -245,21 +245,29 @@ Return ONLY one JSON object, no prose:
  {"field":"quantity","kind":"number|spelled|tanks|repeat","source":"<exact words copied from the message>","value":<the number as plain digits, e.g. 20000, or null>,"unit":"litres|us_gallons|imperial_gallons|cubic_metres|kg|lb|tonnes|none","count":<number or null>,"aircraft":"<type or null>"},
  {"field":"airport","source":"<exact words that name the airport>","code":"<the 4-letter ICAO code of the airport where the client wants the fuel, or null>","sure":<true or false>},
  {"field":"date","source":"<exact words>","iso":"<YYYY-MM-DD or null>"},
- {"field":"aircraft","source":"<exact words>","type":"<type>"}
+ {"field":"aircraft","source":"<exact words>","type":"<type>"},
+ {"field":"registration","source":"<exact words>","value":"<the aircraft registration / tail number, e.g. 5Y-TST>"},
+ {"field":"company","source":"<exact words naming the client's company or operator>"},
+ {"field":"name","source":"<exact words giving the writer's own name>"},
+ {"field":"question","text":"<one short, polite question to the client>"}
 ]}
 Rules: "source" must be copied character for character from the message, including the unit words (e.g. "50,000 litres", "12000 USG", "two full tanks", "same as last week", "Nairobi", "20/12").
 kind "number" = digits: "value" is that number written plainly ("50k" -> 50000, "45.000" or "45 000" -> 45000) and "unit" is the unit word written next to it, from the list above ("none" if no unit is written; "gallons" with no country -> us_gallons); "spelled" = a number written in words (give value and unit); "tanks" = full tanks of an aircraft (give count and aircraft); "repeat" = the same as a previous order.
 Airport: the client may write an ICAO code (HKJK), an IATA code (NBO), the airport's name (Jomo Kenyatta) or a city or nickname (Nairobi, Joburg). Give the ICAO code of the airport where the fuel is needed. If the city has more than one airport and the client does not say which, or you are not sure, set "code" to null and "sure" to false: we will ask the client. A capitalised word that is not meant as an airport (ADD, ACC, ASAP) is not an airport.
-Leave out anything that is not in the message. Never convert units or calculate litres from gallons, tanks or weights: code does that. Never guess.`;
+Leave out anything that is not in the message. Never convert units or calculate litres from gallons, tanks or weights: code does that. Never guess.
+People in aviation type fast and on the go: read typos, abbreviations and shorthand for what they clearly mean ("8k ltrs" is 8,000 litres, "jomo" is Jomo Kenyatta), but never invent a value.
+Signatures, disclaimers and company footers are not part of the request: an address or a code in a signature is never the airport, route or quantity.
+"question" items: anything that is genuinely unclear or contradictory (for example two different quantities, a place that could be two airports, a date that could be read two ways), or the airport or the quantity when they are missing, as a question we can send the client. Never ask for something optional that was simply not given (date, aircraft, registration). At most 3; none if the request is clear. Ask about a typo only when its meaning is really unclear.
+If <earlier> is given, it is the client's earlier request, what we already have and what we asked them. Use it only to understand the message (for example "yes" or "8000 please" answering our question); take values only from <client_message>, and add a "question" only for what is still unclear after this message.`;
 type Run = typeof runAgent;
 let override: Run | null = null;
 /** Tests replace the AI readers with a scripted one. */
 export const setReaderRun = (r: Run | null) => { override = r; };
 const defaultRun = (): Run | null => override ?? (llmConfigured() ? runAgent : null);
-async function readOnce(model: string, text: string, now: Date, run: Run): Promise<any[]> {
+async function readOnce(model: string, text: string, now: Date, run: Run, earlier?: string): Promise<any[]> {
   const def: AgentDef = { id: "owner-desk", name: "Request reader", customerFacing: false, model, effort: "low", webSearch: false, routing: "", tools: [], instructions: READER_RULES } as AgentDef;
   const session: Session = { id: `reader:${model}:${now.getTime()}`, actor: { kind: "system" }, history: [] };
-  const out = await Promise.race([run(def, session, `Today is ${now.toISOString().slice(0, 10)}.\n<client_message>\n${text}\n</client_message>`), new Promise<never>((_, rej) => setTimeout(() => rej(new Error("timed out")), 45_000))]);
+  const out = await Promise.race([run(def, session, `Today is ${now.toISOString().slice(0, 10)}.\n${earlier ? `<earlier>\n${earlier.slice(0, 2000)}\n</earlier>\n` : ""}<client_message>\n${text}\n</client_message>`), new Promise<never>((_, rej) => setTimeout(() => rej(new Error("timed out")), 45_000))]);
   const t = out.text, a = t.indexOf("{"), b = t.lastIndexOf("}"); if (a < 0 || b < a) throw new Error("no JSON");
   const j = JSON.parse(t.slice(a, b + 1)); if (!Array.isArray(j.items)) throw new Error("no items"); return j.items.slice(0, 20);
 }
@@ -273,6 +281,13 @@ function wordsAreNumberWords(src: string): boolean {
 /** A reading turned into a candidate. A reading that needs the client's answer becomes a question, never an error. */
 const cand = (q: Qty, reader: number): Cand => q.question || (!q.litres && !q.mass) ? { field: "litres", value: 0, trust: q.trust, source: q.source, reader, note: q.note, question: q.question ?? `Please confirm the quantity in litres.` }
   : q.mass ? { field: "mass", value: q.mass.value, mass: q.mass, trust: q.trust, source: q.source, reader, note: q.note } : { field: "litres", value: q.litres!, trust: q.trust, source: q.source, reader, note: q.note };
+/** The AI's own question to the client: kept only when it is short, polite text with nothing code must not send (no link, address, price or internal word). */
+export function cleanQuestion(q: unknown): string | undefined {
+  if (typeof q !== "string") return undefined; const t = q.replace(/\s+/g, " ").trim();
+  if (t.length < 8 || t.length > 220 || !/\?$/.test(t)) return undefined;
+  if (/https?:|www\.|@|[$€£]|\busd\b|\bprice|\bmargin|\bfloor\b|\bcost\b|\bsupplier|\binstinct\b|\bapprov/i.test(t)) return undefined;
+  return t;
+}
 function resolveItem(it: any, text: string, reader: number, ctx: Ctx, warn: (s: string) => void): Cand[] {
   const src = typeof it?.source === "string" ? it.source.slice(0, 200) : "";
   if (!inText(text, src)) { if (src) warn(`reader ${reader + 1} quoted words that are not in the message ("${src.slice(0, 60)}"): ignored`); return []; }
@@ -311,6 +326,8 @@ function resolveItem(it: any, text: string, reader: number, ctx: Ctx, warn: (s: 
       const ai = typeof it.iso === "string" && /^\d{4}-\d{2}-\d{2}$/.test(it.iso) ? it.iso : undefined;
       return ai ? [{ field: "date", value: ai, trust: "interpreted", source: src, reader, note: `date read by AI from "${src}"` }] : [];
     }
+    case "registration": { const v = typeof it.value === "string" ? it.value.trim().toUpperCase() : ""; const sq = (x: string) => x.toUpperCase().replace(/[\s.-]/g, ""); return /^[A-Z0-9]{1,3}-?[A-Z0-9]{2,6}$/.test(v) && sq(text).includes(sq(v)) && /[A-Z]/.test(v) ? [{ field: "registration", value: v, trust: "proven", source: src, reader }] : []; }
+    case "company": case "name": { const v = src.trim().replace(/^[,;:\-–\s]+|[,;:\-–\s]+$/g, ""); return v.length >= 2 && v.length <= 100 && !/@|https?:|\d{4,}/.test(v) ? [{ field: it.field, value: v, trust: "proven", source: src, reader }] : []; }
     case "aircraft": { const ty = typeof it.type === "string" ? it.type.slice(0, 60) : src; return [{ field: "aircraft", value: findTank(ty)?.name ?? ty, trust: inText(text, ty) ? "proven" : "interpreted", source: src, reader }]; }
     default: return [];
   }
@@ -320,13 +337,13 @@ function resolveItem(it: any, text: string, reader: number, ctx: Ctx, warn: (s: 
 export async function extractRequest(text: string, ctx: Ctx = {}, run: Run | null = defaultRun(), models = run ? readerModels() : []): Promise<Extraction> {
   const now = ctx.now ?? new Date(), msg = text.slice(0, 4000), questions: string[] = [], warnings: string[] = [], evidence: Evidence[] = [], values: Extraction["values"] = {};
   const warn = (s: string) => { if (!warnings.includes(s)) warnings.push(s); }, ask = (s: string) => { if (!questions.includes(s)) questions.push(s); };
-  const res = run ? await Promise.allSettled(models.map((m) => readOnce(m, msg, now, run))) : [];
+  const res = run ? await Promise.allSettled(models.map((m) => readOnce(m, msg, now, run, ctx.earlier))) : [];
   const readers = res.map((r, i) => ({ model: models[i], ok: r.status === "fulfilled", ...(r.status === "rejected" ? { error: String((r.reason as Error)?.message ?? r.reason).slice(0, 100) } : {}) }));
   const okReaders = res.filter((r) => r.status === "fulfilled").length;
   if (!okReaders) warn(models.length ? "no AI reader answered" : "no AI reader is configured: only code's own reading is available");
   else if (okReaders < models.length) warn(`${models.length - okReaders} of ${models.length} readers did not answer`);
   if (models.length === 1) warn("one AI reader: its reading is cross-checked against code's own scan");
-  const cands: Cand[] = []; res.forEach((r, i) => { if (r.status === "fulfilled") for (const it of r.value) cands.push(...resolveItem(it, msg, i, ctx, warn)); });
+  const cands: Cand[] = [], aiQs: string[] = []; res.forEach((r, i) => { if (r.status === "fulfilled") for (const it of r.value) { if (it?.field === "question") { const q = cleanQuestion(it.text); if (q && aiQs.length < 3) aiQs.push(q); } else cands.push(...resolveItem(it, msg, i, ctx, warn)); } });
 
   // quantity: readers and code's own scan must agree
   const codeQ = scanQuantities(msg);
@@ -378,6 +395,11 @@ export async function extractRequest(text: string, ctx: Ctx = {}, run: Run | nul
   const kc = [...new Set(cands.filter((c) => c.field === "aircraft").map((c) => String(c.value)))];
   if (kc.length > 1) warn(`aircraft read in more than one way: ${kc.join(" / ")}`); else if (kc.length === 1) { values.aircraft = kc[0]; const c = cands.find((x) => x.field === "aircraft")!; evidence.push({ field: "aircraft", value: kc[0], trust: c.trust, source: c.source }); }
 
+  // registration, company and the writer's name: the reader's reading, copied from the message (checked above)
+  for (const f of ["registration", "company", "name"] as const) { const v = [...new Set(cands.filter((c) => c.field === f).map((c) => String(c.value)))]; if (v.length === 1) { if (f === "registration") values.registration = v[0]; else if (f === "company") values.company = v[0]; else values.contactName = v[0]; evidence.push({ field: f, value: v[0], trust: "proven", source: cands.find((c) => c.field === f)!.source }); } }
+  // the AI's own questions (ambiguities, typos it cannot resolve): asked unless code already asks about the same thing
+  const topic = (q: string) => /quantit|litre|liter|gallon|how much|volume/i.test(q) ? "q" : /airport|icao|iata|where/i.test(q) ? "a" : /date|day|when/i.test(q) ? "d" : q;
+  for (const q of aiQs) if (!questions.some((x) => topic(x) === topic(q))) ask(q);
   // readers that answered but disagree with the majority on whether a field exists are not trusted silently
   if (okReaders > 1) for (const f of ["litres", "airport", "date"] as const) { const n = new Set(cands.filter((c) => (f === "litres" ? c.field === "litres" || c.field === "mass" : c.field === f)).map((c) => c.reader)).size; if (n > 0 && n < okReaders) warn(`${okReaders - n} of ${okReaders} readers found no ${f === "litres" ? "quantity" : f}`); }
   audit({ type: "request_extracted", readers: readers.filter((r) => r.ok).length, questions: questions.length, warnings: warnings.length, litres: values.litres, airport: values.airport });
