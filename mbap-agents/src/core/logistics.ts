@@ -9,6 +9,7 @@ const awayJob = (quoteId: string) => awayActive() && getAway().quotes.includes(q
 import { sendSms } from "./twilio.js";
 import { recordSale, discountOf } from "./pricingModel.js";
 import { audit } from "./audit.js";
+import { withCostRef } from "./usage.js";
 import { queueRelay } from "./instinctRelay.js";
 import { loadJson, saveJson } from "./persist.js";
 import { sendMail } from "./mail.js";
@@ -147,7 +148,8 @@ export async function confirmSale(i: SaleInput, o: Origin | "panel", now = new D
 }
 export const detailsRequestText = (j: Job, missing: string[]) => `Thank you for confirming. To arrange your fuel at ${j.airportName} (${j.airport}) we need the following for the refuelling team (reference ${j.id}):\n\n${missing.map((k) => `- ${REQUIRED_LABELS[k] ?? k}`).join("\n")}\n\nPlease reply with these details. Your confirmed quotation stands for ${j.quotedLitres.toLocaleString("en-US")} litres.`;
 /** One "details needed" email: none when the client was already asked for exactly these (in the acceptance note) within two days, or has answered them. */
-async function askCustomer(j: Job, missing: string[], now: Date) {
+async function askCustomer(j: Job, missing: string[], now: Date) { return withCostRef(j.quoteId, () => askCustomerInner(j, missing, now)); }
+async function askCustomerInner(j: Job, missing: string[], now: Date) {
   const q = getQuote(j.quoteId), asked = q?.detailsAsked; if (asked && Date.parse(asked.at) > now.getTime() - 48 * 36e5 && missing.every((k) => asked.items.includes(k))) { audit({ type: "logistics_ask_skipped", job: j.id, why: "already asked" }); return; }
   if (j.infoRequests >= 3 || !mayWrite(j.contact.email ?? j.contact.phone ?? "", now)) return;
   try { const { writeClient } = await import("./clientWriter.js"), w = await writeClient({ purpose: `Thank them for confirming their order (reference ${j.id}, ${j.airportName} ${j.airport}) and say that to arrange the fuel with the refuelling team we need a few flight details, listed after your text.`, clientWords: q?.requestText ?? "", facts: [`reference ${j.id}`, `airport ${j.airportName} (${j.airport})`, `${j.quotedLitres.toLocaleString("en-US")} litres`], questions: missing.map((k) => REQUIRED_LABELS[k] ?? k), fallback: `Thank you for confirming. To arrange your fuel at ${j.airportName} (${j.airport}) with the refuelling team, please send us (reference ${j.id}):` });

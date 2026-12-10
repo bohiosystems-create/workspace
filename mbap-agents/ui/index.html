@@ -58,7 +58,7 @@ textarea{width:100%;min-height:240px;resize:vertical}
 .legend{display:flex;gap:14px;font-size:.85em;margin:2px 0 6px}.legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px;vertical-align:-1px}
 .tip{position:absolute;pointer-events:none;background:#fff;border:1px solid var(--line);padding:6px 9px;font-size:12px;box-shadow:0 3px 12px rgba(0,0,0,.15);white-space:nowrap;z-index:2}
 .tip b{font-size:13px;font-variant-numeric:tabular-nums}.tip .key{display:inline-block;width:12px;height:2px;vertical-align:middle;margin-right:6px}
-.vbar{display:inline-block;width:70px;height:8px;background:#e6e6e6;border-radius:4px;vertical-align:middle;overflow:hidden}.vbar span{display:block;height:100%;background:#2a4ca6;border-radius:4px}.vrec{margin-left:8px;font-size:.78em;font-weight:700;padding:1px 7px;border-radius:9px;background:#e3f5e9;color:#11734b;border:1px solid #11734b}td.vname{text-align:left!important}td.vwhy{white-space:normal!important;text-align:left!important;min-width:260px;font-size:.88em}.tcard{border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin-top:14px;box-shadow:0 3px 12px rgba(0,0,0,.12)}.tcard table.an{width:100%;margin-top:6px}.tcard td,.tcard th{white-space:nowrap}
+.vbar{display:inline-block;width:70px;height:8px;background:#e6e6e6;border-radius:4px;vertical-align:middle;overflow:hidden}.vbar span{display:block;height:100%;background:#2a4ca6;border-radius:4px}.vrec{margin-left:8px;font-size:.78em;font-weight:700;padding:1px 7px;border-radius:9px;background:#e3f5e9;color:#11734b;border:1px solid #11734b}td.vname{text-align:left!important}td.vwhy{white-space:normal!important;text-align:left!important;min-width:260px;font-size:.88em}.alrt{display:flex;align-items:center;gap:0;width:100%;margin:4px 0;padding:6px 0;background:none;border:0;border-bottom:1px solid #e5e5e5;text-align:left;font:inherit;color:inherit;cursor:pointer;perspective:700px}.alrt:hover{background:#f4f4f4;color:inherit}.alrt.urgent .amsg{font-weight:700}.alrt .amsg{flex:1;min-width:0}.alrt .ameta{display:flex;flex-direction:column;gap:2px;flex:none;width:0;margin-right:0;overflow:hidden;opacity:0;transform:rotateY(-90deg);transform-origin:left center;transition:transform .45s cubic-bezier(.2,.7,.2,1),width .35s ease,opacity .3s ease,margin .35s ease;border:1px solid #000;border-radius:10px;padding:0;font-size:.85em;white-space:normal;box-shadow:0 3px 12px rgba(0,0,0,.12)}.alrt.open .ameta{width:240px;margin-right:14px;padding:8px 10px;opacity:1;transform:rotateY(0)}.alrt:focus-visible{outline:2px solid #2a4ca6;outline-offset:2px}@media (prefers-reduced-motion:reduce){.alrt .ameta{transition:none}}@media (max-width:600px){.alrt{flex-direction:column;align-items:stretch}.alrt.open .ameta{width:auto;margin:0 0 8px}}.pdfov{position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:50;display:flex;align-items:center;justify-content:center;padding:16px}.pdfcard{background:#fff;border:1px solid #000;border-radius:12px;width:min(900px,100%);height:min(92vh,1100px);display:flex;flex-direction:column;padding:12px;gap:8px;box-shadow:0 10px 40px rgba(0,0,0,.3)}.pdfcard .row{align-items:center;gap:12px}.pdfcard .sp{flex:1}.pdfcard iframe{flex:1;width:100%;border:1px solid #ddd;border-radius:8px}.tcard{border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin-top:14px;box-shadow:0 3px 12px rgba(0,0,0,.12)}.tcard table.an{width:100%;margin-top:6px}.tcard td,.tcard th{white-space:nowrap}
 table.an{border-collapse:collapse;font-variant-numeric:tabular-nums;font-size:.9em}table.an th,table.an td{border-bottom:1px solid #ddd;padding:4px 10px;text-align:right}table.an th:first-child,table.an td:first-child{text-align:left}
 #login{position:fixed;inset:0;background:var(--bg);display:flex;align-items:center;justify-content:center;z-index:9}
 #login form{display:flex;flex-direction:column;gap:12px;width:min(320px,90vw)}
@@ -130,7 +130,6 @@ table.an{border-collapse:collapse;font-variant-numeric:tabular-nums;font-size:.9
       <div class="kpis" id="aKpis"></div>
       <div id="aExtra"></div>
       <div class="charts" id="aCharts"></div>
-      <details class="past"><summary>Show as table</summary><div id="aTable" style="overflow-x:auto"></div></details>
     </div>
     <div class="view hide" id="repView"><div class="k">Reports written by Instinct (newest first)</div><div id="repBox"></div></div>
 
@@ -341,6 +340,15 @@ async function loadQuoteSettings() {
   for (const [k] of QT_FIELDS) { const v = c.template[k] || "", sl = $("qs_" + k); $("qt_" + k).value = v; if (sl) { const known = !v || QT_PRESETS[k].includes(v); sl.value = known ? v : "__other"; $("qt_" + k).classList.toggle("hide", known); } }
 }
 const who = (q) => q.contact.company || q.contact.name || q.contact.email || q.contact.phone || "?";
+/* The quotation PDF in a preview over the page (and a link to open it in its own tab, for phones that cannot show a PDF inline). */
+function viewQuoteBtn(q) { const b = el("button", "", "View the quote"); b.type = "button";
+  if (q.priceUsdPerL === undefined || q.priceUsdPerL === null) { b.disabled = true; b.title = "No price yet, so there is no quotation"; return b; }
+  b.onclick = (e) => { e.stopPropagation(); const src = "/api/quotes/pdf?id=" + encodeURIComponent(q.id), ov = el("div", "pdfov"), card = el("div", "pdfcard"), top = el("div", "row"), fr = el("iframe"), close = el("button", "", "Close"), open = el("a", "", "Open in a new tab");
+    ov.setAttribute("role", "dialog"); ov.setAttribute("aria-modal", "true"); ov.setAttribute("aria-label", "Quotation " + q.id); fr.src = src; fr.title = "Quotation " + q.id; open.href = src; open.target = "_blank"; open.rel = "noopener";
+    const shut = () => { ov.remove(); document.removeEventListener("keydown", esc); b.focus(); }, esc = (k) => { if (k.key === "Escape") shut(); };
+    close.onclick = shut; ov.onclick = (k) => { if (k.target === ov) shut(); }; document.addEventListener("keydown", esc);
+    top.append(el("b", "", "Quotation " + q.id + (q.status === "pending_owner" ? " (preview: not sent yet)" : "")), el("span", "sp"), open, close); card.append(top, fr); ov.append(card); document.body.append(ov); close.focus(); };
+  return b; }
 async function loadQuotes() {
   const d = await get("/api/quotes"), box = $("qBox"); box.textContent = "";
   const act = async (path, body, msg) => { try { const r = await post(path, body); if (r.error) throw new Error(r.error); say("qlMsg", msg || r.result || "Done"); qOpen = null; loadQuotes(); } catch (e) { say("qlMsg", e.message); } };
@@ -353,6 +361,7 @@ async function loadQuotes() {
   box.append(el("div", "k", pend.length ? `Pending (${pend.length})` : "Nothing pending"));
   for (const q of pend) list.append(row(q, q.status === "needs_info" ? "waiting for the client's details" : q.blocker ? "cannot send yet" : "waiting for you", (q) => {
     const det = el("div", "qdet");
+    { const r = el("div", "row"); r.append(viewQuoteBtn(q)); det.append(r); }
     if (q.request) det.append(el("div", "", q.request));
     if (q.status === "needs_info") det.append(el("div", "", "Still needs: " + q.missing.join("; ")));
     if (q.dueBy) det.append(el("div", "note", "Promised to the client by " + new Date(q.dueBy).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" })));
@@ -362,7 +371,7 @@ async function loadQuotes() {
     if (q.status === "pending_owner") { const ch = el("details"), sm = el("summary", "note", "Change price or litres"), r2 = el("div", "row"), pr = el("input"), li = el("input"), sv = el("button", "", "Save"); pr.type = "number"; pr.step = "0.001"; pr.style.width = "90px"; pr.value = q.priceUsdPerL ?? ""; li.type = "number"; li.style.width = "100px"; li.value = q.litres ?? ""; sv.onclick = () => act("/api/quotes/decision", { id: q.id, decision: "edit", priceUsdPerL: pr.value ? +pr.value : undefined, litres: li.value ? +li.value : undefined }, "Saved"); r2.append("USD per litre", pr, "litres", li, sv); ch.append(sm, r2); det.append(ch); }
     return det; }, true));
   box.append(list);
-  const past = (title, l) => { const dt = el("details", "past"), sm = el("summary", "", `${title} (${l.length})`), ll = el("div", "ql"); for (const q of l) ll.append(row(q, q.status === "sent" ? "sent " + (q.sent?.by === "auto" ? "automatically" : "") : q.status, (q) => { const det = el("div", "qdet"); if (q.request) det.append(el("div", "", q.request)); det.append(el("div", "note", [q.priceUsdPerL !== undefined ? "USD " + q.priceUsdPerL + " per litre" : "", q.decided?.note ? "Note: " + q.decided.note : "", q.updated ? "Updated " + new Date(q.updated).toLocaleString() : ""].filter(Boolean).join(" · "))); return det; })); if (qOpen && l.some((q) => q.id === qOpen)) dt.open = true; dt.append(sm, ll); box.append(dt); };
+  const past = (title, l) => { const dt = el("details", "past"), sm = el("summary", "", `${title} (${l.length})`), ll = el("div", "ql"); for (const q of l) ll.append(row(q, q.status === "sent" ? "sent " + (q.sent?.by === "auto" ? "automatically" : "") : q.status, (q) => { const det = el("div", "qdet"); { const r = el("div", "row"); r.append(viewQuoteBtn(q)); det.append(r); } if (q.request) det.append(el("div", "", q.request)); det.append(el("div", "note", [q.priceUsdPerL !== undefined ? "USD " + q.priceUsdPerL + " per litre" : "", q.decided?.note ? "Note: " + q.decided.note : "", q.updated ? "Updated " + new Date(q.updated).toLocaleString() : ""].filter(Boolean).join(" · "))); return det; })); if (qOpen && l.some((q) => q.id === qOpen)) dt.open = true; dt.append(sm, ll); box.append(dt); };
   past("Approved", d.quotes.filter((q) => q.status === "sent")); past("Declined", d.quotes.filter((q) => q.status === "declined" || q.status === "expired"));
 }
 // ---------------------------------------------------------------- Analytics
@@ -435,7 +444,6 @@ async function loadAiCosts(from, to) {
     if (m.unpricedMessages) w.append(el("div", "note", `${aNum(m.unpricedMessages)} WhatsApp/SMS messages have no price yet, so they are counted but not in the totals.`));
     x.append(w); }
   sec("By assistant", d.byAgent); sec("By AI model", d.byModel);
-  const tb = $("aTable"); tb.textContent = ""; tb.append(aTableOf(["Period", "Spend USD", "Calls", "Tokens read", "Tokens written"], d.buckets.map((b) => [b.key, b.costUsd.toFixed(4), aNum(b.calls), aNum(b.inTok), aNum(b.outTok)])));
 }
 async function loadAnalytics() {
   const [from, to] = aRange(); if ($("aPeriod").value === "custom" && !(from && to)) return say("aRange", "Pick both dates.");
@@ -452,8 +460,6 @@ async function loadAnalytics() {
     chart("Fees collected (USD)", d.buckets, g, [{ key: "feesCollectedUsd", name: "Fees collected", color: S1 }], "bar", money),
     chart("Average fee (USD per litre)", d.buckets, g, [{ key: "avgFeeUsdPerL", name: "Average fee", color: S1 }], "line", (v) => Number(v).toFixed(4)),
     chart("Average uplift (litres)", d.buckets, g, [{ key: "avgUpliftL", name: "Average uplift", color: S1 }], "line", (v, ax) => ax && v >= 1000 ? (v / 1000).toLocaleString("en-US", { maximumFractionDigits: 1 }) + "k" : aNum(v)));
-  const tb = $("aTable"); tb.textContent = ""; const tab = el("table", "an"), hr = el("tr"); for (const h of ["Period", "RFQs", "Fulfilled", "Revenue USD", "Litres", "Avg uplift L", "Fees USD", "Fees collected USD", "Avg fee /L"]) hr.append(el("th", "", h)); tab.append(hr);
-  for (const b of d.buckets) { const r = el("tr"); for (const v of [b.key, aNum(b.rfqs), aNum(b.fulfilled), aNum(b.revenueUsd), aNum(b.litres), b.avgUpliftL === null ? "–" : aNum(b.avgUpliftL), aNum(b.feesUsd), aNum(b.feesCollectedUsd), b.avgFeeUsdPerL === null ? "–" : b.avgFeeUsdPerL.toFixed(4)]) r.append(el("td", "", v)); tab.append(r); } tb.append(tab);
 }
 let pRows = [], pSups = [];
 const pFold = (t) => String(t || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
@@ -584,7 +590,12 @@ async function loadLogi() {
     line.append(txt, a, x); it.append(line, el("div", "note", (f || "No flight details yet.") + `   received ${p.at.slice(0, 16).replace("T", " ")} UTC`)); box.append(it); }
   const jobsWith = [...new Set(pend.map((m) => m.jobId))]; for (const jid of jobsWith) { const b = el("button", "primary", `Send all for ${jid}`); b.onclick = () => act("/api/logistics/dispatch", { jobId: jid }); box.append(b); }
   for (const m of pend) { const c2 = el("div", "item"); c2.style.whiteSpace = "pre-wrap"; c2.append(el("div", "k", `${m.id}  ${m.kind.replace(/_/g, " ")} to ${m.role === "customer" ? "the customer" : m.to}: ${m.subject}`), el("div", "", m.body)); const r = el("div", "row"), a = el("button", "primary", "Send"), x = el("button", "", "Discard"); a.onclick = () => act("/api/logistics/message", { id: m.id, approve: true }, "Sent"); x.onclick = () => act("/api/logistics/message", { id: m.id, approve: false }, "Discarded"); r.append(a, x); c2.append(r); box.append(c2); }
-  if (d.alerts.length) { sec("Alerts", d.alerts.length); for (const a of d.alerts.slice(0, 8)) box.append(el("div", a.urgent ? "k" : "", `${a.ts.slice(0, 16).replace("T", " ")}  ${a.jobId || ""}  ${a.text}`)); }
+  if (d.alerts.length) { sec("Alerts", d.alerts.length); for (const a of d.alerts.slice(0, 8)) { // the message only; a click turns the details card in on the left
+    const b = el("button", "alrt" + (a.urgent ? " urgent" : "")), meta = el("span", "ameta"), j = (d.jobs || []).find((x) => x.id === a.jobId), msg = el("span", "amsg", a.text);
+    meta.append(el("b", "", a.jobId || "General"), el("span", "", `${a.ts.slice(0, 10)}  ${a.ts.slice(11, 16)} UTC`), el("span", "", a.urgent ? "Urgent" : "For information"));
+    if (j) meta.append(el("span", "", [j.airport, j.status, j.details?.registration, j.quoteId].filter(Boolean).join(" · ")));
+    b.type = "button"; b.setAttribute("aria-expanded", "false"); b.onclick = () => { const on = b.classList.toggle("open"); b.setAttribute("aria-expanded", String(on)); };
+    b.append(meta, msg); box.append(b); } }
   if (d.due.length) { sec("Not answered", d.due.length); for (const x of d.due) box.append(el("div", "", `${x.jobId}  ${x.name}  silent ${x.hoursSilent} h${x.etaHours === null ? "" : "  ETA in " + x.etaHours + " h"}`)); }
   sec("Jobs", d.jobs.length);
   for (const j of d.jobs) { const it = el("div", "item"), x = j.details; it.append(el("div", "k", `${j.id}  ${j.status.replace("_", " ")}  ${j.airport}  ${x.registration || "?"} ${x.aircraftType || ""}  ETA ${x.eta || "?"}  ${x.litres ? x.litres.toLocaleString() + " L" : ""}  ${x.operatorName || ""}`));

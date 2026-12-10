@@ -228,7 +228,7 @@ async function pollMailbox(mailbox: string): Promise<number> {
     }
     if (mailbox.toLowerCase() === quoteMailbox() && addr && !ROBOT.test(addr) && !AUTO.test(m.subject ?? "")) { // a reply about one of the sender's quotes (details, acceptance): handled here, no Instinct hop
       const body = stripQuoted(m.body.content), via = { channel: "email" as const, mailbox, subject: m.subject ?? "", messageId: m.id, conversationId: m.conversationId };
-      const t = dedupe("tg:" + m.id) ? {} : await replyTarget(m.subject ?? "", body, { email: addr }, m.conversationId); // the thread, a reference, or the meaning: never the subject line alone
+      const t = dedupe("tg:" + m.id) ? {} : await withCostRef(`contact:${addr.toLowerCase()}`, () => replyTarget(m.subject ?? "", body, { email: addr }, m.conversationId)); /* the cost of finding the request is that request's */ // the thread, a reference, or the meaning: never the subject line alone
       if (t.ask) { if (!dedupe("em:" + m.id)) await askWhichRequest(t.ask, body, { email: addr }, via); await markRead(m.id); handled++; return; }
       const q = t.q;
       if (q) { if (!dedupe("em:" + m.id)) { try { audit({ type: "intake_reply", quote: q.id, result: await handleClientReply(q, body, { email: addr }, via) }); } catch (e) { audit({ type: "intake_reply_failed", quote: q.id, error: String(e).slice(0, 160) }); } }

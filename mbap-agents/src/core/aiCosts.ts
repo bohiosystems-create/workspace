@@ -119,7 +119,7 @@ export function requestCosts(o: { from?: string; to?: string }, now = new Date()
   for (const q of roots) { const k = keyOfC(q.contact); if (k) byContact.set(k, [...(byContact.get(k) ?? []), q]); }
   for (const l of byContact.values()) l.sort((a, b) => a.created.localeCompare(b.created));
   const jobOf = new Map(jobs.map((j) => [root(j.quoteId)?.id ?? j.quoteId, j]));
-  const resolve = (u: Usage): Quote | undefined => { if (!u.ref) return undefined; if (/^Q-/.test(u.ref)) return root(u.ref); const l = byContact.get(u.ref) ?? [], t = Date.parse(u.ts);
+  const resolve = (u: Usage): Quote | undefined => { if (!u.ref) return undefined; if (/^Q-/.test(u.ref)) return root(u.ref); if (/^U-/.test(u.ref)) { const j = jobs.find((x) => x.id === u.ref); return j ? root(j.quoteId) : undefined; } const l = byContact.get(u.ref) ?? [], t = Date.parse(u.ts);
     return l.find((q) => Date.parse(q.created) >= t && Date.parse(q.created) - t <= 6 * 3600e3) ?? [...l].reverse().find((q) => Date.parse(q.created) <= t && t - Date.parse(q.created) <= 60 * 864e5); };
   const costOf = (u: Usage) => (typeof u.costUsd === "number" && u.costUsd > 0 ? u.costUsd : u.type !== "llm" && price[u.type] !== undefined ? price[u.type] * (u.qty || 1) : 0);
   type Acc = { quoteUsd: number; fulfilUsd: number; aiCalls: number; messages: Record<string, number>; unpriced: number; unpricedAi: number; estAi: number };
@@ -130,7 +130,7 @@ export function requestCosts(o: { from?: string; to?: string }, now = new Date()
     if (!q) { if (inR(u.ts.slice(0, 10)) && (c > 0 || u.type === "llm")) { shared.usd += c; if (u.type === "llm") shared.aiCalls += u.qty || 1; } continue; }
     const a = acc.get(q.id) ?? { quoteUsd: 0, fulfilUsd: 0, aiCalls: 0, messages: {}, unpriced: 0, unpricedAi: 0, estAi: 0 }, j = jobOf.get(q.id);
     if (u.type === "llm" && !(typeof u.costUsd === "number")) a.unpricedAi += u.qty || 1; if (u.type === "llm" && u.est) a.estAi += u.qty || 1;
-    if (j && u.ts >= j.created) a.fulfilUsd += c; else a.quoteUsd += c;
+    if (j && Date.parse(u.ts) >= Date.parse(j.created) - 5 * 60e3) a.fulfilUsd += c; else a.quoteUsd += c; // fulfil starts with reading the acceptance (the order opens a few seconds after it)
     if (u.type === "llm") a.aiCalls += u.qty || 1; else { a.messages[u.type] = (a.messages[u.type] ?? 0) + (u.qty || 1); if (!(typeof u.costUsd === "number") && price[u.type] === undefined && u.type !== "email_sent") a.unpriced += u.qty || 1; }
     acc.set(q.id, a);
   }
