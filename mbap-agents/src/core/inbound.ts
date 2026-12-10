@@ -28,7 +28,7 @@ import { attachmentText, handlePaymentProof, openBookingFor, PROOF_WORDS } from 
 import { handleQuoteText, isQuoteText } from "./quoteText.js";
 import { loadJson, saveJson } from "./persist.js";
 import { lookalikeOf, brokerSigns, releaseWords, bankChangeWords, isOurDomain, moneyWords } from "./fraudGuard.js";
-import { supplierByEmail, handleSupplierMail } from "./supplierInbox.js";
+import { supplierByEmail, handleSupplierMail, forwardedFrom } from "./supplierInbox.js";
 import { tellOwner } from "./ownerNotify.js";
 import { isLogisticsParty, airfieldOf } from "./logistics.js";
 import type { AgentDef } from "./types.js";
@@ -167,6 +167,7 @@ async function pollMailbox(mailbox: string): Promise<number> {
   for (const m of value) { const u = (m.uniqueBody?.content ?? "").trim(); if (u) m.body = { content: u }; } // Microsoft's own "new part only": earlier messages of the conversation are left out before anything reads it (stripQuoted still runs as a second layer)
   let handled = 0;
   const headersOf = async (id: string) => { try { const hr = await fetch(`https://graph.microsoft.com/v1.0/users/${box}/messages/${id}?$select=internetMessageHeaders`, { headers: auth }); if (hr.ok) return ((await hr.json()) as { internetMessageHeaders?: { name: string; value: string }[] }).internetMessageHeaders ?? []; } catch { /* no headers: not confirmed */ } return []; };
+  const attachmentsText = async (id: string): Promise<string> => { let t = ""; const ar = await fetch(`https://graph.microsoft.com/v1.0/users/${box}/messages/${id}/attachments?$select=name,contentType,contentBytes&$top=5`, { headers: auth }); if (ar.ok) for (const a of ((await ar.json()) as { value: { name: string; contentType: string; contentBytes?: string }[] }).value) t += `\n[attachment ${a.name}]\n` + ((a.contentBytes ? await attachmentText(a.name, a.contentType, Buffer.from(a.contentBytes, "base64")) : null) ?? "(could not be read)"); return t; };
   const markRead = (id: string) => fetch(`https://graph.microsoft.com/v1.0/users/${box}/messages/${id}`, { method: "PATCH", headers: { ...auth, "content-type": "application/json" }, body: JSON.stringify({ isRead: true }) });
   const one = async (m: (typeof value)[number]): Promise<void> => {
     const addr = m.from?.emailAddress.address?.toLowerCase() ?? "", who = senderKind(addr);
@@ -175,6 +176,11 @@ async function pollMailbox(mailbox: string): Promise<number> {
       if (dedupe("em:" + m.id)) return;
       if (AUTO.test(m.subject ?? "")) { audit({ type: "owner_auto_reply_ignored", mailbox }); await markRead(m.id); handled++; return; } // his out-of-office: never answered, so no mail loop
       const g = ownerMailGenuine(await headersOf(m.id)); audit({ type: "owner_mail_auth", ok: g.ok, how: g.how, mailbox });
+      if (g.ok) { const full = rawBody.get(m.id) ?? m.body.content, orig = forwardedFrom(m.subject ?? "", full), fsup = orig ? supplierByEmail(orig) : undefined; // a supplier's mail the owner forwarded (e.g. an Outlook rule on mb@): read exactly as if the supplier had written to us
+        if (orig && fsup) { if (!dedupe("fw:" + m.id)) { try { let body = full; if (m.hasAttachments) body += await attachmentsText(m.id); audit({ type: "forwarded_supplier_mail", supplier: fsup.id, mailbox }); await handleSupplierMail(fsup, (m.subject ?? "").replace(/^\s*(fw|fwd)\s*:\s*/i, ""), body.slice(0, 20000)); } catch (e) { audit({ type: "forwarded_supplier_mail_failed", error: String(e).slice(0, 120) }); } }
+          await markRead(m.id); handled++; return; }
+        if (orig && !fsup && /price|usd|\/l\b|per litre|per liter|quotation|tariff/i.test(full)) { if (!dedupe("fw:" + m.id)) await tellOwner(`Forwarded mail from ${orig}: not a supplier on file`, `You forwarded a mail from ${orig}. That address is not a supplier on file, so no price in it was read.\n\nTo use it: tellus, Prices, + Add supplier with exactly that email address, then forward the mail again.`, `fwunk:${m.id}`).catch(() => undefined);
+          await markRead(m.id); handled++; return; } }
       const r = g.ok ? await ownerMailReply(addr, m.subject ?? "", stripQuoted(m.body.content)) : OWNER_MAIL_UNVERIFIED;
       audit({ type: !g.ok ? "owner_mail_unverified" : r === OWNER_MAIL_HELP ? "owner_mail_not_understood" : "owner_mail_command", mailbox });
       try { await sendMail({ to: addr, subject: /^re:/i.test(m.subject ?? "") ? m.subject ?? "" : `Re: ${m.subject ?? ""}`, body: r, kind: "report", ref: "owner-mail", from: mailbox, gate: { audience: "owner" } }); } catch (e) { audit({ type: "owner_mail_reply_failed", error: String(e).slice(0, 120) }); }

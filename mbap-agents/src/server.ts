@@ -266,7 +266,17 @@ createServer(async (req, res) => {
       const b = JSON.parse((await readBody(req, 20_000)).toString() || "{}") as Record<string, any>;
       const r = overrideRow(String(b.icao ?? ""), { sell: b.sellUsdPerL ? Number(b.sellUsdPerL) : undefined, floor: b.floorUsdPerL ? Number(b.floorUsdPerL) : undefined }, "internal"); return r.startsWith("REFUSED") ? json(res, 400, { error: r }) : json(res, 200, { result: r });
     }
-    if (req.method === "GET" && path === "/api/logistics") return json(res, 200, { ...LG.logisticsOverview() });
+    if (req.method === "GET" && path === "/api/logistics") { const D = await import("./core/documents.js"), o = LG.logisticsOverview() as Record<string, any>; return json(res, 200, { ...o, contractNotes: Object.fromEntries(D.listDocs().filter((d) => d.status === "read").flatMap((d) => d.airports ?? []).filter((v, i, a) => a.indexOf(v) === i).map((icao) => [icao, D.notesFor(icao)])) }); }
+    if (req.method === "GET" && path === "/api/documents") { const D = await import("./core/documents.js"), P = await import("./core/procurement.js"); const { getAirport } = await import("./data/airports.js"), nm = (i: string | null) => { const a = i ? getAirport(i) : undefined; return a ? `${a.name} (${a.icao})` : i ?? "any airport"; }; return json(res, 200, { docs: D.listDocs().map((d) => ({ ...d, sha: undefined, airportNames: (d.airports ?? []).map(nm) })), prices: P.latestPrices().map((p) => ({ ...p, place: nm(p.airport) })) }); }
+    if (req.method === "POST" && path === "/api/documents/upload") { const D = await import("./core/documents.js"); let b: any; try { b = JSON.parse((await readBody(req, 15_000_000)).toString() || "{}"); } catch { return json(res, 400, { error: "invalid upload" }); }
+      const r = D.addDocument(String(b.name ?? "").slice(0, 200), Buffer.from(String(b.data ?? ""), "base64")); return typeof r === "string" ? json(res, 400, { error: r }) : json(res, 200, { doc: r }); }
+    if (req.method === "POST" && (path === "/api/documents/delete" || path === "/api/documents/reread" || path === "/api/prices/undo")) { const b = JSON.parse((await readBody(req, 2_000)).toString() || "{}") as Record<string, any>, id = String(b.id ?? "").toUpperCase();
+      if (path === "/api/prices/undo") { const P = await import("./core/procurement.js"), r = await P.undoAutoPrice(id, "internal"); if (r.startsWith("REFUSED")) return json(res, 400, { error: r }); computeDailyPrices(); return json(res, 200, { result: r }); }
+      const D = await import("./core/documents.js"); if (!D.getDoc(id)) return json(res, 400, { error: "unknown document" });
+      if (path === "/api/documents/delete") return json(res, 200, { result: D.deleteDocument(id) });
+      void D.readDocument(id).catch(() => undefined); return json(res, 200, { result: "reading again" }); }
+    if (req.method === "GET" && path === "/api/documents/file") { const D = await import("./core/documents.js"), f = D.docFile(String(url.searchParams.get("id") ?? "").toUpperCase()); if (!f) return json(res, 404, { error: "not found" });
+      res.writeHead(200, { "content-type": f.type, "content-disposition": `inline; filename="${f.name.replace(/[^\w .()-]/g, "_")}"`, "cache-control": "no-store", "x-content-type-options": "nosniff", "content-security-policy": "sandbox", "x-robots-tag": "noindex" }); return res.end(readFileSync(f.path)); }
     if (req.method === "POST" && path === "/api/logistics") {
       const b = JSON.parse((await readBody(req, 20_000)).toString() || "{}") as Record<string, any>, c = s.logistics;
       for (const k of ["enabled", "autoSend", "customerUpdates"] as const) if (typeof b[k] === "boolean") c[k] = b[k];

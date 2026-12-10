@@ -100,7 +100,7 @@ table.an{border-collapse:collapse;font-variant-numeric:tabular-nums;font-size:.9
 
 <header>
   <h1>tellus</h1>
-  <nav aria-label="Sections"><div class="tabs"><button id="tChat" class="on">Chat</button><button id="tQuotes">Quotes</button><button id="tPrices">Prices</button><button id="tLogi">Logistics</button><button id="tAna" aria-haspopup="true" aria-expanded="false">Analytics &#9662;</button></div></nav>
+  <nav aria-label="Sections"><div class="tabs"><button id="tChat" class="on">Chat</button><button id="tQuotes">Quotes</button><button id="tPrices">Prices</button><button id="tLogi">Logistics</button><button id="tDocs">Documents</button><button id="tAna" aria-haspopup="true" aria-expanded="false">Analytics &#9662;</button></div></nav>
   <span class="sp"></span>
   <button id="cogBtn" class="cog" aria-label="Settings" title="Settings"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button>
 </header>
@@ -131,6 +131,14 @@ table.an{border-collapse:collapse;font-variant-numeric:tabular-nums;font-size:.9
       <div class="charts" id="aCharts"></div>
     </div>
     <div class="view hide" id="repView"><div class="k">Reports written by Instinct (newest first)</div><div id="repBox"></div></div>
+
+    <div class="view hide" id="docsView">
+      <div class="row" style="justify-content:flex-end;margin:0"><span id="dcMsg" style="flex:1" role="status"></span><input type="file" id="dcFile" accept=".pdf,.txt,.csv,.xlsx" class="hide"><button id="dcPlus" class="plus" title="Upload a contract" aria-label="Upload a contract">+</button></div>
+      <div class="k">Contracts and price lists. The AI reads each one; code passes on only what is written in it: the supplier (to Prices), prices, people at the airfields and operating notes (to Logistics).</div>
+      <div id="dcBox"></div>
+      <h3 style="margin:22px 0 4px">Latest prices</h3><div class="note">In use now. Prices from supplier emails and contracts go live by themselves when they move little from the price before; the others wait in Prices for you.</div>
+      <div id="dcPrices" style="overflow-x:auto"></div>
+    </div>
 
     <div class="view hide" id="logiView">
       <div class="row" style="justify-content:flex-end;margin:0"><button id="lpPlus" class="plus" title="Add a person at an airfield" aria-label="Add a person at an airfield" aria-expanded="false">+</button></div>
@@ -285,13 +293,13 @@ $("spAdd").onclick = async () => { try { const r = await post("/api/suppliers/sa
 $("lpPlus").onclick = () => { const open = $("lpBox").classList.toggle("hide") === false; $("lpPlus").textContent = open ? "\u2212" : "+"; $("lpPlus").setAttribute("aria-expanded", String(open)); };
 $("picker").onchange = () => { sel = $("picker").value; render(); showLog(); };
 
-const TABS = { Chat: "chatView", Quotes: "quotesView", Prices: "pricesView", Logi: "logiView", Rep: "repView", Ana: "anaView" };
+const TABS = { Chat: "chatView", Quotes: "quotesView", Prices: "pricesView", Logi: "logiView", Docs: "docsView", Rep: "repView", Ana: "anaView" };
 for (const k of Object.keys(TABS)) if ($("t" + k) && k !== "Ana") $("t" + k).onclick = () => tab(k); // Reports and the dashboards open from the Analytics menu
 const anaMenu = (open) => { const m = $("anaMenu"), b = $("tAna"); m.classList.toggle("hide", !open); b.setAttribute("aria-expanded", String(open)); if (open) { const r = b.getBoundingClientRect(); m.style.top = r.bottom + "px"; m.style.left = Math.min(r.left, innerWidth - 216) + "px"; const onRep = !$("repView").classList.contains("hide"), onAna = !$("anaView").classList.contains("hide"); $("mBiz").classList.toggle("on", onAna && $("aWhat").value === "biz"); $("mTok").classList.toggle("on", onAna && $("aWhat").value === "ai"); $("mRep").classList.toggle("on", onRep); } };
 $("tAna").onclick = (e) => { e.stopPropagation(); anaMenu($("anaMenu").classList.contains("hide")); };
 document.addEventListener("click", () => anaMenu(false)); addEventListener("resize", () => anaMenu(false)); document.addEventListener("keydown", (e) => { if (e.key === "Escape") anaMenu(false); });
 $("mBiz").onclick = () => { $("aWhat").value = "biz"; tab("Ana"); }; $("mTok").onclick = () => { $("aWhat").value = "ai"; tab("Ana"); }; $("mRep").onclick = () => tab("Rep");
-function tab(k) { $("setView").classList.add("hide"); $("cogBtn").classList.remove("on"); for (const [n, v] of Object.entries(TABS)) { $(v).classList.toggle("hide", v !== TABS[k]); $("t" + n)?.classList.toggle("on", n === k); } if (k === "Rep") $("tAna").classList.add("on"); ({ Quotes: loadQuotes, Prices: loadPrices, Logi: loadLogi, Rep: loadReports, Ana: loadAnalytics })[k]?.(); } // the tab always reads "Analytics"; the open menu shows which page is on
+function tab(k) { $("setView").classList.add("hide"); $("cogBtn").classList.remove("on"); for (const [n, v] of Object.entries(TABS)) { $(v).classList.toggle("hide", v !== TABS[k]); $("t" + n)?.classList.toggle("on", n === k); } if (k === "Rep") $("tAna").classList.add("on"); ({ Quotes: loadQuotes, Prices: loadPrices, Logi: loadLogi, Docs: loadDocs, Rep: loadReports, Ana: loadAnalytics })[k]?.(); } // the tab always reads "Analytics"; the open menu shows which page is on
 $("cogBtn").onclick = () => { if (!$("setView").classList.contains("hide")) return tab("Chat"); for (const [n, v] of Object.entries(TABS)) { $(v).classList.add("hide"); $("t" + n)?.classList.remove("on"); } $("setView").classList.remove("hide"); $("cogBtn").classList.add("on"); loadQuoteSettings(); loadLogi(); };
 
 const say = (id, t) => { $(id).textContent = t; };
@@ -541,21 +549,56 @@ async function loadLogi() {
     b.append(meta, msg); box.append(b); } }
   if (d.due.length) { sec("Not answered", d.due.length); for (const x of d.due) box.append(el("div", "", `${x.jobId}  ${x.name}  silent ${x.hoursSilent} h${x.etaHours === null ? "" : "  ETA in " + x.etaHours + " h"}`)); }
   sec("Jobs", d.jobs.length);
-  for (const j of d.jobs) { const it = el("div", "item"), x = j.details; it.append(el("div", "k", `${j.id}  ${j.status.replace("_", " ")}  ${j.airport}  ${x.registration || "?"} ${x.aircraftType || ""}  ETA ${x.eta || "?"}  ${x.litres ? x.litres.toLocaleString() + " L" : ""}  ${x.operatorName || ""}`));
+  const apName = {}; for (const g of d.airfields || []) for (const a of g.airports) apName[a.icao] = a.name;
+  for (const j of d.jobs) { const it = el("div", "item"), x = j.details, jd = el("details", "past"), js = el("summary", "qrow"); jd.dataset.t = "job:" + j.id; jd.open = lgOpen[jd.dataset.t] ?? false;
+    js.append(el("span", "id", j.id), el("span", "", `${apName[j.airport] ? apName[j.airport] + " (" + j.airport + ")" : j.airport}  \u00b7  ${x.operatorName || x.registration || "?"}${x.litres ? "  \u00b7  " + x.litres.toLocaleString() + " L" : ""}`), el("span", "st", j.status.replace("_", " "))); jd.append(js, it);
+    it.append(el("div", "k", `${x.registration || "?"} ${x.aircraftType || ""}  ETA ${x.eta || "?"}  ${x.litres ? x.litres.toLocaleString() + " L" : ""}  ${x.operatorName || ""}`));
     it.append(el("div", "", `${x.itinerary || "no itinerary yet"}   crew: ${[x.crewName, x.crewPhone, x.crewEmail].filter(Boolean).join(", ") || "not given"}${j.confirmedSlot ? "   slot " + j.confirmedSlot : ""}${j.releaseRef ? "   release " + j.releaseRef : ""}${j.actualLitres ? "   delivered " + j.actualLitres.toLocaleString() + " L" : ""}`));
     for (const e of j.events.slice(-4)) it.append(el("div", "", `${e.ts.slice(5, 16).replace("T", " ")}  ${e.text}`));
     if (j.status === "coordinating" || j.status === "confirmed") { const r = el("div", "row"), slot = el("input"), lit = el("input"), c1 = el("button", "", "Mark confirmed"), f = el("button", "", "Mark fuelled"), x2 = el("button", "", "Cancel"); slot.type = "datetime-local"; slot.title = "Confirmed refuelling slot (UTC)"; lit.type = "number"; lit.style.width = "120px"; lit.title = "Litres delivered"; { const iso = (v) => { const m = /(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2})/.exec(v || ""); return m ? m[1] + "T" + m[2] : ""; }, fromSlot = iso(j.confirmedSlot), fromEta = iso(x.eta); slot.value = fromSlot || fromEta; lit.value = j.actualLitres || x.litres || j.quotedLitres || ""; r.append(el("span", "note", `slot ${fromSlot ? "from the refueller" : fromEta ? "from the client's ETA" : "not known yet"}, UTC; litres ${j.actualLitres ? "delivered" : x.litres ? "from the client" : "from the quote"}`)); }
       c1.onclick = () => act("/api/logistics/job", { id: j.id, status: "confirmed", confirmedSlot: slot.value ? slot.value.replace("T", " ") + " UTC" : "" }); f.onclick = () => act("/api/logistics/job", { id: j.id, status: "fuelled", actualLitres: lit.value }); x2.onclick = () => act("/api/logistics/job", { id: j.id, status: "cancelled", note: "cancelled by the owner" }); r.append(slot, c1, lit, f, x2); it.append(r); }
-    box.append(it); }
+    box.append(jd); }
   sec("People at the airfields", d.parties.length); const peopleBox = box;
   for (const g of d.airfields || []) { const cd = el("details", "past"); cd.dataset.t = "country:" + g.country; cd.open = lgOpen[cd.dataset.t] ?? false; const nP = g.airports.reduce((n, a) => n + a.parties.length, 0); cd.append(el("summary", "", `${g.country} (${g.airports.length} airport${g.airports.length === 1 ? "" : "s"}, ${nP} ${nP === 1 ? "person" : "people"})`)); peopleBox.append(cd);
-    for (const a of g.airports) { const it = el("div", "item"); it.append(el("div", "k", `${a.name} (${a.icao}${a.iata ? " / " + a.iata : ""})${a.served ? "" : "  not on the served list"}`));
+    for (const a of g.airports) { const it = el("div", "item"), ad = el("details", "past"), as = el("summary", "qrow"); ad.dataset.t = "ap:" + a.icao; ad.open = lgOpen[ad.dataset.t] ?? false;
+      as.append(el("span", "", `${a.name} (${a.icao}${a.iata ? " / " + a.iata : ""})`), el("span", "st", `${a.parties.length} ${a.parties.length === 1 ? "person" : "people"}${a.served ? "" : ", not on the served list"}`)); ad.append(as, it);
       const r = el("div", "row"), bySel = el("select"), note = el("input"), sv = el("button", "", "Save"); for (const [v, t] of [["", "who refuels here?"], ["supplier", "the fuel supplier refuels (e.g. Total, Vivo)"], ["third_party", "a third-party refueller puts the fuel in"]]) { const o = el("option", "", t); o.value = v; bySel.append(o); }
       bySel.value = a.by || ""; note.placeholder = "Notes for this airport (who supplies, who fuels, booking rules)"; note.value = a.note || ""; note.style.flex = "1"; note.style.minWidth = "240px"; sv.onclick = () => { if (!bySel.value) return say("lgMsg", "Choose who refuels at " + a.icao); act("/api/logistics/airfield", { icao: a.icao, by: bySel.value, note: note.value }, a.icao + " saved"); }; r.append(bySel, note, sv); it.append(r);
+      for (const n of (d.contractNotes || {})[a.icao] || []) it.append(el("div", "note", `From contract ${n.doc}: ${n.text}`));
       if (!a.parties.length) it.append(el("div", "note", "Nobody on file here yet."));
       for (const p of a.parties) { const pr = el("div", "row"); pr.append(`${p.role.replace("_", " ")}  ${p.name}  ${p.email}  ${p.phone || ""}${p.id.startsWith("SUP:") ? "  (cleared supplier, from Prices)" : ""}`); if (!p.id.startsWith("SUP:")) { const b = el("button", "", "Remove"); b.onclick = () => act("/api/logistics/party/remove", { id: p.id }, "Removed"); pr.append(b); } it.append(pr); }
-      cd.append(it); } }
+      cd.append(ad); } }
 }
+let dcOpen = {}, dcT = 0;
+async function loadDocs() {
+  clearTimeout(dcT); let d; try { d = await get("/api/documents"); } catch (e) { return say("dcMsg", e.message); }
+  const box = $("dcBox"); for (const x of box.querySelectorAll("details")) dcOpen[x.dataset.id] = x.open; box.textContent = "";
+  const act = async (path, body) => { try { const r = await post(path, body); if (r.error) throw new Error(r.error); say("dcMsg", r.result || "Done"); loadDocs(); } catch (e) { say("dcMsg", e.message); } };
+  if (!d.docs.length) box.append(el("div", "note", "No documents yet. Press + to upload a contract (PDF)."));
+  const ST = { reading: "reading\u2026", read: "read", no_text: "no text (scan)", failed: "not read" };
+  for (const doc of d.docs) { const dt = el("details", "past"); dt.dataset.id = doc.id; dt.open = dcOpen[doc.id] ?? false;
+    const sm = el("summary", "qrow"); sm.append(el("span", "id", doc.id), el("span", "", `${doc.name}${doc.supplier ? "  \u00b7  " + doc.supplier : ""}${doc.airportNames?.length ? "  \u00b7  " + doc.airportNames.join(", ") : ""}`), el("span", "st", ST[doc.status] || doc.status)); dt.append(sm);
+    const it = el("div", "item"); if (doc.summary) it.append(el("div", "", doc.summary));
+    const facts = [doc.validFrom && "from " + doc.validFrom, doc.validUntil && "until " + doc.validUntil, doc.paymentTerms && "payment: " + doc.paymentTerms, doc.product].filter(Boolean); if (facts.length) it.append(el("div", "note", facts.join("   ")));
+    if (doc.error) it.append(el("div", "note", doc.error));
+    const list = (title, xs) => { if (!xs?.length) return; it.append(el("div", "k", title)); const ul = el("ul"); ul.style.margin = "2px 0 8px"; for (const x of xs) ul.append(el("li", "", x)); it.append(ul); };
+    list("Passed on", doc.applied); list("Operating notes", (doc.notes || []).map((n) => `${n.airport}: ${n.text}`)); list("Not used", doc.skipped);
+    const r = el("div", "row"), v = el("button", "", "View file"), rr = el("button", "", "Read again"), del = el("button", "", "Delete");
+    v.onclick = () => window.open("/api/documents/file?id=" + encodeURIComponent(doc.id), "_blank", "noopener"); rr.onclick = () => act("/api/documents/reread", { id: doc.id });
+    del.onclick = () => { if (confirm(`Delete ${doc.id} ${doc.name}? Suppliers, prices and contacts it added stay.`)) act("/api/documents/delete", { id: doc.id }); };
+    r.append(v, rr, del); it.append(r); dt.append(it); box.append(dt); }
+  const pb = $("dcPrices"); pb.textContent = "";
+  if (!d.prices.length) pb.append(el("div", "note", "No supplier prices in use yet."));
+  else { const t = el("table", "an"), hr = el("tr"); for (const h of ["Airport", "Supplier", "Item", "USD/L", "Received", "Valid until", "Source", ""]) hr.append(el("th", "", h)); t.append(hr);
+    for (const p of d.prices) { const tr = el("tr"); for (const v of [p.place, p.supplier, p.item.replace("_", " "), p.usdPerLitre, p.receivedDate, p.validUntil || "", p.source + (p.auto ? " (automatic)" : "")]) tr.append(el("td", "", String(v)));
+      const td = el("td"); if (p.auto) { const u = el("button", "", "Undo"); u.title = u.ariaLabel = `Undo ${p.id}: stop using this price and go back to the one before`; u.onclick = () => { if (confirm(`Undo ${p.id}? ${p.supplier} ${p.usdPerLitre} USD/L stops being used.`)) act("/api/prices/undo", { id: p.id }); }; td.append(u); } tr.append(td); t.append(tr); }
+    pb.append(t); }
+  if (d.docs.some((x) => x.status === "reading") && !$("docsView").classList.contains("hide")) dcT = setTimeout(loadDocs, 4000);
+}
+$("dcPlus").onclick = () => $("dcFile").click();
+$("dcFile").onchange = async () => { const f = $("dcFile").files[0]; $("dcFile").value = ""; if (!f) return; if (f.size > 10 * 1024 * 1024) return say("dcMsg", "The file is larger than 10 MB.");
+  say("dcMsg", "Uploading " + f.name + "\u2026"); try { const b = new Uint8Array(await f.arrayBuffer()); let bin = ""; for (let i = 0; i < b.length; i += 0x8000) bin += String.fromCharCode.apply(null, b.subarray(i, i + 0x8000));
+    const r = await post("/api/documents/upload", { name: f.name, data: btoa(bin) }); if (r.error) throw new Error(r.error); say("dcMsg", `${r.doc.id} uploaded. Reading it now; you get an email when it is done.`); loadDocs(); } catch (e) { say("dcMsg", e.message); } };
 $("lgSave").onclick = async () => { try { const r = await post("/api/logistics", { enabled: $("lgOn").checked, autoSend: $("lgAuto").checked, customerUpdates: $("lgCust").checked, checkMinutes: +$("lgMin").value, chaseHours: +$("lgChase").value, maxChases: +$("lgMax").value }); say("lgMsg", r.error || "Saved"); } catch (e) { say("lgMsg", e.message); } };
 let apT = 0; const apSearch = (inp) => () => { clearTimeout(apT); const q = inp.value.trim(); if (q.length < 2 || /^[A-Z]{4}$/.test(q)) return; apT = setTimeout(async () => { try { const r = await get("/api/airports/search?q=" + encodeURIComponent(q)), dl = $("apList"); dl.textContent = ""; for (const a of r.airports) { const o = el("option"); o.value = a.icao; o.label = `${a.name}${a.iata ? " (" + a.iata + ")" : ""}, ${a.country}`; dl.append(o); } } catch {} }, 200); }; $("lpIcao").oninput = apSearch($("lpIcao"));
 $("lpAdd").onclick = async () => { try { const r = await post("/api/logistics/party", { icao: $("lpIcao").value, role: $("lpRole").value, name: $("lpName").value, email: $("lpEmail").value, phone: $("lpPhone").value }); say("lgMsg", r.error || r.result); if (!r.error) loadLogi(); } catch (e) { say("lgMsg", e.message); } };

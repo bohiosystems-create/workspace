@@ -9,7 +9,7 @@ import { audit } from "./audit.js";
  * The model can still READ and summarise everything; it just cannot act in the same breath.
  */
 /** Tools whose result contains text written by someone outside m.b.a.p. */
-export const UNTRUSTED = new Set(["quote_context", "list_my_quotes", "sourcing_cases", "get_job", "list_jobs", "ceiling_proposals", "recap"]);
+export const UNTRUSTED = new Set(["quote_context", "list_my_quotes", "sourcing_cases", "get_job", "list_jobs", "ceiling_proposals", "recap", "airport_contracts"]);
 /** Tools that change something: refused in a tainted turn. */
 export const PRIVILEGED = new Set(["decide_quote", "edit_quote", "set_client_price", "draft_quote", "negotiate_quote", "client_said_no", "review_quote", "set_away_mode", "end_away_mode",
   "set_price_ceiling", "decide_price_ceiling", "propose_price_ceiling", "record_density", "decide_supplier_offer", "keep_or_close_sourcing", "send_supply_enquiry", "log_enquiry_reply", "release_job_messages", "choose_supplier",
