@@ -5,7 +5,7 @@ import { handleQuoteText } from "./quoteText.js";
 import { handleQuoteMail, quoteMailbox } from "./quoteJobs.js";
 import { runAgent } from "./agent.js";
 import { sendMail } from "./mail.js";
-import { prelaunch, PRELAUNCH_TEXT } from "./prelaunch.js";
+import { prelaunch, testModeAddress } from "./prelaunch.js";
 import { loadJson, saveJson } from "./persist.js";
 
 /** Pre-launch form notes: at most 3 to one address in 24 hours, so the form cannot be used to flood someone's inbox from rfq@. */
@@ -48,14 +48,12 @@ export async function handleWebRfq(b: Record<string, unknown>, ip: string, key: 
   const mailbox = quoteMailbox(), id = `web-${randomUUID()}`, text = `Request received through the website form.\n${lines.join("\n")}`;
   // what the "received" note repeats back: the fields only (airport, date, quantity...), never the free-text message, so nobody can make rfq@ send their own words to someone else
   const echo = lines.filter((l) => !/^Message:/.test(l)).join("\n");
-  if (prelaunch() && goodEmail && sameAsLast(email, lines, now)) { audit({ type: "prelaunch_reply_skipped", via: "web", reason: "same details sent again" }); return { code: 200, body: { ok: true, message: "Thank you for getting in touch with m.b.a.p. We will be starting operations in January 2027. We have already sent you a confirmation email for these details." } }; }
+  // TEST MODE: the form still records every request (copy to rfq@) and the page thanks them, but no email goes to anyone but the owner's own addresses
   // every web request also lands in the quote mailbox (rfq@) as a record, whatever happens next; "Reply" goes to the client. Our own mail read back is skipped by the poller.
   if (mailbox) void sendMail({ to: mailbox, from: mailbox, ...(goodEmail ? { replyTo: email } : {}), subject: `Website request: ${clean(b.airport, 40) || "fuel"}${goodEmail ? ` from ${email}` : phone ? ` from ${phone}` : ""}`, body: `${text}\n${goodEmail ? `Email: ${email}` : ""}\n\nReference ${id}. This is a record copy: the client has been answered automatically, or will be once quoting is on.`, kind: "report", ref: id, gate: { audience: "owner" } }).catch((e) => audit({ type: "web_rfq_record_failed", error: String(e).slice(0, 120) }));
-  if (prelaunch()) { // not open yet: every enquiry with an email gets the fixed thank-you note, nothing is quoted (the record copy above still goes to rfq@)
-    if (goodEmail && !prelaunchWebAllowed(email, now)) { audit({ type: "prelaunch_reply_skipped", via: "web", reason: "3 already sent to this address today" }); return { code: 200, body: { ok: true, message: "Thank you for getting in touch with m.b.a.p. We will be starting operations in January 2027. We have already sent you a confirmation email today." } }; }
-    if (goodEmail) { void sendMail({ to: email, from: mailbox || undefined, subject: "Thank you for getting in touch with m.b.a.p.", body: PRELAUNCH_TEXT, kind: "report", ref: "prelaunch-web", gate: { audience: "client", prelaunchThanks: true } }).then(() => audit({ type: "prelaunch_reply_sent", via: "web" })).catch((e) => audit({ type: "prelaunch_reply_failed", via: "web", error: String(e).slice(0, 120) })); }
+  if (prelaunch() && !(goodEmail && testModeAddress(email))) { // test mode: no email to an outside address; the owner's own address goes through as a normal (test) request
     audit({ type: "web_rfq", id, prelaunch: true });
-    return { code: 200, body: { ok: true, message: goodEmail ? "Thank you for getting in touch with m.b.a.p. We will be starting operations in January 2027. We have sent you a confirmation email." : "Thank you for getting in touch with m.b.a.p. We will be starting operations in January 2027. From then on, feel free to get in touch with any fuel request." } };
+    return { code: 200, body: { ok: true, message: "Thank you for getting in touch with m.b.a.p. We will be starting operations in January 2027. From then on, feel free to get in touch with any fuel request." } };
   }
   if (!goodEmail) { void handleQuoteText({ channel: "sms", from: "+" + digits, id, text, echo }, run, now).catch((e) => audit({ type: "web_rfq_failed", error: String(e).slice(0, 120) })); audit({ type: "web_rfq", id, channel: "sms" }); return { code: 200, body: { ok: true, message: "Thank you. We have received your request and will reply by text message." } }; }
   void handleQuoteMail({ id, subject: "Website fuel request", from: email, body: text, echo }, mailbox, run, now).catch((e) => audit({ type: "web_rfq_failed", error: String(e).slice(0, 120) }));

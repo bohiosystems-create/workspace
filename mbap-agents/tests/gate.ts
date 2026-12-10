@@ -25,15 +25,17 @@ const real = Q.draftQuote({ airport: "HKJK", litres: 5000, company: "Real Air" }
 const test = Q.draftQuote({ airport: "HKJK", litres: 5000, company: "TEST" }, { channel: "email", email: "me@gmail.example", subject: "t" } as any, NOW) as any;
 process.env.PRELAUNCH = "1";
 const mail = (to: string, gate: any) => sendMail({ to, subject: "s", body: "b", kind: "care", ref: "r", gate });
-await assert.rejects(mail("ops@realair.example", { audience: "client", quoteId: real.quote.id }), /HELD: before launch/, "before launch nothing goes to a real client");
-await assert.rejects(mail("ops@realair.example", { audience: "owner" }), /HELD: before launch/, "calling client mail 'owner' does not get it through");
-await mail("me@gmail.example", { audience: "client", quoteId: test.quote.id }); assert.equal(outbox().at(-1).to, "me@gmail.example", "a TEST quote reaches the tester");
-process.env.PRELAUNCH_TESTERS = "me@gmail.example"; await mail("me@gmail.example", { audience: "client", testRequest: true }); assert.equal(outbox().at(-1).to, "me@gmail.example", "the tester's TEST request gets its acknowledgment");
-await assert.rejects(mail("ops@realair.example", { audience: "client", testRequest: true }), /HELD: before launch/, "the TEST flag alone gets nothing to an address not listed"); delete process.env.PRELAUNCH_TESTERS;
-await mail("ops@realair.example", { audience: "client", prelaunchThanks: true }); assert.equal(outbox().at(-1).to, "ops@realair.example", "the thank-you note does go");
+// TEST MODE: nothing to anyone but us and the owner's own addresses, whatever the message or the quote
+await assert.rejects(mail("ops@realair.example", { audience: "client", quoteId: real.quote.id }), /HELD: test mode/, "nothing goes to a real client");
+await assert.rejects(mail("ops@realair.example", { audience: "owner" }), /HELD: test mode/, "calling client mail 'owner' does not get it through");
+await assert.rejects(mail("ops@realair.example", { audience: "client", prelaunchThanks: true }), /HELD: test mode/, "not even the thank-you note");
+await assert.rejects(mail("ops@realair.example", { audience: "client", quoteId: test.quote.id }), /HELD: test mode/, "a TEST quote does not open the door to an outside address");
+for (const a of ["matteo.bevilacqua1704@gmail.com", "MatteoBvilacqua@gmail.com", "mb@jeddahsicon.com"]) { await mail(a, { audience: "client", quoteId: real.quote.id }); assert.equal(outbox().at(-1).to, a, `${a} gets test mail with no TEST marker and no list`); }
+await mail("matteobvilacqua@gmail.com", { audience: "supplier", quoteId: real.quote.id }); assert.equal(outbox().at(-1).to, "matteobvilacqua@gmail.com", "the owner's Gmail plays the supplier");
+process.env.TEST_ADDRESSES = "extra@gmail.example"; await mail("extra@gmail.example", { audience: "client" }); delete process.env.TEST_ADDRESSES;
 await mail("owner@mbap.example", { audience: "owner" }); await mail("rfq@mbapenergy.com", { audience: "owner" });
-await assert.rejects(mail("sales@supplier.example", { audience: "supplier", quoteId: real.quote.id }), /HELD: before launch/);
-await mail("sales@supplier.example", { audience: "supplier" }); // the owner's own procurement mail, tied to no quote
+await assert.rejects(mail("sales@supplier.example", { audience: "supplier", quoteId: real.quote.id }), /HELD: test mode/);
+await assert.rejects(mail("sales@supplier.example", { audience: "supplier" }), /HELD: test mode/, "not even the owner's own procurement mail");
 delete process.env.PRELAUNCH;
 await assert.rejects(mail("sales@supplier.example", { audience: "supplier", quoteId: test.quote.id }), /HELD: TEST quote/, "a TEST quote never reaches a real supplier");
 await mail("ops@realair.example", { audience: "client", quoteId: real.quote.id }); assert.equal(outbox().at(-1).to, "ops@realair.example", "after launch: it goes");

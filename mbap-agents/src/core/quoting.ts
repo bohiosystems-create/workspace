@@ -1,5 +1,5 @@
 import { chaseOwner } from "./ownerNotify.js";
-import { prelaunchTester } from "./prelaunch.js";
+import { prelaunch, prelaunchTester } from "./prelaunch.js";
 import { utcDay } from "./clock.js";
 import type { Extraction } from "./extract.js";
 import { lineTotalUsd } from "./money.js";
@@ -45,6 +45,7 @@ export const isJetA1 = (product?: string) => !product || !product.trim() || /^(j
 export type QStatus = "needs_info" | "pending_owner" | "sent" | "declined" | "expired";
 export interface Contact { name?: string; company?: string; email?: string; phone?: string }
 export interface Quote {
+  /** made in test mode: a test quote for good, even after launch */ test?: boolean;
   id: string; created: string; updated: string; status: QStatus; channel: "email" | "whatsapp" | "sms" | "panel" | "instinct"; contact: Contact;
   airport?: string; airportName?: string; product: string; litres?: number; upliftDate?: string; aircraft?: string; /** the aircraft registration (tail number) the client gave */ registration?: string; request: string; requestedPrice?: number;
   /** regulated ceiling in force at the airport when quoted */ ceilingUsdPerL?: number; ceilingAdvisoryUsdPerL?: number; tooLowForCeiling?: boolean; /** the client asked in kg or lb: weight shown on the quote only then, and only with the supplier density */ asked?: { mass: number; unit: "kg" | "lb"; kgPerL: number };
@@ -125,7 +126,7 @@ export function draftQuote(i: DraftInput, o: Origin, now = new Date()): { ok: tr
   if (!q && recent >= 10) return { ok: false, error: "too many requests from this sender today: a person will follow up" };
   if (!q && s.quotes.filter((x) => x.status === "pending_owner" || x.status === "needs_info").length >= 200) return { ok: false, error: "200 quotes are already open: the owner must clear some" };
   const isNew = !q, wasNeeds = q?.status === "needs_info", pr = takePromise(s, o);
-  q ??= { id: `Q-${String(++s.seq).padStart(4, "0")}`, created: now.toISOString(), updated: now.toISOString(), status: "needs_info", channel: o.channel, contact: { email: o.email?.toLowerCase(), phone: o.phone }, product: "Jet A-1", request: "", flags: [], missing: [], infoRequests: 0, mailbox: o.mailbox, threadSubject: clean(o.subject, 150), revisionOf: (o as any).revisionOf };
+  q ??= { id: `Q-${String(++s.seq).padStart(4, "0")}`, created: now.toISOString(), updated: now.toISOString(), status: "needs_info", channel: o.channel, contact: { email: o.email?.toLowerCase(), phone: o.phone }, product: "Jet A-1", request: "", flags: [], missing: [], infoRequests: 0, mailbox: o.mailbox, threadSubject: clean(o.subject, 150), revisionOf: (o as any).revisionOf, ...(prelaunch() ? { test: true } : {}) };
   if (q.status === "pending_owner" && !isNew) q.edited = q.edited ?? false;
   q.contact = { ...q.contact, name: clean(i.contactName, 80) ?? q.contact.name, company: clean(i.company, 100) ?? q.contact.company };
   const known = customerFor(q.contact); if (known) { q.contact.company ??= known.name; q.contact.name ??= known.contactName; }

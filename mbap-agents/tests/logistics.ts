@@ -111,6 +111,8 @@ await tool(T.confirmSaleTool, { quoteId: q3.id, aircraftType: "King Air", eta: "
     assert.equal(G2.supplierMailBlocked(tq2.id), "test quote", "no recipient: blocked");
     process.env.PRELAUNCH = "1"; assert.equal(G2.supplierMailBlocked(tq2.id, "mock@gmail.example"), null, "before launch too, for TEST quotes");
     const rq = (Q.draftQuote({ airport: "HKJK", litres: 5000, company: "Acme Air" }, { channel: "email" as const, email: "ops@acme.example", subject: "rfq" }, NOW) as any).quote;
-    assert.equal(G2.supplierMailBlocked(rq.id, "mock@gmail.example"), "prelaunch", "a real quote ignores the mock list");
+    assert.equal(G2.supplierMailBlocked(rq.id, "mock@gmail.example"), null, "test mode: the owner's own addresses may play the supplier for any quote");
+    assert.equal(G2.supplierMailBlocked(rq.id, "matteobvilacqua@gmail.com"), null, "the owner's Gmail needs no list"); assert.equal(G2.supplierMailBlocked(rq.id, "real@total.example"), "prelaunch", "never a real supplier in test mode");
+    assert.equal(Q.getQuote(rq.id)!.test, true, "a quote made in test mode is a test quote for good");
     delete process.env.PRELAUNCH; delete process.env.TEST_SUPPLIERS; }
 console.log("logistics ok"); process.exit(0);

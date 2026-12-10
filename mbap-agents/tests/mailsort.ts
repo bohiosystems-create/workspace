@@ -64,7 +64,8 @@ console.log("mailsort ok");
 
 // ---------------------------------------------------------------- before operations start: one fixed thank-you, nothing else
 {
-  process.env.PRELAUNCH = "1"; const { PRELAUNCH_TEXT } = await import("../src/core/inbound.js");
+  // TEST MODE: nobody outside gets anything back; the owner hears of it once a day per sender
+  process.env.PRELAUNCH = "1";
   const before = inboundSince().length; sent.length = 0; marked.length = 0;
   inbox = [
     mail("pl-1", "ops@charter.example", "Fuel at HKJK", "Please quote 10,000 litres Jet A-1 at HKJK on 20 January."),
@@ -74,34 +75,26 @@ console.log("mailsort ok");
     mail("pl-5", "mb@jeddahsicon.com", "lunch", "Can you call me?"),
   ];
   await pollInbox();
-  const toClient = sent.filter((m) => m.message.toRecipients[0].emailAddress.address === "ops@charter.example");
-  assert.equal(toClient.length, 1, "one note per sender per day, however many mails");
-  assert.equal(toClient[0].message.subject, "Re: Fuel at HKJK"); assert.equal(toClient[0].message.body.content, PRELAUNCH_TEXT);
-  assert.match(PRELAUNCH_TEXT, /Thank you very much for getting in touch with m\.b\.a\.p\..*January 2027.*any fuel request/s);
+  const all = (a: string) => sent.filter((m) => [...m.message.toRecipients, ...(m.message.ccRecipients ?? []), ...(m.message.bccRecipients ?? [])].some((r: any) => r.emailAddress.address.toLowerCase() === a));
+  assert.equal(all("ops@charter.example").length, 0, "test mode: nothing goes back to an outside sender");
   assert.ok(!sent.some((m) => /bounce|else\.example/.test(m.message.toRecipients[0].emailAddress.address)), "never to robots or auto-replies");
-  assert.ok(!(toClient[0].message.ccRecipients ?? []).length, "the owner is not copied on every note");
+  assert.equal(sent.filter((m) => /Test mode: email from ops@charter\.example/i.test(m.message.subject)).length, 1, "the owner is told once a day per sender, however many mails");
   assert.equal(inboundSince().length, before, "nothing reaches Instinct or the quote pipeline");
   assert.deepEqual(marked.sort(), ["pl-1", "pl-2", "pl-3", "pl-4", "pl-5"], "all marked read, so each is handled once");
-  assert.ok(sent.some((m) => m.message.toRecipients[0].emailAddress.address === "mb@jeddahsicon.com" && !/thank you very much for getting in touch/i.test(m.message.body.content)), "the owner's own mail still goes to the owner lane");
-  // the owner's own TEST request from an address he listed goes through; the same words from anyone else get the thank-you
-  process.env.PRELAUNCH_TESTERS = "me@gmail.example, other@x.example"; sent.length = 0; marked.length = 0; const b2 = inboundSince().length;
-  inbox = [mail("pl-6", "Me@Gmail.example", "TEST quote", "TEST\nCompany: TEST\nAirport: OMDB\n8,000 litres Jet A-1 on 20 December"),
-    mail("pl-7", "stranger@else2.example", "TEST quote", "TEST\nAirport: OMDB\n8,000 litres Jet A-1"),
-    mail("pl-8", "other@x.example", "quote", "Please quote 8,000 litres at OMDB")];
+  assert.ok(sent.some((m) => m.message.toRecipients[0].emailAddress.address === "mb@jeddahsicon.com" && m.message.subject === "Re: lunch"), "the owner's own mail still goes to the owner lane");
+  // the owner's Gmail needs no "TEST" and no list: any request from it goes through as a test request
+  sent.length = 0; marked.length = 0;
+  inbox = [mail("pl-6", "Matteo.Bevilacqua1704@gmail.com", "fuel", "8,000 litres Jet A-1 at OMDB on 20 December"),
+    mail("pl-7", "stranger@else2.example", "TEST quote", "TEST\nAirport: OMDB\n8,000 litres Jet A-1")];
   await pollInbox();
   const to = (a: string) => sent.filter((m) => m.message.toRecipients[0].emailAddress.address === a);
-  assert.ok(to("mb@jeddahsicon.com").some((m) => /me@gmail\.example/i.test(m.message.subject)) && !to("mb@jeddahsicon.com").some((m) => /stranger@else2|other@x/.test(m.message.subject)), "only the tester's TEST mail goes on (to the owner, while quoting is switched off)");
-  assert.ok(!to("me@gmail.example").some((m) => m.message.body.content === PRELAUNCH_TEXT), "no thank-you for the tester's TEST mail");
-  assert.equal(to("stranger@else2.example")[0]?.message.body.content, PRELAUNCH_TEXT, "a stranger writing TEST gets the thank-you only");
-  assert.equal(to("other@x.example")[0]?.message.body.content, PRELAUNCH_TEXT, "a tester's ordinary mail (no TEST) gets the thank-you");
-  { const Q = await import("../src/core/quoting.js"), tq = Q.draftQuote({ airport: "FAOR", litres: 8000, company: "TEST" }, { channel: "email", email: "me@gmail.example" }) as any, rq = Q.draftQuote({ airport: "FAOR", litres: 8000, company: "Real Air" }, { channel: "email", email: "third@x.example" }) as any;
-    process.env.PRELAUNCH_TESTERS += ", third@x.example"; sent.length = 0; const b3 = inboundSince().length;
-    inbox = [mail("pl-9", "me@gmail.example", `Re: Quotation ${tq.quote.id}: Jet A-1 at FAOR`, "Accepted. Registration N123TS, G650. Arriving FAOR 21 Dec 10:00 UTC. 8,000 litres."),
-      mail("pl-10", "third@x.example", `Re: Quotation ${rq.quote.id}: Jet A-1 at FAOR`, "Accepted. 8,000 litres.")];
+  assert.ok(to("mb@jeddahsicon.com").some((m) => /matteo\.bevilacqua1704@gmail\.com/i.test(m.message.subject)), "the owner's Gmail request goes on (to the owner, while quoting is switched off)");
+  assert.equal(all("stranger@else2.example").length, 0, "writing TEST does not get a stranger anything");
+  { const Q = await import("../src/core/quoting.js"), tq = Q.draftQuote({ airport: "FAOR", litres: 8000 }, { channel: "email", email: "matteo.bevilacqua1704@gmail.com" }) as any;
+    assert.equal(Q.getQuote(tq.quote.id)!.test, true, "a quote made in test mode is a test quote");
+    sent.length = 0; inbox = [mail("pl-9", "matteo.bevilacqua1704@gmail.com", `Re: Quotation ${tq.quote.id}: Jet A-1 at FAOR`, "Accepted. Registration N123TS, G650. Arriving FAOR 21 Dec 10:00 UTC. 8,000 litres.")];
     await pollInbox();
-    assert.ok(!to("me@gmail.example").some((m) => m.message.body.content === PRELAUNCH_TEXT), "the tester's reply on a TEST quote is not swallowed by the thank-you");
-    assert.ok(to("mb@jeddahsicon.com").some((m) => m.message.subject === `Client replied on ${tq.quote.id}`), "the reply on a TEST quote goes on (the quote was never sent, so it is not an acceptance: the owner reads it)");
-    assert.equal(to("third@x.example")[0]?.message.body.content, PRELAUNCH_TEXT, "a reply on a real quote still gets the thank-you before launch"); }
+    assert.ok(to("mb@jeddahsicon.com").some((m) => m.message.subject === `Client replied on ${tq.quote.id}`), "the reply goes on (the quote was never sent, so it is not an acceptance: the owner reads it)"); }
   delete process.env.PRELAUNCH_TESTERS;
   delete process.env.PRELAUNCH;
 }

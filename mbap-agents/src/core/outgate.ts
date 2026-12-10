@@ -1,5 +1,5 @@
 import { audit } from "./audit.js";
-import { prelaunch, prelaunchTester } from "./prelaunch.js";
+import { prelaunch, testModeAddress } from "./prelaunch.js";
 import { getSettings } from "./settings.js";
 import { pollTargets } from "./mailboxes.js";
 import { isTestQuote, supplierMailBlocked } from "./supplierGuard.js";
@@ -50,10 +50,11 @@ const quoteOf = (id?: string) => (id ? loadJson<{ quotes: { id: string; contact?
 export function gateProblem(g: Gate, to: string, ch: Channel): string | null {
   if (!channelReady(ch)) return `${ch === "whatsapp" ? "WhatsApp" : "SMS"} is not connected`;
   const audience: Audience = g.audience === "owner" && !isInternal(to, ch) ? "client" : g.audience; // "owner" mail to an outside address is client mail
+  if (prelaunch()) { // TEST MODE: nothing to anyone but us and the owner's own test addresses, whatever the message is
+    if (!isInternal(to, ch) && !(ch === "email" && testModeAddress(to))) return "test mode: only the owner's own addresses get anything";
+    return audience === "owner" && g.ownerDesk && !getSettings().agents["owner-desk"]?.enabled ? "the owner desk is switched off" : null; }
   if (audience === "owner") return g.ownerDesk && !getSettings().agents["owner-desk"]?.enabled ? "the owner desk is switched off" : null;
   if (audience === "supplier") return supplierMailBlocked(g.quoteId, to) ? `${isTestQuote(quoteOf(g.quoteId)) ? "TEST quote" : "before launch"}: nothing goes to suppliers or airport parties about this quote` : null;
-  if (prelaunch() && g.testRequest && ch === "email" && prelaunchTester(to)) return null; // the owner's own TEST request: his acknowledgment, to his own listed address only
-  if (prelaunch() && !g.prelaunchThanks && !isTestQuote(quoteOf(g.quoteId))) return "before launch: nothing goes to clients except the thank-you note and TEST quotes";
   return null;
 }
 /** Called by every sender. Throws GateBlocked (and records it) when the message must not go out. */
