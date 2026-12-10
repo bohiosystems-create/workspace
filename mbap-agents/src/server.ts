@@ -97,6 +97,10 @@ function sitePage(path: string): { headers: Record<string, string>; body: Buffer
   const file = join(SITE, rel); if (!file.startsWith(SITE + "/") || /\.md$/i.test(file) || !existsSync(file) || !statSync(file).isFile()) return null;
   const ext = file.slice(file.lastIndexOf(".")).toLowerCase(), type = MIME[ext]; if (!type) return null;
   let body: Buffer | string = readFileSync(file);
+  if (ext === ".html" && body.toString().includes("<!--AIRPORTS-->")) { // the airfields we serve, name first and the code in brackets: "Kinshasa (FZAA)"
+    const esc = (t: string) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+    const opts = getSettings().marketing.airports.map((a) => ({ icao: a.icao, label: `${a.city || getAirport(a.icao)?.name || a.icao} (${a.icao})` })).sort((a, b) => a.label.localeCompare(b.label));
+    body = body.toString().replace("<!--AIRPORTS-->", opts.map((o) => `<option value="${esc(o.label)}">${esc(o.label)}</option>`).join("")); }
   if (ext === ".html" && body.toString().includes("<!--TURNSTILE-->")) { const k = (process.env.TURNSTILE_SITEKEY ?? "").replace(/[^\w-]/g, ""); body = body.toString().replace("<!--TURNSTILE-->", k ? `<div class="cf-turnstile" data-sitekey="${k}"></div><script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>` : ""); }
   return { headers: { "content-type": type, "content-security-policy": SITE_CSP, "cache-control": ext === ".html" ? "no-cache" : "public, max-age=86400" }, body };
 }

@@ -22,9 +22,9 @@ h2,h3,.pxh{font-family:'MBAP Pixel','Helvetica Neue',Helvetica,Arial,sans-serif;
 svg[viewBox="0 0 7 7"] path{fill:currentColor}
 .fld{display:flex;flex-direction:column;gap:6px;min-width:0}
 .fld label{font-family:'MBAP Button',Verdana,Tahoma,sans-serif;font-weight:700;font-size:13px;letter-spacing:0;font-kerning:none;text-transform:uppercase;color:#13224A}
-.fld input,.fld textarea{font-family:Verdana,Tahoma,Geneva,sans-serif;font-size:14px;color:#13224A;background:#FFFDF6;border:2px solid;border-color:#5C574C #FFFDF6 #FFFDF6 #5C574C;box-shadow:inset 1px 1px 0 #0B0F1F;padding:9px 10px;border-radius:0;box-sizing:border-box;width:100%;min-height:40px}
+.fld input,.fld select,.fld textarea{font-family:Verdana,Tahoma,Geneva,sans-serif;font-size:14px;color:#13224A;background:#FFFDF6;border:2px solid;border-color:#5C574C #FFFDF6 #FFFDF6 #5C574C;box-shadow:inset 1px 1px 0 #0B0F1F;padding:9px 10px;border-radius:0;box-sizing:border-box;width:100%;min-height:40px}
 .fld textarea{resize:vertical;min-height:130px;line-height:1.4}
-.fld input:focus,.fld textarea:focus{outline:2px dotted #1B1BD0;outline-offset:2px}
+.fld input:focus,.fld select:focus,.fld textarea:focus{outline:2px dotted #1B1BD0;outline-offset:2px}
 .fld .pair{display:grid;grid-template-columns:1.4fr 1fr;gap:8px}
 button.b90{cursor:pointer;font-family:'MBAP Button',Verdana,Tahoma,Geneva,sans-serif}
 .flybar{position:relative;height:52px;margin-top:8px;overflow:hidden;pointer-events:none}
@@ -45,7 +45,7 @@ button.b90{cursor:pointer;font-family:'MBAP Button',Verdana,Tahoma,Geneva,sans-s
 .ferr{position:relative;margin-top:10px;align-self:flex-start;display:inline-flex;align-items:center;gap:8px;background:#FFFDF6;color:#13224A;border:2px solid #0B0F1F;box-shadow:2px 2px 0 #0B0F1F;padding:5px 10px 5px 6px;font-family:'MBAP Button',Verdana,Tahoma,Geneva,sans-serif;font-weight:700;font-size:12px;letter-spacing:0;font-kerning:none;text-transform:uppercase}
 .ferr::before{content:"";position:absolute;top:-10px;left:14px;width:12px;height:6px;background:#0B0F1F;clip-path:polygon(0 100%,0 66%,17% 66%,17% 33%,33% 33%,33% 0,67% 0,67% 33%,83% 33%,83% 66%,100% 66%,100% 100%)}
 .ferr-i{display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;box-sizing:border-box;background:#1B1BD0;color:#FFFFFF;font-size:12px;border:2px solid;border-color:#6F6FE8 #0B0F1F #0B0F1F #6F6FE8}
-.fld:has(.ferr) input,.fld:has(.ferr) textarea{outline:2px solid #1B1BD0;outline-offset:0}
+.fld:has(.ferr) input,.fld:has(.ferr) select,.fld:has(.ferr) textarea{outline:2px solid #1B1BD0;outline-offset:0}
 .ferr[hidden]{display:none}
 .flink{font-family:'MBAP Button',Verdana,Tahoma,Geneva,sans-serif;font-weight:700;font-size:12px;letter-spacing:0;font-kerning:none;line-height:1.3;text-transform:uppercase;color:#D9DFEE;text-decoration:none;border-bottom:1px dotted #D9DFEE;padding-bottom:1px}
 .flink:hover,.flink:focus-visible{color:#FFFFFF;border-bottom-color:#FFFFFF;outline:none}
