@@ -58,4 +58,19 @@ S.pricing.fixedFeeUsdPerL = 0.01; DP.computeDailyPrices(NOW);
 { const fq = (Q.draftQuote({ airport: "FAOR", litres: 5000, company: "Fee Air" }, { channel: "email" as const, email: "fee@air.example", subject: "fee" }, NOW) as any).quote; assert.equal(fq.priceUsdPerL, 0.81, "0.800 cost + 0.010 fee"); assert.ok(!fq.flags.some((f: string) => /fee lift|fee capped/.test(f))); }
 S.pricing.fixedFeeUsdPerL = null; DP.computeDailyPrices(NOW);
 { const pq = (Q.draftQuote({ airport: "FAOR", litres: 5000, company: "Plan Air" }, { channel: "email" as const, email: "plan@air.example", subject: "plan" }, NOW) as any).quote; assert.equal(pq.priceUsdPerL, 0.823, "back to the quarterly plan (0.0223)"); }
+// the pop-up: a request at an airport with two suppliers asks the owner at once (one notice per request, reused when the order opens)
+const C = await import("../src/core/supplierChoice.js");
+{ const n = C.openNotices().filter((x) => x.ref === q.id); assert.equal(n.length, 0, "answered when the owner chose on the order"); }
+const q2 = (Q.draftQuote({ airport: "FAOR", litres: 6000, company: "Pop Air" }, { channel: "email" as const, email: "pop@air.example", subject: "pop" }, NOW) as any).quote;
+{ const n = C.openNotices().filter((x) => x.ref === q2.id); assert.equal(n.length, 1); assert.equal(n[0].options.length, 2); assert.equal(n[0].airport, "FAOR"); }
+assert.equal(C.openNotices().filter((x) => x.ref === "HKJK").length, 0);
+assert.match(await C.chooseForRef(q2.id, A, "external", NOW), /REFUSED/);
+assert.match(await C.chooseForRef(q2.id, "Alpha Fuels", "internal", NOW), /Alpha Fuels will be the supplier/);
+assert.equal(C.openNotices().filter((x) => x.ref === q2.id).length, 0); assert.equal(C.choiceFor(q2.id)!.supplierId, A);
+await Q.approveQuote(q2.id, "internal", NOW);
+{ const r2 = await L.confirmSale({ quoteId: q2.id, ...full, registration: "ZS-POP", operatorName: "Pop Air", quantity: 6000 }, { channel: "email" as const, email: "pop@air.example" }, NOW) as any; assert.ok(r2.ok, JSON.stringify(r2));
+  assert.equal(L.getJob(r2.job.id)!.supplierId, A, "the owner's earlier choice goes into the order"); assert.equal(C.openNotices().filter((x) => x.ref === q2.id).length, 0, "no second pop-up"); }
+// "Later" puts it away
+const q3 = (Q.draftQuote({ airport: "FAOR", litres: 4000, company: "Later Air" }, { channel: "email" as const, email: "later@air.example", subject: "later" }, NOW) as any).quote;
+{ const n = C.openNotices().find((x) => x.ref === q3.id)!; assert.match(C.dismissNotice(n.id, "internal"), /put away/); assert.equal(C.openNotices().filter((x) => x.ref === q3.id).length, 0); }
 console.log("supplier volume ok"); process.exit(0);

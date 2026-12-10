@@ -1,5 +1,6 @@
-import { chaseOwner, tellOwner } from "./ownerNotify.js";
+import { chaseOwner } from "./ownerNotify.js";
 import { recommendSupplier } from "./supplierVolume.js";
+import { askSupplierChoice, choiceFor, recordChoice } from "./supplierChoice.js";
 import { parseUtc } from "./clock.js";
 import { utcDay } from "./clock.js";
 import { costInUse, listQuotes, quoteIsLive } from "./procurement.js";
@@ -189,7 +190,7 @@ const refuellersFor = (j: Job, ps: Party[]) => ps.filter((p) => p.role === "refu
 const waitsForSupplier = (j: Job) => !j.supplierId && (j.supplierRec?.candidates ?? 0) > 1;
 async function planMessages(j: Job, kind?: MKind, note?: string, now = new Date(), s = st()): Promise<number> {
   const ps = partiesFor(j.airport); let n = 0;
-  if (!kind && waitsForSupplier(j)) alert(s, j.id, `${j.id}: choose the fuel supplier (tellus, Prices, Supplier volumes). The fuel request waits for your choice. ${j.supplierRec?.text ?? ""}`, false, now);
+  if (!kind && waitsForSupplier(j)) alert(s, j.id, `${j.id}: choose the fuel supplier (the pop-up in tellus). The fuel request waits for your choice. ${j.supplierRec?.text ?? ""}`, false, now);
   const targets: [MKind, Party[]][] = kind ? [[kind, ps]] : [["fuel_request", waitsForSupplier(j) ? [] : refuellersFor(j, ps)], ["depot_release", ps.filter((p) => p.role === "depot")], ["handler_notice", ps.filter((p) => p.role === "handler" || p.role === "airport_ops")]];
   for (const [k, list] of targets) for (const p of list) { const b = buildMessage(j, p, k, note); n += (await addMessage(s, j, p, k, b, now)) ? 1 : 0; }
   if (!kind) { j.planned = true; if (!ps.some((p) => p.role === "refueller")) alert(s, j.id, `No refuelling partner is on file for ${j.airport}: add one in the Logistics tab. ${j.id} cannot be arranged until then.`, true, now); }
@@ -209,9 +210,9 @@ function recommendAtStart(s: Store, j: Job, q: Quote, now: Date) {
     const r = recommendSupplier(j.airport, j.quotedLitres, { sellUsdPerL: q.priceUsdPerL }, now), pick = r.candidates.find((c) => c.recommended);
     j.supplierRec = { supplierId: r.recommended, name: pick?.name, cheapestId: r.cheapest, candidates: r.candidates.length, text: r.text, at: now.toISOString() };
     if (r.candidates.length === 1 && pick) { j.supplierId = pick.supplierId; j.supplierName = pick.name; j.supplierCostUsdPerL = pick.costUsdPerL; j.supplierChoice = { by: "only_one", at: now.toISOString(), followedRec: true }; j.events.push({ ts: now.toISOString(), text: `supplier: ${pick.name} (the only one with a live price here)` }); return; }
-    if (r.candidates.length > 1) { j.events.push({ ts: now.toISOString(), text: `supplier to choose: ${r.text}` });
-      const lines = r.candidates.map((c) => `- ${c.name}: ${c.costUsdPerL} USD/L${c.premiumUsdPerL ? ` (+${c.premiumUsdPerL.toFixed(4)}, ${c.extraUsd.toLocaleString("en-US")} USD on this order)` : " (cheapest)"}${c.recommended ? " **recommended**" : ""}; ${c.reasons.join("; ")}`).join("\n");
-      void tellOwner(`Choose the supplier for ${j.id} at ${j.airport}${isTestQuote(q) ? " (TEST)" : ""}`, `${j.id}: ${j.quotedLitres.toLocaleString("en-US")} L at ${j.airportName} (${j.airport}).\n\n${r.text}\n\n${lines}\n\nYou decide: tick it in tellus (Prices, Supplier volumes and recommendations), or tell the desk "use <supplier> for ${j.id}". The fuel request waits for your choice.`, j.id).catch(() => undefined); }
+    const chosen = choiceFor(q.id), c = chosen && r.candidates.find((x) => x.supplierId === chosen.supplierId);
+    if (chosen) { j.supplierId = chosen.supplierId; j.supplierName = chosen.name; j.supplierCostUsdPerL = c?.costUsdPerL; j.supplierChoice = { by: "owner", at: chosen.at, followedRec: r.recommended === chosen.supplierId }; j.events.push({ ts: now.toISOString(), text: `supplier: ${chosen.name}, as you chose when the request came in` }); return; }
+    if (r.candidates.length > 1) { j.events.push({ ts: now.toISOString(), text: `supplier to choose: ${r.text}` }); askSupplierChoice(q.id, j.airport, j.quotedLitres, q.priceUsdPerL, isTestQuote(q), now); } // the pop-up asks again; the fuel request waits
   } catch (e) { audit({ type: "supplier_rec_failed", jobId: j.id, error: String(e).slice(0, 120) }); }
 }
 /** The owner's final choice of fuel supplier for an order. If the fuel request already went to another supplier, it must be cancelled first. */
@@ -227,7 +228,7 @@ export async function chooseSupplier(jobId: string, supplierId: string, actor: S
   s.messages = s.messages.filter((m) => !(m.jobId === j.id && m.kind === "fuel_request" && m.status === "pending" && m.partyId?.startsWith("SUP:") && m.partyId !== `SUP:${sup.id}`)); // a waiting request to another supplier is dropped
   j.supplierId = sup.id; j.supplierName = sup.name; j.supplierCostUsdPerL = c?.costUsdPerL; j.supplierChoice = { by: "owner", at: now.toISOString(), followedRec: r.recommended === sup.id }; j.updated = now.toISOString();
   j.events.push({ ts: now.toISOString(), text: `supplier chosen by the owner: ${sup.name}${c ? ` at ${c.costUsdPerL} USD/L` : " (no live price on file)"}${r.recommended && r.recommended !== sup.id ? ` (tellus recommended ${r.candidates.find((x) => x.recommended)?.name})` : ""}` });
-  audit({ type: "supplier_chosen", jobId: j.id, supplierId: sup.id, followedRec: j.supplierChoice.followedRec }); save(s);
+  audit({ type: "supplier_chosen", jobId: j.id, supplierId: sup.id, followedRec: j.supplierChoice.followedRec }); save(s); recordChoice(j.quoteId, sup.id, [j.id], now);
   let queued = 0; if (j.planned && !s.messages.some((m) => m.jobId === j.id && m.kind === "fuel_request")) { for (const p of refuellersFor(j, partiesFor(j.airport))) queued += (await addMessage(s, j, p, "fuel_request", buildMessage(j, p, "fuel_request"), now)) ? 1 : 0; save(s); }
   return `${j.id}: ${sup.name} is the supplier${c ? ` (${c.costUsdPerL} USD/L)` : ""}.${queued ? ` Fuel request ${cfg().autoSend ? "sent or queued" : "queued for your approval"} (it still waits for the payment).` : ""}${c ? "" : " Note: no live price from them at this airport is on file."}`;
 }

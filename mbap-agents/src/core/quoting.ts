@@ -22,6 +22,7 @@ import { callOwner } from "./twilio.js";
 import { awayVerdict, countAway } from "./away.js";
 import { quotePdf, type PdfInput } from "./quotePdf.js";
 import { isTestQuote } from "./supplierGuard.js";
+import { onQuoteDrafted } from "./supplierChoice.js";
 import { sendSms } from "./twilio.js";
 import { ceilingFor } from "../data/ceilings.js";
 import { densityAt, litresFromMass, LB_PER_KG } from "../data/density.js";
@@ -177,6 +178,7 @@ export function draftQuote(i: DraftInput, o: Origin, now = new Date()): { ok: tr
     q.prepared = q.priceUsdPerL !== undefined ? { by: "CFO price sheet", sheetDate: currentSheet()?.date ?? "", at: now.toISOString() } : undefined; q.review = undefined; q.chases = undefined; q.checks = verifyQuote(q, now);
   } else { q.checks = undefined; q.review = undefined; }
   if (isNew) s.quotes.push(q); save(s); audit({ type: "quote_drafted", id: q.id, status: q.status, airport: q.airport, litres: q.litres, flags: q.flags.length });
+  onQuoteDrafted(q, now); // several suppliers at this airport: the owner is asked which one, right away
   return { ok: true, quote: q };
 }
 function sameContact(c: Contact, o: { email?: string; phone?: string }) { return !!((o.email && c.email?.toLowerCase() === o.email.toLowerCase()) || (o.phone && c.phone && digits(c.phone) === digits(o.phone))); }
