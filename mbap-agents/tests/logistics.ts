@@ -104,4 +104,13 @@ await tool(T.confirmSaleTool, { quoteId: q3.id, aircraftType: "King Air", eta: "
   const d = await L.dispatchJob(ts.job.id, "internal", NOW); assert.ok(d.split("\n").every((l) => /NOT sent/.test(l)), d);
   const sent = outbox().slice(b0).filter((m) => m.kind === "logistics" || m.kind === "procurement"); assert.deepEqual(sent, [], "no supplier or airport party got anything");
   assert.equal(G.supplierMailBlocked(q1.id), null, "a real quote after launch is not blocked"); process.env.PRELAUNCH = "1"; assert.equal(G.supplierMailBlocked(q1.id), "prelaunch", "before launch nothing goes to suppliers"); delete process.env.PRELAUNCH; }
+  { const G2 = await import("../src/core/supplierGuard.js"); const tq2 = (Q.draftQuote({ airport: "HKJK", litres: 5000, company: "TEST" }, { channel: "email" as const, email: "me@gmail.example", subject: "test" }, NOW) as any).quote;
+    process.env.TEST_SUPPLIERS = "mock@gmail.example";
+    assert.equal(G2.supplierMailBlocked(tq2.id, "Mock@Gmail.example"), null, "a TEST quote may mail the owner's own mock supplier");
+    assert.equal(G2.supplierMailBlocked(tq2.id, "real@total.example"), "test quote", "a TEST quote still never mails a real supplier");
+    assert.equal(G2.supplierMailBlocked(tq2.id), "test quote", "no recipient: blocked");
+    process.env.PRELAUNCH = "1"; assert.equal(G2.supplierMailBlocked(tq2.id, "mock@gmail.example"), null, "before launch too, for TEST quotes");
+    const rq = (Q.draftQuote({ airport: "HKJK", litres: 5000, company: "Acme Air" }, { channel: "email" as const, email: "ops@acme.example", subject: "rfq" }, NOW) as any).quote;
+    assert.equal(G2.supplierMailBlocked(rq.id, "mock@gmail.example"), "prelaunch", "a real quote ignores the mock list");
+    delete process.env.PRELAUNCH; delete process.env.TEST_SUPPLIERS; }
 console.log("logistics ok"); process.exit(0);

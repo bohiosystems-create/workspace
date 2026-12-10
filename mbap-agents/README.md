@@ -41,6 +41,8 @@ Each morning, once today's prices are confirmed (and at or after the time you se
 
 With `PRELAUNCH=1`, anyone who writes to the quote mailbox (rfq@) gets one fixed note: thank you for getting in touch with m.b.a.p., we start operations in January 2027, from then on send any fuel request. Nothing else happens: no quote, nothing to Instinct. The mail stays in rfq@ (marked read) for you to read. One note per sender per 24 hours, never to robots or auto-replies. The website form works the same way, but every form enquiry with an email address gets the note (up to 3 per address per day, so the form cannot be used to flood someone's inbox), and the record copy still lands in rfq@. To test before launch, list the addresses you test from in `PRELAUNCH_TESTERS` (comma-separated): an email from one of them whose text STARTS with `TEST` skips the note and goes on as a TEST quote (to Instinct, which drafts it). The same words from anyone else still get only the note. Your own mail still goes to the owner lane. Remove the line and restart to go live.
 
+To play the supplier or refueller yourself, list your own mock addresses in `TEST_SUPPLIERS` (comma-separated). Mail about a TEST quote may go to exactly those addresses, so you see what a supplier or refueller would get. Nothing else changes: real supplier addresses still get nothing for a TEST quote, a real quote ignores the list, and a fuel request still waits until the quote is logged as paid.
+
 ## Instinct as the sales agent
 
 Plain HTTPS REST with JSON, one API key (`INSTINCT_API_KEY`, 24+ characters, `Authorization: Bearer`), polling not webhooks. Off (404) until the key is set. The panel token never opens it and the key never opens the panel.

@@ -51,7 +51,7 @@ export function gateProblem(g: Gate, to: string, ch: Channel): string | null {
   if (!channelReady(ch)) return `${ch === "whatsapp" ? "WhatsApp" : "SMS"} is not connected`;
   const audience: Audience = g.audience === "owner" && !isInternal(to, ch) ? "client" : g.audience; // "owner" mail to an outside address is client mail
   if (audience === "owner") return g.ownerDesk && !getSettings().agents["owner-desk"]?.enabled ? "the owner desk is switched off" : null;
-  if (audience === "supplier") return supplierMailBlocked(g.quoteId) ? `${isTestQuote(quoteOf(g.quoteId)) ? "TEST quote" : "before launch"}: nothing goes to suppliers or airport parties about this quote` : null;
+  if (audience === "supplier") return supplierMailBlocked(g.quoteId, to) ? `${isTestQuote(quoteOf(g.quoteId)) ? "TEST quote" : "before launch"}: nothing goes to suppliers or airport parties about this quote` : null;
   if (prelaunch() && g.testRequest && ch === "email" && prelaunchTester(to)) return null; // the owner's own TEST request: his acknowledgment, to his own listed address only
   if (prelaunch() && !g.prelaunchThanks && !isTestQuote(quoteOf(g.quoteId))) return "before launch: nothing goes to clients except the thank-you note and TEST quotes";
   return null;
