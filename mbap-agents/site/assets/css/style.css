@@ -45,7 +45,7 @@ button.b90{cursor:pointer;font-family:'MBAP Button',Verdana,Tahoma,Geneva,sans-s
 .ferr{position:relative;margin-top:10px;align-self:flex-start;display:inline-flex;align-items:center;gap:8px;background:#FFFDF6;color:#13224A;border:2px solid #0B0F1F;box-shadow:2px 2px 0 #0B0F1F;padding:5px 10px 5px 6px;font-family:'MBAP Button',Verdana,Tahoma,Geneva,sans-serif;font-weight:700;font-size:12px;letter-spacing:0;font-kerning:none;text-transform:uppercase}
 .ferr::before{content:"";position:absolute;top:-10px;left:14px;width:12px;height:6px;background:#0B0F1F;clip-path:polygon(0 100%,0 66%,17% 66%,17% 33%,33% 33%,33% 0,67% 0,67% 33%,83% 33%,83% 66%,100% 66%,100% 100%)}
 .ferr-i{display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;box-sizing:border-box;background:#1B1BD0;color:#FFFFFF;font-size:12px;border:2px solid;border-color:#6F6FE8 #0B0F1F #0B0F1F #6F6FE8}
-.fld:has(.ferr) input,.fld:has(.ferr) select,.fld:has(.ferr) textarea{outline:2px solid #1B1BD0;outline-offset:0}
+.fld:has(.ferr) input,.fld:has(.ferr) .dd-btn,.fld:has(.ferr) textarea{outline:2px solid #1B1BD0;outline-offset:0}
 .ferr[hidden]{display:none}
 .flink{font-family:'MBAP Button',Verdana,Tahoma,Geneva,sans-serif;font-weight:700;font-size:12px;letter-spacing:0;font-kerning:none;line-height:1.3;text-transform:uppercase;color:#D9DFEE;text-decoration:none;border-bottom:1px dotted #D9DFEE;padding-bottom:1px}
 .flink:hover,.flink:focus-visible{color:#FFFFFF;border-bottom-color:#FFFFFF;outline:none}
