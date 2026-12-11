@@ -16,6 +16,9 @@ import * as L from "./logistics.js";
 export const isQuoteText = (text: string) => QUOTE_INTENT.test(text);
 const OPT_OUT = /^\s*(stop|unsubscribe|cancel|opt[\s-]?out|remove me)\b/i;
 export async function handleQuoteText(m: { channel: "sms" | "whatsapp"; from: string; id: string; text: string; echo?: string }, run: typeof runAgent = runAgent, now = new Date()): Promise<"handled" | "skipped"> {
+  return withCostRef(contactRef({ phone: m.from }), () => handleQuoteTextInner(m, run, now));
+}
+async function handleQuoteTextInner(m: { channel: "sms" | "whatsapp"; from: string; id: string; text: string; echo?: string }, run: typeof runAgent, now: Date): Promise<"handled" | "skipped"> {
   touchClient({ phone: m.from }, now); const num = m.from.replace(/\D/g, ""), key = (m.channel === "sms" ? "sms:" : "wa:") + num;
   if (!cfg().enabled || markProcessed(`q:${m.channel}:${m.id}`)) return "skipped";
   if (OPT_OUT.test(m.text)) { suppress(key, `stop by ${m.channel}`); return "handled"; } if (isSuppressed(key)) return "skipped";

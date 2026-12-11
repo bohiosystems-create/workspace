@@ -63,7 +63,7 @@ export function writerProblem(text: string, s: WriteSpec): string | null {
   return null;
 }
 
-export function writerAgent(): AgentDef { const b = agents.find((a) => a.id === "owner-desk")!; return { ...b, model: process.env.MODEL_QUOTES ?? FAST_MODEL(), effort: "low", customerFacing: false, webSearch: false, tools: [] }; }
+export function writerAgent(): AgentDef { const b = agents.find((a) => a.id === "owner-desk")!; return { ...b, name: "Client email writer", model: process.env.MODEL_QUOTES ?? FAST_MODEL(), effort: "low", customerFacing: false, webSearch: false, tools: [] }; }
 
 /** The email text, AI-written and code-checked, with the questions and the signature. Never throws. */
 export async function writeClient(s: WriteSpec): Promise<{ text: string; by: "ai" | "template"; why?: string }> {

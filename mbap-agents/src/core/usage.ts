@@ -8,6 +8,8 @@ export interface Usage { ts: string; type: UsageType; agent?: string; model?: st
 const FILE = () => `${DATA_DIR()}/usage.jsonl`;
 /** Every cost recorded inside fn is tagged with ref (the quote, or the contact before the quote exists), so tellus can show the cost of each request. */
 const costRef = new AsyncLocalStorage<string>();
+/** The request the code is working for right now (undefined outside any). */
+export const currentCostRef = () => costRef.getStore();
 export const withCostRef = <T>(ref: string | undefined, fn: () => T): T => (ref ? costRef.run(ref, fn) : fn());
 export const contactRef = (c: { email?: string; phone?: string }) => (c.email ? `contact:${c.email.trim().toLowerCase()}` : c.phone ? `contact:${c.phone.replace(/\D/g, "")}` : undefined);
 export function recordUsage(e: Omit<Usage, "ts"> & { ts?: string }) {

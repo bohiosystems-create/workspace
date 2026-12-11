@@ -1,4 +1,4 @@
-import { withCostRef } from "./usage.js";
+import { withCostRef, currentCostRef, contactRef } from "./usage.js";
 import { audit } from "./audit.js";
 import { sendMail, clientWordsBlock, clientWordsFirst } from "./mail.js";
 import { parseUtc } from "./clock.js";
@@ -149,7 +149,11 @@ const re = (q: Q.Quote, via: Via) => `Re: ${(via.subject || q.threadSubject || "
  * value it gives against the message (extract.ts). Its own questions about anything unclear are kept: while one is open the quote stays needs_info.
  * Code's own pattern readers are used only when no AI reader answered. Nothing is sent to anyone here: see respondToClient and Q.notifyAfter.
  */
+/** Reading a request is counted on it: on the quote it adds to, or on the client (the dashboard moves that onto the quote it opens). */
 export async function quoteFromWords(text: string, w: Who, via: Via, now = new Date(), into?: Q.Quote): Promise<Q.Quote | undefined> {
+  return withCostRef(into ? into.revisionOf ?? into.id : currentCostRef() ?? contactRef(w), () => quoteFromWordsInner(text, w, via, now, into));
+}
+async function quoteFromWordsInner(text: string, w: Who, via: Via, now: Date, into?: Q.Quote): Promise<Q.Quote | undefined> {
   if (looksInternal(text)) { audit({ type: "inbound_internal_withheld", channel: via.channel }); await toOwner("Withheld: internal text arrived as a client message", `${w.email ?? w.phone} sent a message containing our internal wording (margin, floor or an approval code). No quotation was opened and nothing was answered.`, "intake"); return undefined; }
   const read = stripTestMarker(text), same = (p: Q.Quote) => (w.email && p.contact.email === w.email.toLowerCase()) || (w.phone && p.contact.phone === w.phone);
   const pastOrders = Q.listQuotes(undefined, now).filter((p) => p.sent && same(p)).map((p) => ({ id: p.id, created: p.created, airport: p.airport, litres: p.litres }));
@@ -172,6 +176,9 @@ export async function quoteFromWords(text: string, w: Who, via: Via, now = new D
  * with any open question listed by code in the same email. Then the owner is told as before (Q.notifyAfter), and the same questions are never asked twice.
  */
 export async function respondToClient(q0: Q.Quote, clientWords: string, kind: "request" | "answer", now = new Date()): Promise<void> {
+  return withCostRef(q0.revisionOf ?? q0.id, () => respondToClientInner(q0, clientWords, kind, now));
+}
+async function respondToClientInner(q0: Q.Quote, clientWords: string, kind: "request" | "answer", now: Date): Promise<void> {
   const q = Q.getQuote(q0.id) ?? q0, list = q.status === "needs_info" ? Q.askList(q) : [], key = q.contact.email ?? q.contact.phone ?? "";
   if (!(list.length && q.askedFor === JSON.stringify(list)) && Q.mayWrite(key, now)) {
     const facts = Q.quoteFacts(q), w = await writeClient(kind === "request"

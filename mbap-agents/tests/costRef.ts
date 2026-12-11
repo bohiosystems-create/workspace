@@ -1,0 +1,25 @@
+// Every AI call made for a client's request is counted on that request (tellus, Analytics, Cost per request): reading it, the reply, the review.
+import assert from "node:assert/strict";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+process.env.MBAP_DATA_DIR = mkdtempSync(join(tmpdir(), "mbap-costref-"));
+Object.assign(process.env, { OPENROUTER_API_KEY: "or-key", OR_RETRY_MS: "1", REPORT_TO: "owner@mbap.example", QUOTE_MAILBOX: "rfq@mbapenergy.com" });
+for (const k of ["MS_TENANT_ID", "MS_CLIENT_ID", "MS_CLIENT_SECRET", "MAIL_SENDER", "PRELAUNCH", "LLM_PROVIDER", "ANTHROPIC_API_KEY"]) delete process.env[k];
+let n = 0; const realFetch = globalThis.fetch;
+globalThis.fetch = (async (url: any, init: any) => { if (!String(url).includes("openrouter.ai")) return realFetch(url, init); n++;
+  return new Response(JSON.stringify({ model: "test/model", choices: [{ finish_reason: "stop", message: { role: "assistant", content: "Thank you, we received your request." } }], usage: { prompt_tokens: 1000, completion_tokens: 50, cost: 0.01 } })); }) as any;
+const { handleQuoteMail } = await import("../src/core/quoteJobs.js");
+const { readUsage } = await import("../src/core/usage.js");
+const { requestCosts } = await import("../src/core/aiCosts.js");
+const { listQuotes } = await import("../src/core/quoting.js");
+const r = await handleQuoteMail({ id: "m1", subject: "Fuel request", from: "Ops@Client.example", body: "Please quote 8,000 litres Jet A-1 at Nairobi HKJK on 2026-12-20 for 5Y-ABC G650." }, "rfq@mbapenergy.com", undefined, new Date());
+assert.equal(r, "handled");
+const llm = readUsage().filter((u) => u.type === "llm"); assert.ok(n > 0 && llm.length === n, `every AI call is logged (${llm.length} of ${n})`);
+assert.deepEqual(llm.filter((u) => !u.ref).map((u) => u.agent), [], "no AI call of the request is left without its request");
+const q = listQuotes()[0]; assert.ok(q, "a quotation was opened");
+const row = requestCosts({}).requests.find((x) => x.quoteId === q.id)!;
+assert.equal(row.aiCalls, n, "all of them are on the request"); assert.equal(row.quoteUsd, +(n * 0.01).toFixed(4));
+assert.ok(llm.some((u) => u.agent === "Request reader") && !llm.some((u) => u.agent === "owner-desk"), "each internal step is counted under its own name");
+console.log(`cost ref ok (${n} AI calls, named: ${[...new Set(llm.map((u) => u.agent))].join(", ")})`);
+globalThis.fetch = realFetch;
