@@ -61,13 +61,7 @@ export function dailyReport(day: string): string | null {
     `Messages m.b.a.p. gave Instinct to send to clients (${out.length}). Compare them with what clients actually received:`, ...(out.length ? out.map((m) => `- ${m.id} ${m.ts.slice(11, 16)} UTC to ${m.to.email ?? m.to.phone ?? "?"}: ${m.subject}`) : ["- none"]),
   ].join("\n");
 }
-/** After 08:00 Dubai, once a day: yesterday's report. Nothing is sent for a day with no activity at all. */
-export async function instinctReportIfDue(now = new Date()): Promise<boolean> {
-  if (new Date(now.getTime() + 4 * 3_600_000).getUTCHours() < 8) return false;
-  const y = dubaiDay(new Date(now.getTime() - 864e5)), s = load(); if (s.sentFor && s.sentFor >= y) return false;
-  s.sentFor = y; saveJson("instinct-activity", s); const t = dailyReport(y); if (!t) return false;
-  await tellOwner(`Instinct daily report ${y}`, t, `instinct-daily:${y}`); audit({ type: "instinct_daily_report", day: y }); return true;
-}
+/* The daily "Instinct daily report" email was removed at the owner's request (11 Dec 2026). The figures are still collected (dailyReport). */
 
 // ---- (c) acceptances wait for the owner ------------------------------------------------------------------------
 interface Pending { quoteId: string; details: Omit<L.SaleInput, "quoteId">; at: string; code: string }
