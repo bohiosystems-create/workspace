@@ -172,8 +172,14 @@ export async function undoAutoPrice(id: string, actor: Session["actor"]["kind"],
   save(s); audit({ type: "supplier_price_undone", id: q.id }); await refreshSheet(now);
   const sup = s.suppliers.find((x) => x.id === q.supplierId); return `${q.id} undone: ${sup?.name ?? q.supplierId} ${q.airport ?? ""} ${q.usdPerLitre} USD/L is no longer used${(d.replaced ?? []).length ? "; the earlier price is back" : ""}.`;
 }
+/** The price this supplier had before quote `id` for the same item and airport (the last one used, live or not). Null: its first price there. */
+export function ownPreviousPrice(id: string): number | null {
+  const s = st(), q = s.quotes.find((x) => x.id === id); if (!q) return null;
+  const prev = s.quotes.filter((x) => x.id !== id && x.supplierId === q.supplierId && sameScope(x, q) && (x.status === "open" || x.status === "superseded" || x.status === "awarded")).sort((a, b) => (a.receivedAt ?? a.receivedDate).localeCompare(b.receivedAt ?? b.receivedDate)).pop();
+  return prev ? prev.usdPerLitre : null;
+}
 /** The latest price in use per supplier, airport and item (for the Documents section). */
-export function latestPrices() { const s = st(); return s.quotes.filter((q) => q.status === "open").map((q) => ({ id: q.id, supplier: s.suppliers.find((x) => x.id === q.supplierId)?.name ?? q.supplierId, airport: q.airport ?? null, item: q.item, usdPerLitre: q.usdPerLitre, receivedDate: q.receivedDate, validUntil: q.validUntil ?? null, source: q.source, auto: !!(q.decided as any)?.auto })).sort((a, b) => (a.airport ?? "").localeCompare(b.airport ?? "") || a.supplier.localeCompare(b.supplier)); }
+export function latestPrices(now = new Date()) { const s = st(), ok = new Set(s.suppliers.filter((x) => x.status === "incumbent" || x.status === "approved").map((x) => x.id)); return s.quotes.filter((q) => ok.has(q.supplierId) && quoteIsLive(q, now)).map((q) => ({ id: q.id, supplier: s.suppliers.find((x) => x.id === q.supplierId)?.name ?? q.supplierId, airport: q.airport ?? null, item: q.item, usdPerLitre: q.usdPerLitre, receivedDate: q.receivedDate, validUntil: q.validUntil ?? null, source: q.source, auto: !!(q.decided as any)?.auto, inUse: !!q.airport && costInUse(q.item, q.airport, now)?.quoteId === q.id })).sort((a, b) => (a.airport ?? "").localeCompare(b.airport ?? "") || a.item.localeCompare(b.item) || a.usdPerLitre - b.usdPerLitre); }
 /** Supplier prices waiting for the owner, newest first, with the current price they would replace. */
 export function pendingPrices() { const s = st(); return s.quotes.filter((q) => q.status === "pending_approval").map((q) => { const cur = currentPrice(q.item, q.airport); return { ...q, usedNowBasis: cur?.source ?? null, supplier: s.suppliers.find((x) => x.id === q.supplierId)?.name ?? q.supplierId, current: cur?.usdPerLitre ?? null, pct: cur ? +(((q.usdPerLitre - cur.usdPerLitre) / cur.usdPerLitre) * 100).toFixed(2) : null }; }).reverse(); }
 /** The owner approves or declines one supplier price. Approved: it replaces that supplier's earlier price for the same item and airport and enters the price sheet. */

@@ -39,13 +39,29 @@ const r3 = await SI.handleSupplierMail(SI.supplierByEmail("desk@rand.example")!,
 assert.doesNotMatch(r3, /now in use/); assert.ok(P.pendingPrices().some((q) => q.usdPerLitre === 0.75 && q.airport === "FAOR"));
 // automatic prices can be switched off
 const { getSettings } = await import("../src/core/settings.js"); getSettings().procurement.autoApplyPrices = false;
-assert.match(SI.autoBlock({ vsCurrent: { pct: 1 } }, undefined, T1)!, /off/); getSettings().procurement.autoApplyPrices = true;
-assert.equal(SI.autoBlock({ vsCurrent: { pct: 1 } }, "2026-12-01", T1), "it has already expired");
+assert.match(SI.autoBlock({ id: live.id, usdPerLitre: 0.82 }, undefined, T1)!, /off/); getSettings().procurement.autoApplyPrices = true;
+assert.equal(SI.autoBlock({ id: live.id, usdPerLitre: 0.82 }, "2026-12-01", T1), "it has already expired");
+// bug fix: a first price is compared with nothing, never with the company pricing model (1.09 for fuel with no supplier price)
+const C0 = P.saveSupplier({ name: "Cape Fuel", category: "fuel_supply", country: "South Africa", airports: ["FACT"], email: "cape@cape.example" }, "internal", T0) as any; P.setSupplierStatus(C0.id, "approved", "internal");
+const nearModel = (P.currentPrice("fuel", "FACT", T1)!.usdPerLitre * 1.02).toFixed(4);
+assert.match(await SI.handleSupplierMail(SI.supplierByEmail("cape@cape.example")!, "p", `FACT ${nearModel} USD/L`, reader({ prices: [{ airport: "FACT", value: nearModel, unit: "USD/L" }] }), T1), /first price here/);
+// bug fix: compared with the supplier's OWN last price, not with another supplier's
+const K2 = P.saveSupplier({ name: "Kenya Two", category: "fuel_supply", country: "Kenya", airports: ["HKJK"], email: "two@k2.example" }, "internal", T0) as any; P.setSupplierStatus(K2.id, "approved", "internal");
+await P.recordQuote({ supplierId: K2.id, item: "fuel", airport: "HKJK", value: 0.68, unit: "USD/L", receivedDate: "2026-12-14", source: "email" }, "internal", T0);
+assert.match(await SI.handleSupplierMail(SI.supplierByEmail("two@k2.example")!, "p", "HKJK 0.81 USD/L", reader({ prices: [{ airport: "HKJK", value: "0.81", unit: "USD/L" }] }), T1), /19\.12% from this supplier's last price/, "close to the market price but a 19% jump for this supplier: waits");
+// bug fix: a figure must be written as a whole number
+assert.ok(SI.numberIn("Jet A-1 1.1118 USD/L", "1.1118")); assert.ok(!SI.numberIn("Jet A-1 1.1118 USD/L", "1.11")); assert.ok(!SI.numberIn("21.11 USD", "1.11")); assert.ok(SI.numberIn("price 1,250.50 per MT.", "1,250.50")); assert.ok(!SI.numberIn("x", ""));
+assert.match(await SI.handleSupplierMail(sup(), "p", "HKJK 0.8123 USD/L", reader({ prices: [{ airport: "HKJK", value: "0.81", unit: "USD/L" }] }), T1), /not in the mail/);
+// Latest prices: live prices from cleared suppliers only, and the one quotes use is marked
+const lp = P.latestPrices(T1); assert.ok(lp.every((p) => p.supplier !== "Prospect"));
+assert.deepEqual(lp.filter((p) => p.airport === "HKJK" && p.inUse).map((p) => p.usdPerLitre), [0.68], "the lowest live price at HKJK is the one used");
+assert.equal(P.latestPrices(new Date("2027-02-01T00:00:00Z")).length, 0, "expired prices are not listed");
 
 // ---------------------------------------------------------------- forwarded mail
 assert.equal(SI.forwardedFrom("Fw: Prices today", "see below\n\nFrom: Kili Desk <prices@kilifuels.example>\nSent: Monday\nSubject: Prices"), "prices@kilifuels.example");
 assert.equal(SI.forwardedFrom("FWD: x", "---------- Forwarded message ---------\nFrom: desk@rand.example\nDate: today"), "desk@rand.example");
 assert.equal(SI.forwardedFrom("Prices today", "Hello, From: someone@else.example"), null, "not a forward");
+assert.equal(SI.forwardedFrom("RE: Supplier prices: Kili", "approve Q-0001\n\n-----Original Message-----\nFrom: m.b.a.p. <rfq@mbapenergy.com>\nSubject: x\nHKJK 0.80 USD/L"), null, "bug fix: the owner's reply is not a forward");
 
 // ---------------------------------------------------------------- contracts
 const text = `INTO-PLANE SUPPLY AGREEMENT
@@ -73,13 +89,28 @@ assert.ok(sv && sv.status === "approved" && sv.airports.join() === "HKJK", "new 
 assert.ok(read!.skipped!.some((x) => /FAOR/.test(x)), "an airport not in the text is not used");
 assert.ok(read!.skipped!.some((x) => /0\.61/.test(x)), "a price not in the text is not used");
 assert.ok(read!.skipped!.some((x) => /attacker@evil/.test(x)), "an email not in the text is not used");
-assert.ok(read!.applied!.some((x) => /0\.785 USD\/L.*now in use/.test(x)), "contract price 1.9% under the price in use goes live");
-assert.equal(P.currentPrice("fuel", "HKJK", T1)?.usdPerLitre, 0.785);
+assert.ok(read!.applied!.some((x) => /0\.785 USD\/L.*waiting for your approval.*first price/.test(x)), "a new supplier's first price waits for the owner");
+assert.equal(P.currentPrice("fuel", "HKJK", T1)?.usdPerLitre, 0.68);
 assert.ok(L.allParties().some((p) => p.icao === "HKJK" && p.email === "hkjk.ops@savanna.example"), "refueller added to Logistics");
 assert.deepEqual(D.notesFor("HKJK").map((n) => n.text), ["Give 24 hours notice by email to the refuelling desk."]); assert.equal(D.notesFor("FAOR").length, 0);
 // reading again does not add twice
 const again = await D.readDocument(doc.id, reader({ supplier: { name: "Savanna Aviation Fuels Ltd" }, airports: ["HKJK"], contacts: [{ airport: "HKJK", role: "refueller", email: "hkjk.ops@savanna.example" }] }), T1);
 assert.ok(again!.applied!.some((x) => /already on the supplier list/.test(x)) && again!.applied!.some((x) => /already in Logistics/.test(x)));
 assert.equal(P.listSuppliers().filter((x) => x.name === "Savanna Aviation Fuels Ltd").length, 1);
-assert.match(D.deleteDocument(doc.id), /deleted/); assert.equal(D.listDocs().length, 0); assert.ok(!existsSync(f.path));
+// bug fix: m.b.a.p. itself is never taken as the supplier; a blocked supplier gets nothing; a prospect with a contract is cleared
+const ownDoc = D.addDocument("own.txt", Buffer.from("Agreement between m.b.a.p. FZCO and nobody at Nairobi HKJK."), T1, null) as any; await new Promise((r) => setTimeout(r, 100));
+const own = await D.readDocument(ownDoc.id, reader({ supplier: { name: "m.b.a.p. FZCO" }, airports: ["HKJK"] }), T1);
+assert.ok(own!.skipped!.some((x) => /m\.b\.a\.p\. itself/.test(x))); assert.ok(!P.listSuppliers().some((x) => /m\.b\.a\.p/i.test(x.name)));
+const BL = P.saveSupplier({ name: "Bad Oil", category: "fuel_supply", country: "Kenya", airports: ["HKJK"] }, "internal", T0) as any; P.setSupplierStatus(BL.id, "blocked", "internal");
+const blDoc = D.addDocument("bad.txt", Buffer.from("Supply agreement with Bad Oil at HKJK. Price 0.79 USD/L."), T1, null) as any; await new Promise((r) => setTimeout(r, 100));
+const bl = await D.readDocument(blDoc.id, reader({ supplier: { name: "Bad Oil" }, airports: ["HKJK", "HKMO"], prices: [{ airport: "HKJK", value: "0.79", unit: "USD/L" }] }), T1);
+assert.ok(bl!.skipped!.some((x) => /Bad Oil is blocked/.test(x))); assert.equal(P.getSupplier(BL.id)!.status, "blocked"); assert.ok(!P.pendingPrices().some((q) => q.usdPerLitre === 0.79));
+const PR = P.saveSupplier({ name: "Maybe Fuels", category: "fuel_supply", country: "Kenya", airports: ["HKJK"] }, "internal", T0) as any;
+const prDoc = D.addDocument("maybe.txt", Buffer.from("Supply agreement with Maybe Fuels at HKJK."), T1, null) as any; await new Promise((r) => setTimeout(r, 100));
+const pr = await D.readDocument(prDoc.id, reader({ supplier: { name: "Maybe Fuels" }, airports: ["HKJK"] }), T1);
+assert.ok(pr!.applied!.some((x) => /cleared on the supplier list/.test(x))); assert.equal(P.getSupplier(PR.id)!.status, "approved");
+// bug fix: a read cut off by a restart does not stay "reading" for ever
+{ const { loadJson, saveJson } = await import("../src/core/persist.js"); const st = loadJson<any>("documents", {}); st.docs.find((d: any) => d.id === prDoc.id).status = "reading"; saveJson("documents", st); }
+assert.equal(D.listDocs().find((d) => d.id === prDoc.id)!.status, "failed"); assert.match(D.getDoc(prDoc.id)!.error!, /interrupted/);
+assert.match(D.deleteDocument(doc.id), /deleted/); assert.ok(!D.listDocs().some((d) => d.id === doc.id)); assert.ok(!existsSync(f.path));
 console.log("documents ok");

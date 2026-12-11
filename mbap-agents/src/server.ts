@@ -274,9 +274,9 @@ createServer(async (req, res) => {
       if (path === "/api/prices/undo") { const P = await import("./core/procurement.js"), r = await P.undoAutoPrice(id, "internal"); if (r.startsWith("REFUSED")) return json(res, 400, { error: r }); computeDailyPrices(); return json(res, 200, { result: r }); }
       const D = await import("./core/documents.js"); if (!D.getDoc(id)) return json(res, 400, { error: "unknown document" });
       if (path === "/api/documents/delete") return json(res, 200, { result: D.deleteDocument(id) });
-      void D.readDocument(id).catch(() => undefined); return json(res, 200, { result: "reading again" }); }
+      if (D.isReading(id)) return json(res, 400, { error: `${id} is being read right now: wait for it to finish.` }); void D.readDocument(id).catch(() => undefined); return json(res, 200, { result: "reading again" }); }
     if (req.method === "GET" && path === "/api/documents/file") { const D = await import("./core/documents.js"), f = D.docFile(String(url.searchParams.get("id") ?? "").toUpperCase()); if (!f) return json(res, 404, { error: "not found" });
-      res.writeHead(200, { "content-type": f.type, "content-disposition": `inline; filename="${f.name.replace(/[^\w .()-]/g, "_")}"`, "cache-control": "no-store", "x-content-type-options": "nosniff", "content-security-policy": "sandbox", "x-robots-tag": "noindex" }); return res.end(readFileSync(f.path)); }
+      res.writeHead(200, { "content-type": f.type, "content-disposition": `inline; filename="${f.name.replace(/[^\w .()-]/g, "_")}"`, "cache-control": "no-store", "x-content-type-options": "nosniff", ...(f.type === "application/pdf" ? {} : { "content-security-policy": "sandbox" }), "x-robots-tag": "noindex" }); return res.end(readFileSync(f.path)); }
     if (req.method === "POST" && path === "/api/logistics") {
       const b = JSON.parse((await readBody(req, 20_000)).toString() || "{}") as Record<string, any>, c = s.logistics;
       for (const k of ["enabled", "autoSend", "customerUpdates"] as const) if (typeof b[k] === "boolean") c[k] = b[k];

@@ -136,7 +136,7 @@ table.an{border-collapse:collapse;font-variant-numeric:tabular-nums;font-size:.9
       <div class="row" style="justify-content:flex-end;margin:0"><span id="dcMsg" style="flex:1" role="status"></span><input type="file" id="dcFile" accept=".pdf,.txt,.csv,.xlsx" class="hide"><button id="dcPlus" class="plus" title="Upload a contract" aria-label="Upload a contract">+</button></div>
       <div class="k">Contracts and price lists. The AI reads each one; code passes on only what is written in it: the supplier (to Prices), prices, people at the airfields and operating notes (to Logistics).</div>
       <div id="dcBox"></div>
-      <h3 style="margin:22px 0 4px">Latest prices</h3><div class="note">In use now. Prices from supplier emails and contracts go live by themselves when they move little from the price before; the others wait in Prices for you.</div>
+      <h3 style="margin:22px 0 4px">Latest prices</h3><div class="note">Live prices from cleared suppliers. "Used" marks the one quotes use at each airport (the lowest). A new price from a supplier's email or contract goes live by itself when it moves 5% or less from that supplier's last price; a first price or a bigger move waits in Prices for you.</div>
       <div id="dcPrices" style="overflow-x:auto"></div>
     </div>
 
@@ -589,8 +589,8 @@ async function loadDocs() {
     r.append(v, rr, del); it.append(r); dt.append(it); box.append(dt); }
   const pb = $("dcPrices"); pb.textContent = "";
   if (!d.prices.length) pb.append(el("div", "note", "No supplier prices in use yet."));
-  else { const t = el("table", "an"), hr = el("tr"); for (const h of ["Airport", "Supplier", "Item", "USD/L", "Received", "Valid until", "Source", ""]) hr.append(el("th", "", h)); t.append(hr);
-    for (const p of d.prices) { const tr = el("tr"); for (const v of [p.place, p.supplier, p.item.replace("_", " "), p.usdPerLitre, p.receivedDate, p.validUntil || "", p.source + (p.auto ? " (automatic)" : "")]) tr.append(el("td", "", String(v)));
+  else { const t = el("table", "an"), hr = el("tr"); for (const h of ["Airport", "Supplier", "Item", "USD/L", "Used", "Received", "Valid until", "Source", ""]) hr.append(el("th", "", h)); t.append(hr);
+    for (const p of d.prices) { const tr = el("tr"); for (const v of [p.place, p.supplier, p.item.replace("_", " "), p.usdPerLitre, p.inUse ? "\u2713 used" : "", p.receivedDate, p.validUntil || "", p.source + (p.auto ? " (automatic)" : "")]) tr.append(el("td", "", String(v)));
       const td = el("td"); if (p.auto) { const u = el("button", "", "Undo"); u.title = u.ariaLabel = `Undo ${p.id}: stop using this price and go back to the one before`; u.onclick = () => { if (confirm(`Undo ${p.id}? ${p.supplier} ${p.usdPerLitre} USD/L stops being used.`)) act("/api/prices/undo", { id: p.id }); }; td.append(u); } tr.append(td); t.append(tr); }
     pb.append(t); }
   if (d.docs.some((x) => x.status === "reading") && !$("docsView").classList.contains("hide")) dcT = setTimeout(loadDocs, 4000);

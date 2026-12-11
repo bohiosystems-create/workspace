@@ -12,7 +12,8 @@ import { getAirport } from "../data/airports.js";
 import { countryOf } from "../data/countries.js";
 import { listSuppliers, saveSupplier, setSupplierStatus, addSupplierAirports, recordQuote, decidePrice, ITEMS, type Item } from "./procurement.js";
 import { allParties, saveParty } from "./logistics.js";
-import { autoBlock } from "./supplierInbox.js";
+import { autoBlock, numberIn } from "./supplierInbox.js";
+import { isOurDomain } from "./fraudGuard.js";
 import { tellOwner } from "./ownerNotify.js";
 import { withCostRef } from "./usage.js";
 import { utcDay } from "./clock.js";
@@ -50,7 +51,10 @@ const fileOf = (d: Pick<Doc, "id" | "ext">) => join(dir(), `${d.id}.${d.ext}`);
 const OK_EXT = ["pdf", "txt", "csv", "xlsx"];
 export const MAX_BYTES = 10 * 1024 * 1024;
 
-export const listDocs = () => st().docs.slice().reverse();
+/** Reads running in this process. A document still marked "reading" that is not here was cut off by a restart. */
+const running = new Set<string>();
+export const listDocs = () => { const s = st(); let fixed = false; for (const d of s.docs) if (d.status === "reading" && !running.has(d.id)) { d.status = "failed"; d.error = "Reading was interrupted (the server restarted). Press \"Read again\"."; fixed = true; } if (fixed) save(s); return s.docs.slice().reverse(); };
+export const isReading = (id: string) => running.has(id);
 export const getDoc = (id: string) => st().docs.find((d) => d.id === id);
 export const docFile = (id: string): { path: string; type: string; name: string } | null => { const d = getDoc(id); if (!d) return null; const p = fileOf(d); return existsSync(p) ? { path: p, name: d.name, type: d.ext === "pdf" ? "application/pdf" : d.ext === "xlsx" ? "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" : "text/plain; charset=utf-8" } : null; };
 /** Operating notes from contracts for one airport (newest contract first). */
@@ -91,7 +95,10 @@ function update(id: string, f: (d: Doc) => void) { const s = st(), d = s.docs.fi
 
 /** Read (or read again) one document and pass on what code accepts. */
 export async function readDocument(id: string, run: typeof runAgent | null = llmConfigured() ? runAgent : null, now = new Date()): Promise<Doc | undefined> {
-  const d0 = getDoc(id); if (!d0) return undefined; const p = fileOf(d0); if (!existsSync(p)) return update(id, (d) => { d.status = "failed"; d.error = "the file is missing"; });
+  const d0 = getDoc(id); if (!d0) return undefined; if (running.has(id)) return d0; const p = fileOf(d0); if (!existsSync(p)) return update(id, (d) => { d.status = "failed"; d.error = "the file is missing"; });
+  running.add(id); try { return await readOnce(id, d0, p, run, now); } finally { running.delete(id); }
+}
+async function readOnce(id: string, d0: Doc, p: string, run: typeof runAgent | null, now: Date): Promise<Doc | undefined> {
   update(id, (d) => { d.status = "reading"; d.error = undefined; });
   const text = await textOf(d0.name, d0.ext, readFileSync(p));
   if (!text) return update(id, (d) => { d.status = "no_text"; d.error = d.ext === "pdf" ? "This PDF is a scan (a picture of the pages), so it has no text to read. Ask for a text PDF, or type the key terms in the chat." : "No text could be read from this file."; });
@@ -127,10 +134,15 @@ export async function applyDocument(id: string, text: string, read: DocRead, now
   // the supplier
   let supId: string | undefined, supName: string | undefined;
   const sn = short(read.supplier?.name, 100), se = short(read.supplier?.email, 120)?.toLowerCase();
-  if (sn && has(sn)) {
+  const ours = (n: string, e?: string) => /\bm\.?\s?b\.?\s?a\.?\s?p\b/i.test(n) || (!!e && isOurDomain(e.split("@")[1] ?? ""));
+  if (sn && ours(sn, se)) skipped.push(`supplier ${sn}: that is m.b.a.p. itself, not the other party`);
+  else if (sn && has(sn)) {
     const email = se && has(se) ? se : undefined; if (se && !email) skipped.push(`supplier email ${se}: not written in the document`);
     const hit = listSuppliers().find((x) => (email && x.email?.toLowerCase() === email) || x.name.trim().toLowerCase() === sn.toLowerCase());
-    if (hit) { supId = hit.id; supName = hit.name; const added = addSupplierAirports(hit.id, airports); applied.push(added.length ? `${hit.name}: airports added to the supplier list: ${added.map(label).join(", ")}` : `${hit.name}: already on the supplier list`); }
+    if (hit?.status === "blocked") skipped.push(`${hit.name} is blocked on the supplier list: nothing from this contract was used for it. Unblock it in Prices first, then press "Read again"`);
+    else if (hit) { supId = hit.id; supName = hit.name; const added = addSupplierAirports(hit.id, airports);
+      if (hit.status === "prospect") { setSupplierStatus(hit.id, "approved", "internal"); applied.push(`${hit.name}: cleared on the supplier list (you uploaded its contract)`); }
+      applied.push(added.length ? `${hit.name}: airports added to the supplier list: ${added.map(label).join(", ")}` : `${hit.name}: already on the supplier list`); }
     else if (airports.length) {
       const cat = ["fuel_supply", "depot_into_plane", "logistics"].includes(String(read.supplier?.category)) ? read.supplier!.category as "fuel_supply" : "fuel_supply";
       const r = saveSupplier({ name: sn, category: cat, country: short(read.supplier?.country, 60) ?? countryOf(airports[0]).country, airports, email, phone: short(read.supplier?.phone, 40), notes: `from contract ${id}` }, "internal", now);
@@ -143,7 +155,7 @@ export async function applyDocument(id: string, text: string, read: DocRead, now
   for (const p of (read.prices ?? []).slice(0, 40)) {
     const raw = String(p?.value ?? "").trim(), icao = String(p?.airport ?? "").toUpperCase(), item: Item = (ITEMS as readonly string[]).includes(String(p?.item)) ? (p.item as Item) : "fuel";
     if (!sup) { skipped.push(`price ${raw}: no supplier on file to give it to`); continue; }
-    if (!raw || !flat.includes(raw)) { skipped.push(`a price the reader gave that is not in the document (${raw.slice(0, 20)})`); continue; }
+    if (!raw || !numberIn(flat, raw)) { skipped.push(`a price the reader gave that is not in the document (${raw.slice(0, 20)})`); continue; }
     if (!airports.includes(icao) || !sup.airports.includes(icao)) { skipped.push(`price ${raw}: airport ${icao || "?"} is not one of ${sup.name}'s on file`); continue; }
     const unit = ["USD/L", "USD/gal", "USD/bbl", "USD/MT"].includes(String(p?.unit)) ? (p.unit as "USD/L") : "USD/L", validUntil = day(p?.validUntil) ?? day(read.validUntil);
     const r = await recordQuote({ supplierId: sup.id, item, airport: icao, value: Number(raw.replace(/,/g, "")), unit, receivedDate: utcDay(now), validUntil, source: "contract", needsApproval: true, evidence: `contract ${id}: ${raw}` }, "system", now);

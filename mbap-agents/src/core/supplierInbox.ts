@@ -2,7 +2,7 @@ import { audit } from "./audit.js";
 import { loadJson, saveJson } from "./persist.js";
 import { runAgent } from "./agent.js";
 import { llmConfigured, FAST_MODEL } from "./models.js";
-import { listSuppliers, recordQuote, decidePrice, ITEMS, type Item, type Supplier } from "./procurement.js";
+import { listSuppliers, recordQuote, decidePrice, ownPreviousPrice, ITEMS, type Item, type Supplier } from "./procurement.js";
 import { getSettings } from "./settings.js";
 import { logReply, outreachFor } from "./sourcing.js";
 import { tellOwner } from "./ownerNotify.js";
@@ -26,18 +26,27 @@ Return ONLY one JSON object, no prose: {"prices":[{"airport":"<4-letter ICAO cod
  * Reads the forwarded-message header that Outlook and Gmail put in the body ("From: Alpha Fuels <ops@alpha.example>"). Null when it is not a forward.
  */
 export function forwardedFrom(subject: string, body: string): string | null {
-  const marked = /^\s*(fw|fwd)\s*:/i.test(subject) || /-{2,}\s*(forwarded message|original message)\s*-{2,}|^\s*begin forwarded message/im.test(body);
+  const marked = /^\s*(fw|fwd)\s*:/i.test(subject); // only a real forward: a reply also quotes "From:" lines ("-----Original Message-----"), and the owner's replies must reach the owner desk
   if (!marked) return null;
   for (const line of body.split(/\r?\n/)) { const m = /^\s*(?:\*\s*)?(?:from|von|de|da)\s*:\s*\**\s*(.*)$/i.exec(line); if (!m) continue;
     const e = /<\s*([^<>\s@]+@[^<>\s@]+\.[^<>\s@]+)\s*>/.exec(m[1]) ?? /\b([^\s<>"'():;,@]+@[^\s<>"'():;,@]+\.[a-z]{2,})\b/i.exec(m[1]); if (e) return e[1].toLowerCase(); }
   return null;
 }
 type Run = typeof runAgent;
-/** Why a checked price must still wait for the owner (null: it may go live at once). A first price, a new airport, a big move or an expired price always waits. */
-export function autoBlock(r: { duplicate?: boolean; vsCurrent: { pct: number } | null }, validUntil: string | undefined, now: Date): string | null {
+/** Is `raw` written in `text` as a whole number (so "1.11" does not count inside "1.1118" or "21.11")? */
+export function numberIn(text: string, raw: string): boolean {
+  const v = raw.trim(); if (!v || !/\d/.test(v)) return false;
+  return new RegExp(`(?<![\\d.,])${v.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\d]|[.,]\\d)`).test(text);
+}
+/**
+ * Why a checked price must still wait for the owner (null: it may go live at once). It is compared with THIS supplier's own previous price for the
+ * same item and airport: a supplier's first price there, a big move, an expired price, or automatic prices switched off always wait.
+ */
+export function autoBlock(r: { id: string; duplicate?: boolean; usdPerLitre: number }, validUntil: string | undefined, now: Date): string | null {
   const c = getSettings().procurement; if (c.autoApplyPrices === false) return "automatic prices are off in Settings"; if (r.duplicate) return "already on file";
-  if (!r.vsCurrent) return "first price here, so you check it"; const max = c.autoMaxMovePct ?? 5;
-  if (Math.abs(r.vsCurrent.pct) > max) return `it moves ${Math.abs(r.vsCurrent.pct)}% from the price in use, more than the ${max}% allowed automatically`;
+  const prev = ownPreviousPrice(r.id); if (prev === null) return "this supplier's first price here, so you check it";
+  const pct = +(((r.usdPerLitre - prev) / prev) * 100).toFixed(2), max = c.autoMaxMovePct ?? 5;
+  if (Math.abs(pct) > max) return `it moves ${Math.abs(pct)}% from this supplier's last price (${prev}), more than the ${max}% allowed automatically`;
   if (validUntil && validUntil < utcDay(now)) return "it has already expired"; return null;
 }
 export async function handleSupplierMail(sup: Supplier, subject: string, body: string, run: Run | null = llmConfigured() ? runAgent : null, now = new Date()): Promise<string> {
@@ -55,7 +64,7 @@ export async function handleSupplierMail(sup: Supplier, subject: string, body: s
   const flat = text.replace(/\s+/g, " ");
   const lineOf = (raw: string) => (text.split(/\r?\n/).find((l) => l.includes(raw)) ?? raw).trim().slice(0, 300);
   if (sourcing) { // the answer to one of our sourcing enquiries: the owner sees the full reply and approves the supplier and its price (sourcing.decideOutreach)
-    const p = (Array.isArray(read?.prices) ? read.prices : []).find((x: any) => String(x?.airport ?? "").toUpperCase() === sourcing.airport && x?.unit === "USD/L" && flat.includes(String(x?.value ?? "").trim()) && String(x?.value ?? "").trim());
+    const p = (Array.isArray(read?.prices) ? read.prices : []).find((x: any) => String(x?.airport ?? "").toUpperCase() === sourcing.airport && x?.unit === "USD/L" && numberIn(flat, String(x?.value ?? "")));
     const price = p ? Number(String(p.value).replace(/,/g, "")) : undefined, validUntil = p && /^\d{4}-\d{2}-\d{2}$/.test(String(p.validUntil ?? "")) ? p.validUntil : undefined;
     const r = await logReply(sourcing.caseId, { email: sup.email }, { fullReply: body, summary: `${subject.slice(0, 120)}. ${price !== undefined ? `Price read from the mail: ${price} USD/L at ${sourcing.airport} ("${lineOf(String(p.value))}")` : "No price in USD per litre could be read automatically: read the full reply."}`, priceUsdPerL: price, basis: p?.item === "fuel" ? "fuel" : "all_in", validUntil }, now);
     audit({ type: "sourcing_reply_read", case: sourcing.caseId, price: price ?? null }); return `sourcing reply for ${sourcing.caseId}: ${String(r).slice(0, 100)}`;
@@ -63,7 +72,7 @@ export async function handleSupplierMail(sup: Supplier, subject: string, body: s
   const defItem: Item = sup.category === "depot_into_plane" ? "depot" : sup.category === "logistics" ? "logistics" : "fuel";
   for (const p of (Array.isArray(read?.prices) ? read.prices : []).slice(0, 30)) {
     const raw = String(p?.value ?? "").trim(), icao = String(p?.airport ?? "").toUpperCase(), item: Item = (ITEMS as readonly string[]).includes(p?.item) ? p.item : defItem;
-    if (!raw || !flat.includes(raw)) { lines.push(`skipped a figure the reader gave that is not in the mail (${raw.slice(0, 20)})`); continue; }
+    if (!raw || !numberIn(flat, raw)) { lines.push(`skipped a figure the reader gave that is not in the mail (${raw.slice(0, 20)})`); continue; }
     if (!/^[A-Z]{4}$/.test(icao) || (sup.airports.length && !sup.airports.includes(icao))) { lines.push(`skipped ${raw}: airport ${icao || "?"} is not one ${sup.name} serves on file`); continue; }
     const value = Number(raw.replace(/,/g, "")); const unit = ["USD/L", "USD/gal", "USD/bbl", "USD/MT"].includes(p?.unit) ? p.unit : "USD/L";
     const validUntil = /^\d{4}-\d{2}-\d{2}$/.test(String(p?.validUntil ?? "")) ? p.validUntil : undefined;
