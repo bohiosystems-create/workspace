@@ -111,7 +111,7 @@ async function passToOwner(channel: string, from: string, subject: string, text:
 const AUTO = /(automatic reply|out of office|undeliverable|delivery status|auto-?reply)/i, ROBOT = /(no-?reply|mailer-daemon|postmaster)/i;
 
 /** Our own addresses: mail from them is never a client and never reaches Instinct. */
-export const selfAddresses = (): Set<string> => new Set([...pollTargets(), process.env.MAIL_SENDER, process.env.QUOTE_MAILBOX, process.env.INSTINCT_MAILBOX].map((x) => (x ?? "").trim().toLowerCase()).filter(Boolean));
+export const selfAddresses = (): Set<string> => new Set([...pollTargets(), process.env.MAIL_SENDER, process.env.QUOTE_MAILBOX].map((x) => (x ?? "").trim().toLowerCase()).filter(Boolean));
 /** The owner's addresses: mail from them goes to the owner lane only (approve / decline with the code), never to Instinct. */
 export const ownerAddresses = (): Set<string> => new Set(ownerAddressList());
 /** Who sent it decides where it goes, not which mailbox it landed in. */

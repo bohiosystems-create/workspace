@@ -24,4 +24,10 @@ assert.equal(ran, 0, "no AI call when the cap is reached");
 const TW = await import("../src/core/twilio.js");
 process.env.DAILY_CLIENT_SMS = "0";
 assert.match(await TW.sendSms("+254700000001", "hello", { audience: "client" } as any).catch((e) => String(e)), /daily limit/);
+// leftover from Instinct: its old mailbox is NOT one of our own addresses (it would pass the test-mode gate and the "self" filters)
+process.env.INSTINCT_MAILBOX = "instinct@outside.example"; process.env.PRELAUNCH = "1";
+const OG = await import("../src/core/outgate.js"); assert.equal(OG.isInternal("instinct@outside.example", "email"), false);
+assert.match(String(OG.gateProblem({ audience: "owner" } as any, "instinct@outside.example", "email")), /test mode/, "test mode: nothing goes to it");
+const IB = await import("../src/core/inbound.js"); assert.equal(IB.selfAddresses().has("instinct@outside.example"), false, "its mail is not ignored as ours");
+delete process.env.INSTINCT_MAILBOX; delete process.env.PRELAUNCH;
 console.log("daily caps ok");

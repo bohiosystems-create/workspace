@@ -8,7 +8,7 @@ import { ownerMailbox } from "./outreach.js";
  *  - broker scams: the words of the classic Jet A-1 / JP54 brokerage scam (ICPO, LOI, SGS, dip test, TSR, POP, SBLC, MT per month)
  *  - fake fuel releases: "fuel release" or "release note" from a sender who is not a refueller or depot on file
  */
-const ours = () => [ownerMailbox(), ...(process.env.REPORT_TO ?? "").split(","), process.env.QUOTE_MAILBOX, process.env.MAIL_SENDER, process.env.INSTINCT_MAILBOX, "rfq@mbapenergy.com"].map((x) => x?.split("@")[1]?.toLowerCase()).filter(Boolean) as string[];
+const ours = () => [ownerMailbox(), ...(process.env.REPORT_TO ?? "").split(","), process.env.QUOTE_MAILBOX, process.env.MAIL_SENDER, "rfq@mbapenergy.com"].map((x) => x?.split("@")[1]?.toLowerCase()).filter(Boolean) as string[];
 const PUBLIC = /^(gmail|googlemail|yahoo|ymail|hotmail|outlook|live|msn|icloud|me|aol|proton|protonmail|pm|gmx|mail|yandex|zoho)\.[a-z.]+$/i;
 const domainOf = (a: string) => a.trim().toLowerCase().split("@")[1] ?? "";
 /** Domains someone would imitate to steal money: ours, the owner's, suppliers', refuellers' and depots'. */

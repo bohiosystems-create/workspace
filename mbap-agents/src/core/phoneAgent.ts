@@ -137,7 +137,7 @@ export async function handlePostCall(payload: any, now = new Date()): Promise<{ 
   const callerWords = turns.filter((t) => t.role === "Caller").map((t) => t.message).join("\n").slice(0, 4000), summary = String(d.analysis?.transcript_summary ?? "").trim().slice(0, 1200);
   const secs = Number(d.metadata?.call_duration_secs) || undefined, owner = isOwnerRecipient(from) || (!!from.replace(/\D/g, "") && from.replace(/\D/g, "") === (process.env.OWNER_PHONE ?? "").replace(/\D/g, "")), urgent = !owner && URGENT.test(callerWords);
   let inbound: string | undefined;
-  // the caller's own words go to Instinct like any client message (the internal-text guard applies there)
+  // the caller's own words are kept with the call (the internal-text guard applies); nothing is sent outside
   if (!owner && callerWords.split(/\s+/).length >= 3) { const digits = from.replace(/\D/g, ""); inbound = queueInbound({ channel: "phone", from: digits || from, subject: "Phone call", text: callerWords, openQuotes: digits ? openQuotesFor({ phone: digits }).map((q) => q.id) : [] }, now).id; }
   s.processed = [...s.processed, id].slice(-1000); s.calls = [...s.calls, { id, ts: now.toISOString(), from, durationSecs: secs, summary: summary || callerWords.slice(0, 300), urgent, inbound }].slice(-500); saveJson("phone", s);
   audit({ type: "phone_call_answered", id, from: from.slice(0, 30), urgent, inbound, durationSecs: secs });

@@ -32,11 +32,11 @@ export class GateBlocked extends Error { constructor(public why: string) { super
 
 const list = (v?: string) => (v ?? "").split(",").map((x) => x.trim().toLowerCase()).filter(Boolean);
 const digits = (n: string) => n.replace(/\D/g, "");
-/** Addresses and numbers that are us: the owner, his aliases, report recipients, our own mailboxes, the Instinct mailbox. */
+/** Addresses and numbers that are us: the owner, his aliases, report recipients, our own mailboxes. (The old Instinct mailbox is NOT us any more.) */
 export function isInternal(to: string, ch: Channel): boolean {
   const t = to.trim().toLowerCase();
   if (ch === "email") return new Set([...list(process.env.OWNER_MAILBOX), ...list(getSettings().ownerEmail), ...list(process.env.REPORT_TO), ...list(process.env.OWNER_ALIASES),
-    ...pollTargets(), ...list(process.env.MAIL_SENDER), ...list(process.env.QUOTE_MAILBOX), ...list(process.env.INSTINCT_MAILBOX)]).has(t);
+    ...pollTargets(), ...list(process.env.MAIL_SENDER), ...list(process.env.QUOTE_MAILBOX)]).has(t);
   const d = digits(t); return !!d && [...list(process.env.OWNER_WHATSAPP), ...list(process.env.OWNER_PHONE)].map(digits).includes(d);
 }
 const mailLive = () => !!(process.env.MS_TENANT_ID && process.env.MS_CLIENT_ID && process.env.MS_CLIENT_SECRET && process.env.MAIL_SENDER) && process.env.MAIL_DRY_RUN !== "1";
