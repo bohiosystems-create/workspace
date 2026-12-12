@@ -100,7 +100,7 @@ table.an{border-collapse:collapse;font-variant-numeric:tabular-nums;font-size:.9
 
 <header>
   <h1>tellus</h1>
-  <nav aria-label="Sections"><div class="tabs"><button id="tChat" class="on">Chat</button><button id="tQuotes">Quotes</button><button id="tPrices">Prices</button><button id="tLogi">Logistics</button><button id="tDocs">Documents</button><button id="tAna" aria-haspopup="true" aria-expanded="false">Analytics &#9662;</button></div></nav>
+  <nav aria-label="Sections"><div class="tabs"><button id="tChat" class="on">Chat</button><button id="tQuotes">Quotes</button><button id="tPrices">Prices</button><button id="tLogi">Logistics</button><button id="tDocs">Documents</button><button id="tBuy">Purchasing</button><button id="tAna" aria-haspopup="true" aria-expanded="false">Analytics &#9662;</button></div></nav>
   <span class="sp"></span>
   <button id="cogBtn" class="cog" aria-label="Settings" title="Settings"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button>
 </header>
@@ -137,6 +137,17 @@ table.an{border-collapse:collapse;font-variant-numeric:tabular-nums;font-size:.9
       <div id="dcBox"></div>
       <h3 style="margin:22px 0 4px">Latest prices</h3><div class="note">Live prices from cleared suppliers. "Used" marks the one quotes use at each airport (the lowest). A new price from a supplier's email or contract goes live by itself when it moves 5% or less from that supplier's last price; a first price or a bigger move waits in Prices for you.</div>
       <div id="dcPrices" style="overflow-x:auto"></div>
+    </div>
+
+    <div class="view hide" id="buyView">
+      <div class="row" style="margin:0;align-items:center"><label class="switch"><input type="checkbox" id="buOn"><span class="knob"></span></label><b>Search for new suppliers</b><span id="buMsg" style="flex:1" role="status"></span><button id="buRun">Search now</button></div>
+      <div class="note" id="buInfo" style="margin:8px 0"></div>
+      <details class="past" id="buSet"><summary class="qrow"><span>Settings: countries, how often, sending</span></summary><div class="item">
+        <div class="row"><label>Search every <input type="number" id="buEvery" min="1" max="168" style="width:70px"> hours</label><label>Companies per search <input type="number" id="buPer" min="1" max="10" style="width:60px"></label></div>
+        <div class="row"><label class="switch"><input type="checkbox" id="buAuto"><span class="knob"></span></label><span>Email companies that pass every check automatically (otherwise each one waits for your Send)</span></div>
+        <div class="k">Countries</div><div id="buCountries" style="columns:3 180px;font-size:.92em"></div>
+        <div class="row"><button id="buSave">Save</button></div></div></details>
+      <div id="buBox"></div>
     </div>
 
     <div class="view hide" id="logiView">
@@ -292,13 +303,13 @@ $("spAdd").onclick = async () => { try { const r = await post("/api/suppliers/sa
 $("lpPlus").onclick = () => { const open = $("lpBox").classList.toggle("hide") === false; $("lpPlus").textContent = open ? "\u2212" : "+"; $("lpPlus").setAttribute("aria-expanded", String(open)); };
 $("picker").onchange = () => { sel = $("picker").value; render(); showLog(); };
 
-const TABS = { Chat: "chatView", Quotes: "quotesView", Prices: "pricesView", Logi: "logiView", Docs: "docsView", Ana: "anaView" };
+const TABS = { Chat: "chatView", Quotes: "quotesView", Prices: "pricesView", Logi: "logiView", Docs: "docsView", Buy: "buyView", Ana: "anaView" };
 for (const k of Object.keys(TABS)) if ($("t" + k) && k !== "Ana") $("t" + k).onclick = () => tab(k); // Reports and the dashboards open from the Analytics menu
 const anaMenu = (open) => { const m = $("anaMenu"), b = $("tAna"); m.classList.toggle("hide", !open); b.setAttribute("aria-expanded", String(open)); if (open) { const r = b.getBoundingClientRect(); m.style.top = r.bottom + "px"; m.style.left = Math.min(r.left, innerWidth - 216) + "px"; const onAna = !$("anaView").classList.contains("hide"); $("mBiz").classList.toggle("on", onAna && $("aWhat").value === "biz"); $("mTok").classList.toggle("on", onAna && $("aWhat").value === "ai"); } };
 $("tAna").onclick = (e) => { e.stopPropagation(); anaMenu($("anaMenu").classList.contains("hide")); };
 document.addEventListener("click", () => anaMenu(false)); addEventListener("resize", () => anaMenu(false)); document.addEventListener("keydown", (e) => { if (e.key === "Escape") anaMenu(false); });
 $("mBiz").onclick = () => { $("aWhat").value = "biz"; tab("Ana"); }; $("mTok").onclick = () => { $("aWhat").value = "ai"; tab("Ana"); };
-function tab(k) { $("setView").classList.add("hide"); $("cogBtn").classList.remove("on"); for (const [n, v] of Object.entries(TABS)) { $(v).classList.toggle("hide", v !== TABS[k]); $("t" + n)?.classList.toggle("on", n === k); } ({ Quotes: loadQuotes, Prices: loadPrices, Logi: loadLogi, Docs: loadDocs, Ana: loadAnalytics })[k]?.(); } // the tab always reads "Analytics"; the open menu shows which page is on
+function tab(k) { $("setView").classList.add("hide"); $("cogBtn").classList.remove("on"); for (const [n, v] of Object.entries(TABS)) { $(v).classList.toggle("hide", v !== TABS[k]); $("t" + n)?.classList.toggle("on", n === k); } ({ Quotes: loadQuotes, Prices: loadPrices, Logi: loadLogi, Docs: loadDocs, Buy: loadBuy, Ana: loadAnalytics })[k]?.(); } // the tab always reads "Analytics"; the open menu shows which page is on
 $("cogBtn").onclick = () => { if (!$("setView").classList.contains("hide")) return tab("Chat"); for (const [n, v] of Object.entries(TABS)) { $(v).classList.add("hide"); $("t" + n)?.classList.remove("on"); } $("setView").classList.remove("hide"); $("cogBtn").classList.add("on"); loadQuoteSettings(); loadLogi(); };
 
 const say = (id, t) => { $(id).textContent = t; };
@@ -587,6 +598,38 @@ async function loadDocs() {
     pb.append(t); }
   if (d.docs.some((x) => x.status === "reading") && !$("docsView").classList.contains("hide")) dcT = setTimeout(loadDocs, 4000);
 }
+let buOpen = {};
+async function loadBuy() {
+  let d; try { d = await get("/api/purchasing"); } catch (e) { return say("buMsg", e.message); }
+  $("buOn").checked = d.cfg.enabled; $("buAuto").checked = d.cfg.autoSend; $("buEvery").value = d.cfg.everyHours; $("buPer").value = d.cfg.perRun;
+  const cb = $("buCountries"); cb.textContent = ""; for (const c of d.allCountries) { const l = el("label"), i = el("input"); i.type = "checkbox"; i.value = c; i.checked = d.cfg.countries.includes(c); l.style.display = "block"; l.append(i, " " + c + (d.highRisk.includes(c) ? " \u26a0\ufe0f" : "")); cb.append(l); }
+  const info = [d.testMode ? "\u26a0\ufe0f Test mode: nothing is emailed to suppliers; you see what would have been sent." : "", `Before anyone is contacted, every company is checked: sanctions lists (${d.sanctions.sources.length ? d.sanctions.sources.join(" and ") + ", " + d.sanctions.names.toLocaleString() + " names" : "not downloaded yet"}), company domain, domain age, mail records, scam wording, and an AI web search for fraud or sanctions news.`,
+    d.fullEnrich ? `FullEnrich finds the people's emails: ${d.credits.used || 0} of ${d.limits.dailyCredits} contacts used today.` : "FullEnrich is not connected (FULLENRICH_API_KEY): only an address on the company's own website is used.", `Emails today: ${d.sent.n || 0} of ${d.limits.dailySends}.`, d.lastRun ? "Last search: " + new Date(d.lastRun).toLocaleString() + (d.runs[0] ? ` (${d.runs[0].country}: ${d.runs[0].added} new)` : "") : "No search yet."].filter(Boolean);
+  $("buInfo").textContent = info.join("  ");
+  const box = $("buBox"); for (const x of box.querySelectorAll("details")) buOpen[x.dataset.id] = x.open; box.textContent = "";
+  const ST = { new: "found", checking: "checking\u2026", failed: "\u274c failed checks", review: "\u26a0\ufe0f waits for you", cleared: "\u2705 passed, finding contacts", no_contacts: "passed, no contacts", ready: "\u2705 ready to email", contacted: "\u2709\ufe0f emailed", replied: "\u2709\ufe0f replied", rejected: "rejected" };
+  const act = async (id, action) => { try { const r = await post("/api/purchasing/decide", { id, action }); if (r.error) throw new Error(r.error); say("buMsg", r.result); loadBuy(); } catch (e) { say("buMsg", e.message); } };
+  if (!d.candidates.length) box.append(el("div", "note", "No companies yet. Switch it on, or press Search now."));
+  for (const c of d.candidates) { const dt = el("details", "past"); dt.dataset.id = c.id; dt.open = buOpen[c.id] ?? false;
+    const sm = el("summary", "qrow"); sm.append(el("span", "id", c.id), el("span", "", `${c.name}  \u00b7  ${c.country}${c.airportNames.length ? "  \u00b7  " + c.airportNames.join(", ") : ""}`), el("span", "st", (c.outreach?.testOnly ? "test: not sent" : ST[c.status]) || c.status)); dt.append(sm);
+    const it = el("div", "item"); if (c.summary) it.append(el("div", "", c.summary));
+    const a = el("a", "", c.website); a.href = c.website; a.target = "_blank"; a.rel = "noopener noreferrer"; const w = el("div", "note"); w.append("Website: ", a); it.append(w);
+    if (c.dd) { it.append(el("div", "k", `Due diligence (${new Date(c.dd.at).toLocaleDateString()}): ${c.dd.verdict === "pass" ? "passed" : c.dd.verdict === "fail" ? "failed" : "waits for you"}${c.dd.ownerCleared ? ", cleared by you" : ""}`)); const ul = el("ul"); ul.style.margin = "2px 0 8px";
+      for (const k of c.dd.checks) ul.append(el("li", "", `${k.result === "pass" ? "\u2705" : k.result === "fail" ? "\u274c" : "\u26a0\ufe0f"} ${k.name}: ${k.detail}`)); it.append(ul); }
+    const ppl = c.people.map((p) => `${p.name}${p.title ? ", " + p.title : ""}${p.email ? ": " + p.email : ""}`); if (c.genericEmail) ppl.push("General: " + c.genericEmail); if (ppl.length) { it.append(el("div", "k", "People")); const ul = el("ul"); ul.style.margin = "2px 0 8px"; for (const x of ppl) ul.append(el("li", "", x)); it.append(ul); }
+    if (c.enrich?.error) it.append(el("div", "note", c.enrich.error));
+    if (c.outreach) it.append(el("div", "note", `${c.outreach.sent ? "Emailed" : "Not sent"} ${new Date(c.outreach.at).toLocaleString()} to ${c.outreach.to.join(", ")}: "${c.outreach.subject}"${c.outreach.why ? " (" + c.outreach.why + ")" : ""}`));
+    if (c.sources.length) { const sr = el("div", "fine"); sr.append("Found on: "); c.sources.slice(0, 3).forEach((u, i) => { const l = el("a", "", (() => { try { return new URL(u).hostname; } catch { return u; } })()); l.href = u; l.target = "_blank"; l.rel = "noopener noreferrer"; if (i) sr.append(", "); sr.append(l); }); it.append(sr); }
+    const r = el("div", "row"), btn = (t, action, q) => { const b = el("button", "", t); b.onclick = () => { if (!q || confirm(q)) act(c.id, action); }; r.append(b); };
+    if (c.status === "review" && !c.dd?.checks.some((k) => k.result === "fail")) btn("Clear", "clear", `Clear ${c.name}? You confirm you checked the warnings above.`);
+    if (c.status === "ready" && !c.outreach?.sent) btn("Send email", "send", `Email ${c.name} now?`);
+    if (!["contacted", "replied", "checking"].includes(c.status)) btn("Check again", "recheck");
+    if (!["rejected", "contacted", "replied"].includes(c.status)) btn("Reject", "reject");
+    it.append(r); dt.append(it); box.append(dt); }
+}
+$("buSave").onclick = async () => { try { const r = await post("/api/purchasing/settings", { autoSend: $("buAuto").checked, everyHours: +$("buEvery").value, perRun: +$("buPer").value, countries: [...$("buCountries").querySelectorAll("input:checked")].map((i) => i.value) }); if (r.error) throw new Error(r.error); say("buMsg", r.result); loadBuy(); } catch (e) { say("buMsg", e.message); } };
+$("buOn").onchange = async () => { try { const r = await post("/api/purchasing/settings", { enabled: $("buOn").checked }); if (r.error) throw new Error(r.error); say("buMsg", $("buOn").checked ? "On: it searches on its own." : "Off."); } catch (e) { say("buMsg", e.message); } };
+$("buRun").onclick = async () => { try { const r = await post("/api/purchasing/run", {}); if (r.error) throw new Error(r.error); say("buMsg", r.result); } catch (e) { say("buMsg", e.message); } };
 $("dcPlus").onclick = () => $("dcFile").click();
 $("dcFile").onchange = async () => { const f = $("dcFile").files[0]; $("dcFile").value = ""; if (!f) return; if (f.size > 10 * 1024 * 1024) return say("dcMsg", "The file is larger than 10 MB.");
   say("dcMsg", "Uploading " + f.name + "\u2026"); try { const b = new Uint8Array(await f.arrayBuffer()); let bin = ""; for (let i = 0; i < b.length; i += 0x8000) bin += String.fromCharCode.apply(null, b.subarray(i, i + 0x8000));

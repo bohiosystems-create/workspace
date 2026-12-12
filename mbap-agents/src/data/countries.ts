@@ -30,3 +30,12 @@ export function countryOf(icao: string): { country: string; continent: Continent
   const c = icao.trim().toUpperCase(), hit = TWO[c.slice(0, 2)] ?? ONE[c[0]] ?? ["Unknown", "Other"] as C;
   return { country: hit[0], continent: hit[1] };
 }
+
+/** The two-letter ICAO blocks of a country, by the name used above (e.g. "Kenya" -> ["HK"]). Central Asia is split by hand: UT is shared. */
+const CENTRAL_ASIA: Record<string, string[]> = { Kazakhstan: ["UA"], Kyrgyzstan: ["UC"], Tajikistan: ["UTD"], Turkmenistan: ["UTA"], Uzbekistan: ["UTT", "UTS", "UTN", "UTF", "UTK"] };
+export function icaoPrefixesOf(country: string): string[] { return CENTRAL_ASIA[country] ?? Object.entries(TWO).filter(([, c]) => c[0] === country).map(([k]) => k); }
+/** Countries in Africa (single countries only, not regions or territories) and the five Central Asian republics. */
+export function africaAndCentralAsia(): string[] {
+  const af = [...new Set(Object.values(TWO).filter((c) => c[1] === "Africa").map((c) => c[0]))].filter((n) => !/Africa$|Saint Helena|Spain|Western Sahara|Indian Ocean/.test(n) || n === "South Africa" || n === "Central African Republic");
+  return [...af.sort(), ...Object.keys(CENTRAL_ASIA)];
+}

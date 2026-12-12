@@ -51,6 +51,12 @@ The outside sales agent (Instinct) and its `/api/v1/*` API were removed: those p
 
 **Acceptances wait for you:** a client acceptance is held until you confirm it (Logistics, "Waiting for you", or the "Confirm acceptance" email code).
 
+## Purchasing: finding new suppliers (tellus, Purchasing)
+
+Every few hours (switch and settings on the page) the agent searches one country at a time, Africa and Central Asia, for Jet A-1 suppliers, depots and into-plane companies (`src/core/purchasing.ts`). Before anyone is contacted each company is checked: OFAC SDN and UN sanctions lists (company and people), a real company domain (not free mail, not a lookalike), domain at least a year old (RDAP), mail records, fuel-broker scam wording, and an AI web search for fraud or sanctions news. High-risk countries and any warning wait for you (Clear / Reject); a failed check is never contacted. FullEnrich (`FULLENRICH_API_KEY`, `FULLENRICH_DAILY_CREDITS`, default 20) finds the named people's work emails; only DELIVERABLE addresses at the company's own domain are kept. The first email is fixed text written by code (no prices, no clients), you are copied, at most `PURCHASING_DAILY_SENDS` a day (default 10). In test mode (`PRELAUNCH=1`) nothing is sent.
+
+Daily caps against floods: `DAILY_AI_REQUESTS` (client messages read by AI, default 150) and `DAILY_CLIENT_SMS` (default 60). You get one email the day a cap is hit.
+
 ## Supplier price schedules, supplier mail and fraud checks
 
 - **Schedules.** Each supplier has its own schedule in the Prices tab (or tell the owner desk): every day, Monday to Friday, weekly on a weekday, or monthly on a day (1 to 28). The day after a due day with no price recorded, one templated reminder goes to that supplier and the owner is told (`chaseLatePrices`, after 08:00 Dubai, one chase per due day, approved/incumbent suppliers only). Off until "Chase a supplier..." is ticked in Settings. The old "ask every supplier every morning" switches are off by default.

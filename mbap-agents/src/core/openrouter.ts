@@ -101,8 +101,8 @@ export async function routeWithOpenRouter(menu: string, message: string): Promis
 }
 
 /** One plain completion (no tools). The model argument is only a label: OpenRouter's Auto Router picks the model, and the one it used is returned. */
-export async function askModel(model: string, prompt: string, o: { agent: string; maxTokens?: number }): Promise<{ text: string; model: string; citations: { url: string; title?: string }[]; costUsd?: number }> {
-  const r = await post({ model, max_tokens: o.maxTokens ?? 1500, provider: providerPrefs(), messages: [{ role: "system", content: "You are a helpful assistant. Answer the user's question directly and concisely." }, { role: "user", content: prompt }] });
+export async function askModel(model: string, prompt: string, o: { agent: string; maxTokens?: number; /** searches the web (OpenRouter server tool), at most this many searches */ webSearch?: number }): Promise<{ text: string; model: string; citations: { url: string; title?: string }[]; costUsd?: number }> {
+  const r = await post({ model, max_tokens: o.maxTokens ?? 1500, provider: providerPrefs(), ...(o.webSearch ? { tools: [{ type: "openrouter:web_search", parameters: { max_results: 5, max_total_results: o.webSearch * 5 } }] } : {}), messages: [{ role: "system", content: "You are a helpful assistant. Answer the user's question directly and concisely." }, { role: "user", content: prompt }] });
   const m = r.choices?.[0]?.message; if (!m) throw new Error("OpenRouter returned no message");
   const cites: { url: string; title?: string }[] = [];
   for (const a of m.annotations ?? []) if (a?.type === "url_citation" && (a.url_citation?.url ?? a.url)) cites.push({ url: a.url_citation?.url ?? a.url, title: a.url_citation?.title });

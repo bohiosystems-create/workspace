@@ -10,6 +10,7 @@ import { sweepSourcing } from "./sourcing.js";
 import { clientChases } from "./lifecycle.js";
 import { volumeAlert } from "./volumeWatch.js";
 import { pollInbox } from "./inbound.js";
+import { purchasingIfDue } from "./purchasing.js";
 
 /** The schedule clock (clock.ts). The tz argument is kept for callers; the Settings time zone decides. */
 export function nowInTz(_tz: string, d = new Date()) { const t = scheduleTime(d); return { date: t.date, hm: t.hm }; }
@@ -23,7 +24,7 @@ let busy = false;
 export async function tick(): Promise<string[]> {
   if (busy) return []; busy = true; const done: string[] = [];
   try {
-    for (const [name, job] of [["inbox", pollInbox], ["sla", slaNudges], ["volume", volumeAlert], ["sourcing", sweepSourcing], ["client chases", clientChases], ["security", securityDigestIfDue], ["supplier price chase", chaseLatePrices], ["daily price sheet", dailySheetIfDue], ["prices waiting reminder", pendingPricesReminder], ["model prices", () => modelPricesIfDue()]] as [string, () => Promise<unknown>][]) {
+    for (const [name, job] of [["inbox", pollInbox], ["sla", slaNudges], ["volume", volumeAlert], ["sourcing", sweepSourcing], ["client chases", clientChases], ["security", securityDigestIfDue], ["supplier price chase", chaseLatePrices], ["daily price sheet", dailySheetIfDue], ["prices waiting reminder", pendingPricesReminder], ["model prices", () => modelPricesIfDue()], ["purchasing", () => purchasingIfDue()]] as [string, () => Promise<unknown>][]) {
       try { await job(); done.push(name); } catch (e) { audit({ type: "scheduler_job_failed", job: name, error: String(e).slice(0, 150) }); console.error(`scheduler ${name}:`, e); }
     }
   } finally { busy = false; }
