@@ -44,14 +44,26 @@ assert.equal(SI.autoBlock({ id: live.id, usdPerLitre: 0.82 }, "2026-12-01", T1),
 // bug fix: a first price is compared with nothing, never with the company pricing model (1.09 for fuel with no supplier price)
 const C0 = P.saveSupplier({ name: "Cape Fuel", category: "fuel_supply", country: "South Africa", airports: ["FACT"], email: "cape@cape.example" }, "internal", T0) as any; P.setSupplierStatus(C0.id, "approved", "internal");
 const nearModel = (P.currentPrice("fuel", "FACT", T1)!.usdPerLitre * 1.02).toFixed(4);
-assert.match(await SI.handleSupplierMail(SI.supplierByEmail("cape@cape.example")!, "p", `FACT ${nearModel} USD/L`, reader({ prices: [{ airport: "FACT", value: nearModel, unit: "USD/L" }] }), T1), /first price here/);
+assert.match(await SI.handleSupplierMail(SI.supplierByEmail("cape@cape.example")!, "p", `FACT ${nearModel} USD/L`, reader({ prices: [{ airport: "FACT", value: nearModel, unit: "USD/L" }] }), T1), /no price you set for this supplier here yet/);
 // bug fix: compared with the supplier's OWN last price, not with another supplier's
 const K2 = P.saveSupplier({ name: "Kenya Two", category: "fuel_supply", country: "Kenya", airports: ["HKJK"], email: "two@k2.example" }, "internal", T0) as any; P.setSupplierStatus(K2.id, "approved", "internal");
 await P.recordQuote({ supplierId: K2.id, item: "fuel", airport: "HKJK", value: 0.68, unit: "USD/L", receivedDate: "2026-12-14", source: "email" }, "internal", T0);
-assert.match(await SI.handleSupplierMail(SI.supplierByEmail("two@k2.example")!, "p", "HKJK 0.81 USD/L", reader({ prices: [{ airport: "HKJK", value: "0.81", unit: "USD/L" }] }), T1), /19\.12% from this supplier's last price/, "close to the market price but a 19% jump for this supplier: waits");
+assert.match(await SI.handleSupplierMail(SI.supplierByEmail("two@k2.example")!, "p", "HKJK 0.81 USD/L", reader({ prices: [{ airport: "HKJK", value: "0.81", unit: "USD/L" }] }), T1), /19\.12% from the last price you set for this supplier/, "close to the market price but a 19% jump for this supplier: waits");
 // bug fix: a figure must be written as a whole number
 assert.ok(SI.numberIn("Jet A-1 1.1118 USD/L", "1.1118")); assert.ok(!SI.numberIn("Jet A-1 1.1118 USD/L", "1.11")); assert.ok(!SI.numberIn("21.11 USD", "1.11")); assert.ok(SI.numberIn("price 1,250.50 per MT.", "1,250.50")); assert.ok(!SI.numberIn("x", ""));
 assert.match(await SI.handleSupplierMail(sup(), "p", "HKJK 0.8123 USD/L", reader({ prices: [{ airport: "HKJK", value: "0.81", unit: "USD/L" }] }), T1), /not in the mail/);
+// security fix: automatic changes are measured from the last price the OWNER set, so small steps cannot walk the price; at most 2 a day
+{ const DR = P.saveSupplier({ name: "Drift Co", category: "fuel_supply", country: "Kenya", airports: ["HKMO"], email: "desk@drift.example" }, "internal", T0) as any; P.setSupplierStatus(DR.id, "approved", "internal");
+  await P.recordQuote({ supplierId: DR.id, item: "fuel", airport: "HKMO", value: 1.0, unit: "USD/L", receivedDate: "2026-12-14", source: "email" }, "internal", T0);
+  const dm = (v: string, at: Date, opts?: any) => SI.handleSupplierMail(SI.supplierByEmail("desk@drift.example")!, "p", `HKMO ${v} USD/L`, reader({ prices: [{ airport: "HKMO", value: v, unit: "USD/L" }] }), at, opts);
+  const h = (n: number) => new Date(T1.getTime() + n * 3600e3);
+  assert.match(await dm("1.03", h(1)), /now in use/, "3% from the owner's 1.00");
+  assert.match(await dm("1.06", h(2)), /6% from the last price you set for this supplier \(1\)/, "only 2.9% from the automatic 1.03, but 6% from the owner's price: waits");
+  assert.match(await dm("1.02", h(3)), /now in use/, "the second automatic change today");
+  assert.match(await dm("1.01", h(4)), /already had 2 automatic price changes today/, "a third one waits");
+  const day2 = new Date(T1.getTime() + 864e5);
+  assert.match(await dm("1.015", day2, { forwarded: true }), /forwarded email/, "a price in a forwarded mail never goes live by itself");
+  assert.equal(SI.AUTO_PER_DAY, 2); }
 // Latest prices: live prices from cleared suppliers only, and the one quotes use is marked
 const lp = P.latestPrices(T1); assert.ok(lp.every((p) => p.supplier !== "Prospect"));
 assert.deepEqual(lp.filter((p) => p.airport === "HKJK" && p.inUse).map((p) => p.usdPerLitre), [0.68], "the lowest live price at HKJK is the one used");
@@ -68,7 +80,7 @@ const text = `INTO-PLANE SUPPLY AGREEMENT
 between m.b.a.p. and Savanna Aviation Fuels Ltd (contracts@savanna.example)
 Airport: Jomo Kenyatta International Airport, Nairobi (HKJK)
 Jet A-1 price: 0.7850 USD/L, valid until 2027-03-31. Payment 30 days from invoice.
-Refuelling desk at HKJK: Savanna Ops, hkjk.ops@savanna.example, +254 700 000000.
+Refuelling desk at HKJK: Savanna Ops, hkjk.ops@savanna.example, +254 700 000000. Backup desk: help@other-desk.example.
 Uplifts need 24 hours notice by email to the refuelling desk.`;
 assert.match(D.addDocument("evil.exe", Buffer.from("x")) as string, /PDF/);
 const doc = D.addDocument("Savanna HKJK.txt", Buffer.from(text), T1, null) as any; assert.equal(doc.id, "D-0001");
@@ -80,7 +92,7 @@ const read = await D.readDocument(doc.id, reader({
   supplier: { name: "Savanna Aviation Fuels Ltd", email: "contracts@savanna.example", country: "Kenya", category: "depot_into_plane" },
   airports: ["HKJK", "FAOR"], validUntil: "2027-03-31", paymentTerms: "30 days from invoice", summary: "Savanna supplies Jet A-1 into-plane at Nairobi (HKJK) until March 2027.",
   prices: [{ airport: "HKJK", item: "fuel", value: "0.7850", unit: "USD/L" }, { airport: "HKJK", item: "fuel", value: "0.61", unit: "USD/L" }],
-  contacts: [{ airport: "HKJK", role: "refueller", name: "Savanna Ops", email: "hkjk.ops@savanna.example" }, { airport: "HKJK", role: "refueller", name: "Fake", email: "attacker@evil.example" }],
+  contacts: [{ airport: "HKJK", role: "refueller", name: "Savanna Ops", email: "hkjk.ops@savanna.example" }, { airport: "HKJK", role: "refueller", name: "Fake", email: "attacker@evil.example" }, { airport: "HKJK", role: "refueller", name: "Backup", email: "help@other-desk.example" }],
   notes: [{ airport: "HKJK", text: "Give 24 hours notice by email to the refuelling desk." }, { airport: "FAOR", text: "invented" }],
 }), T1);
 assert.equal(read!.status, "read");
@@ -89,7 +101,8 @@ assert.ok(sv && sv.status === "approved" && sv.airports.join() === "HKJK", "new 
 assert.ok(read!.skipped!.some((x) => /FAOR/.test(x)), "an airport not in the text is not used");
 assert.ok(read!.skipped!.some((x) => /0\.61/.test(x)), "a price not in the text is not used");
 assert.ok(read!.skipped!.some((x) => /attacker@evil/.test(x)), "an email not in the text is not used");
-assert.ok(read!.applied!.some((x) => /0\.785 USD\/L.*waiting for your approval.*first price/.test(x)), "a new supplier's first price waits for the owner");
+assert.ok(read!.skipped!.some((x) => /help@other-desk\.example: not at Savanna Aviation Fuels Ltd's own domain \(savanna\.example\)/.test(x)), "security fix: an address at another domain (hidden text?) is not added on its own"); assert.ok(!L.allParties().some((p) => p.email === "help@other-desk.example"));
+assert.ok(read!.applied!.some((x) => /0\.785 USD\/L.*waiting for your approval.*no price you set/.test(x)), "a new supplier's first price waits for the owner");
 assert.equal(P.currentPrice("fuel", "HKJK", T1)?.usdPerLitre, 0.68);
 assert.ok(L.allParties().some((p) => p.icao === "HKJK" && p.email === "hkjk.ops@savanna.example"), "refueller added to Logistics");
 assert.deepEqual(D.notesFor("HKJK").map((n) => n.text), ["Give 24 hours notice by email to the refuelling desk."]); assert.equal(D.notesFor("FAOR").length, 0);

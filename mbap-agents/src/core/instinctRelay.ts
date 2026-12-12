@@ -1,13 +1,11 @@
-import { timingSafeEqual } from "node:crypto";
 import { audit } from "./audit.js";
 import { loadJson, saveJson } from "./persist.js";
 import { sendMail } from "./mail.js";
 import { scrubOutbound } from "./supplierSecrecy.js";
 
 /**
- * Instinct as the sales agent. When a quote's channel is "instinct", MBAP does not write to the client itself: whatever the client should receive
- * (the approved quotation, requests for missing details, logistics updates) is queued here and read by Instinct through GET /api/v1/messages,
- * and, as a backup, emailed to INSTINCT_MAILBOX. Prices, approvals and releases stay with MBAP's code and with the owner.
+ * The server's own queue of messages for clients (the approved quotation, requests for missing details, logistics updates), sent from
+ * rfq@mbapenergy.com by instinctSend.sendQueued. Nothing here is read by, or copied to, any outside system (Instinct was removed, 12 Dec 2026).
  */
 export interface RelayMsg { id: string; ts: string; kind: "quote" | "info" | "update"; quoteId?: string; jobId?: string; to: { name?: string; company?: string; email?: string; phone?: string }; subject: string; body: string; sent?: { at: string; mailId: string } }
 /** What a client sent us that Instinct (the sales agent) must read and answer: a request, a reply, a question. */
@@ -16,20 +14,11 @@ interface Store { seq: number; messages: RelayMsg[]; refs: Record<string, string
 const st = (): Store => loadJson<Store>("instinct", { seq: 0, messages: [], refs: {} });
 const save = (s: Store) => { s.messages = s.messages.slice(-500); const k = Object.keys(s.refs); if (k.length > 800) for (const x of k.slice(0, k.length - 800)) delete s.refs[x]; saveJson("instinct", s); };
 
-/** The key must be at least 24 characters: a short key never switches the API on. */
-export const apiKey = () => (process.env.INSTINCT_API_KEY ?? "").trim();
-export const apiEnabled = () => apiKey().length >= 24;
-export function authOk(header: string | undefined): boolean {
-  if (!apiEnabled()) return false; const m = /^Bearer\s+(.+)$/i.exec(header ?? ""); if (!m) return false;
-  const a = Buffer.from(m[1].trim()), b = Buffer.from(apiKey()); return a.length === b.length && timingSafeEqual(a, b);
-}
 export async function relayToClient(m0: Omit<RelayMsg, "id" | "ts">, now = new Date()): Promise<string> { await queueRelay(m0, now); return "instinct"; }
 /** Queues the message for the client and returns its id (M-00001). */
 export async function queueRelay(m0: Omit<RelayMsg, "id" | "ts">, now = new Date()): Promise<string> {
   const who = m0.to.email ?? m0.to.phone ?? "client", m = { ...m0, subject: scrubOutbound(m0.subject, who, "Instinct", true), body: scrubOutbound(m0.body, who, "Instinct") }; // never a supplier's name or details
   const s = st(), msg: RelayMsg = { id: `M-${String(++s.seq).padStart(5, "0")}`, ts: now.toISOString(), ...m }; s.messages.push(msg); save(s); audit({ type: "instinct_message_queued", id: msg.id, kind: m.kind, quote: m.quoteId, job: m.jobId });
-  const mb = process.env.INSTINCT_MAILBOX?.trim(); // backup: the same message by email, labelled with who it is for
-  if (mb) { try { await sendMail({ to: mb, subject: `[for ${m.to.email ?? m.to.phone ?? "client"}] ${m.subject}`, body: m.body, kind: "care", ref: m.quoteId ?? m.jobId ?? msg.id, gate: { audience: "owner" } }); } catch (e) { audit({ type: "instinct_backup_mail_failed", id: msg.id, error: String(e).slice(0, 100) }); } }
   return msg.id;
 }
 /**

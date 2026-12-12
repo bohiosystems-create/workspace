@@ -1,14 +1,14 @@
 # m.b.a.p. gate, scheduler and owner lane
 
-Dubai, AI-operated Jet A-1 marketer for charter, cargo, NGO and mining clients in Africa and Central Asia. This codebase is the part that must stay in code. **Instinct** is the sales agent: it does all the other agent work through the HTTPS+JSON API below (`/api/v1/*`).
+Dubai, AI-operated Jet A-1 marketer for charter, cargo, NGO and mining clients in Africa and Central Asia. This codebase is the part that must stay in code.
 
 ## What stays here
 
-1. **Gate and client intake.** Meta (HMAC-SHA256) and Twilio (HMAC-SHA1) signature checks, Cloudflare Turnstile, honeypot, 5 requests per address per hour, website form `/api/rfq`, WhatsApp and SMS instant acknowledgement on the same channel, inbox poll every 30 seconds. Everything a client writes is queued for Instinct (`GET /api/v1/inbound`).
+1. **Gate and client intake.** Meta (HMAC-SHA256) and Twilio (HMAC-SHA1) signature checks, Cloudflare Turnstile, honeypot, 5 requests per address per hour, website form `/api/rfq`, WhatsApp and SMS instant acknowledgement on the same channel, inbox poll every 30 seconds.
 2. **Scheduler** (`src/core/scheduler.ts`, every 30 seconds, also `POST /api/cron/tick`): owner chase every 4 minutes, phone call at 10 minutes, note to the client after 60 minutes, quote expiry after 3 days, the 6-hour polite "we cannot help you this time", volume watch, weekly security digest.
 3. **Owner lane and code checks.** The owner is recognised by WhatsApp number; approval by WhatsApp or an emailed per-quote code; away mode with a 240,000 L ceiling; floor and cap in code; a second check before a quote leaves; hash-chained audit log. One agent, `owner-desk`, answers the owner on WhatsApp and in the panel chat.
 
-Everything else (prospecting, supplier search and negotiation, finance and P&L, marketing, travel, IT costs, customer care, price-list mailing) is Instinct's job and is not in this repository.
+Everything else (prospecting, supplier search and negotiation, finance and P&L, marketing, travel, IT costs, customer care, price-list mailing) is done by the agents in this repository or by the owner.
 
 ## Website and the agent's panel
 
@@ -39,40 +39,25 @@ Each morning, once today's prices are confirmed (and at or after the time you se
 
 ## Before operations start
 
-With `PRELAUNCH=1`, anyone who writes to the quote mailbox (rfq@) gets one fixed note: thank you for getting in touch with m.b.a.p., we start operations in January 2027, from then on send any fuel request. Nothing else happens: no quote, nothing to Instinct. The mail stays in rfq@ (marked read) for you to read. One note per sender per 24 hours, never to robots or auto-replies. The website form works the same way, but every form enquiry with an email address gets the note (up to 3 per address per day, so the form cannot be used to flood someone's inbox), and the record copy still lands in rfq@. To test before launch, list the addresses you test from in `PRELAUNCH_TESTERS` (comma-separated): an email from one of them whose text STARTS with `TEST` skips the note and goes on as a TEST quote (to Instinct, which drafts it). The same words from anyone else still get only the note. Your own mail still goes to the owner lane. Remove the line and restart to go live.
+With `PRELAUNCH=1`, anyone who writes to the quote mailbox (rfq@) gets one fixed note: thank you for getting in touch with m.b.a.p., we start operations in January 2027, from then on send any fuel request. Nothing else happens: no quote. The mail stays in rfq@ (marked read) for you to read. One note per sender per 24 hours, never to robots or auto-replies. The website form works the same way, but every form enquiry with an email address gets the note (up to 3 per address per day, so the form cannot be used to flood someone's inbox), and the record copy still lands in rfq@. To test before launch, list the addresses you test from in `PRELAUNCH_TESTERS` (comma-separated): an email from one of them whose text STARTS with `TEST` skips the note and goes on as a TEST quote. The same words from anyone else still get only the note. Your own mail still goes to the owner lane. Remove the line and restart to go live.
 
 To play the supplier or refueller yourself, list your own mock addresses in `TEST_SUPPLIERS` (comma-separated). Mail about a TEST quote may go to exactly those addresses, so you see what a supplier or refueller would get. Nothing else changes: real supplier addresses still get nothing for a TEST quote, a real quote ignores the list, and a fuel request still waits until the quote is logged as paid.
 
-## Instinct as the sales agent
+## No outside agent
 
-Plain HTTPS REST with JSON, one API key (`INSTINCT_API_KEY`, 24+ characters, `Authorization: Bearer`), polling not webhooks. Off (404) until the key is set. The panel token never opens it and the key never opens the panel.
+The outside sales agent (Instinct) and its `/api/v1/*` API were removed: those paths answer 410. Everything runs inside this server.
 
-- `GET /api/v1/quotes?since=<ISO>` lists new or changed quotes with a status (`needs_info`, `preparing`, `sent`, `declined`, `expired`, `confirmed`). Nothing about cost, floor, margin or suppliers is ever returned. The price appears only after you approved the quote.
-- `GET /api/v1/messages?since=<ISO>` lists the texts Instinct should send to the client (quotes, requests for flight details, updates). A backup copy goes by email to `INSTINCT_MAILBOX`.
-- `POST /api/v1/events` with `type`: `request_quote` (contact, airport, litres or usGallons, upliftDate, `requestText` = the client's message word for word, `externalRef` so a retry is not a second quote; any field left out is read from `requestText` when the words give one clear answer), `reply` (text, optional `askUsdPerL`), `accept` (quoteId, flight details) or `new_quote` (quoteId, changed date or quantity).
-- Approved quotes and requests for missing details to a client with an email address are sent by m.b.a.p. from rfq@ at once (the quotation with its PDF); they still appear in `/api/v1/messages`, already marked sent.
-- `POST /api/v1/messages/{id}/send`: m.b.a.p. sends that queued message itself, word for word and once, from rfq@mbapenergy.com through Microsoft 365 (a quotation goes with its PDF; you are copied). Instinct cannot change the text or the recipient.
-- `POST /api/v1/events` with `type: "client_message"` (quoteId or inboundId, text): a short note to that client from rfq@, with the bank-details warning added. Refused if it contains a price or amount, bank or payment details, a link, a web or email address, or a phone or account number. At most 10 per client and 30 in total per day; at the total you get an alert.
-- `POST /api/v1/reports` (title, body, optional kind and period): a financial report Instinct wrote. It is kept on the server and shown in tellus, Reports tab (as text).
-- `POST /api/v1/usage`: still accepted and kept, but Instinct is a fixed subscription booked as a separate expense, so its calls never appear in tellus AI costs or in the cost per request.
+**Test quotes never reach suppliers** (`src/core/supplierGuard.ts`): a quote with company `TEST`, or request text starting with `TEST`, and every quote while `PRELAUNCH=1`, never sends anything to a supplier, depot, refueller or handler: no automatic supplier search, no logistics messages (they are marked NOT sent), no procurement message tied to the quote. Each block is written to the audit log as `supplier_mail_blocked`.
 
-m.b.a.p. still prices, checks and waits for your approval; Instinct only talks to the client. Tested against mocks only.
-
-**Test quotes never reach suppliers** (`src/core/supplierGuard.ts`): a quote with company `TEST`, or request text starting with `TEST`, and every quote while `PRELAUNCH=1`, never sends anything to a supplier, depot, refueller or handler: no automatic supplier search, no logistics messages (they are marked NOT sent), no procurement message tied to the quote. Each block is written to the audit log as `supplier_mail_blocked`. Instinct's own emails to suppliers are outside this code: its standing rules forbid them for test quotes.
-
-Guards on Instinct's key (`src/core/instinctGuard.ts`):
-- **Wrong keys:** 10 wrong keys in 15 minutes from one address block that address for 15 minutes (429), and you get an alert email at once. The panel is not affected.
-- **Daily report:** after 08:00 Dubai time you get an email listing what Instinct did through the API the day before: reads, the addresses that used the key (an unknown address means the key may have leaked), wrong-key attempts, every request, reply and acceptance, and every message m.b.a.p. gave Instinct to send to clients. No email for a day with no activity.
-- **Acceptances wait for you:** an `accept` from Instinct returns 202 `awaiting_owner` and records nothing. You get a "Confirm acceptance" email: reply `confirm CODE` or `refuse CODE`, or tell the owner desk in tellus. Only then is the sale, booking and logistics job created. Once confirmed, further flight details from Instinct go straight in.
+**Acceptances wait for you:** a client acceptance is held until you confirm it (Logistics, "Waiting for you", or the "Confirm acceptance" email code).
 
 ## Supplier price schedules, supplier mail and fraud checks
 
 - **Schedules.** Each supplier has its own schedule in the Prices tab (or tell the owner desk): every day, Monday to Friday, weekly on a weekday, or monthly on a day (1 to 28). The day after a due day with no price recorded, one templated reminder goes to that supplier and the owner is told (`chaseLatePrices`, after 08:00 Dubai, one chase per due day, approved/incumbent suppliers only). Off until "Chase a supplier..." is ticked in Settings. The old "ask every supplier every morning" switches are off by default.
-- **Supplier mail.** Mail from a supplier's exact address on file (and passing Microsoft's sender check) is read by the server, never passed to Instinct. An AI reader with no tools lists the prices; code keeps only a figure written in the mail, at an airport that supplier serves, inside the plausible range, from a cleared supplier.
+- **Supplier mail.** Mail from a supplier's exact address on file (and passing Microsoft's sender check) is read by the server. An AI reader with no tools lists the prices; code keeps only a figure written in the mail, at an airport that supplier serves, inside the plausible range, from a cleared supplier.
 - **Every new supplier price waits for the owner.** It is listed in tellus, Prices tab, "Supplier prices waiting for you", with the line of the email it came from and the change against the price used now; nothing is priced from it until the owner approves it (or tells the owner desk to). A reminder goes once a day at 09:00 Dubai while anything waits. Prices the owner enters himself are used at once.
-- **Sourcing through Instinct.** `GET /api/v1/sourcing` lists open cases (airport and date only, never the client). Instinct posts each supplier it finds to `POST /api/v1/sourcing/S-0001/candidates` `{name, email, sourceUrl}`; code writes the enquiry (5 per case at most, lookalike domains refused). For a TEST quote or before launch nothing is sent: tellus shows what would have been sent. A supplier's reply becomes an offer waiting for the owner in the Prices tab.
-- **Who speaks as the owner by email:** `OWNER_MAILBOX` plus any `OWNER_ALIASES` (comma-separated). Other `REPORT_TO` addresses only receive reports: their mail is ignored, never passed to Instinct and never obeyed.
-- **Refuellers, depots and handlers on file** who write to a polled mailbox: forwarded to the owner, never to Instinct. Suppliers that are not cleared: forwarded to the owner. Supplier attachments (text, CSV, PDF via `pdftotext`) are read with the mail.
+- **Who speaks as the owner by email:** `OWNER_MAILBOX` plus any `OWNER_ALIASES` (comma-separated). Other `REPORT_TO` addresses only receive reports: their mail is ignored, never obeyed.
+- **Refuellers, depots and handlers on file** who write to a polled mailbox: forwarded to the owner. Suppliers that are not cleared: forwarded to the owner. Supplier attachments (text, CSV, PDF via `pdftotext`) are read with the mail.
 - **Supplier emails waiting to send** (drafted by the agents, not yet approved) are listed in the Prices tab with Send / Discard. Late-price reminders are never sent before launch.
 - **Owner email in plain words.** Exact codes ("approve 3FA9C1", "confirm 1A2B3C") are handled by code. Anything else from the owner's address, once Microsoft confirms it really came from the owner, goes to the owner desk with the owner's powers (same as WhatsApp and the tellus chat) and its answer is the reply. If the owner desk is switched off, the reply says so.
 - **Fraud checks** (`src/core/fraudGuard.ts`): lookalike sender domains (mbapenergy.co, rnbapenergy.com, one or two letters off ours or a company we deal with) are withheld and the owner warned; mail about new or changed bank details, broker-scam wording (ICPO, SGS, dip test, POP, SBLC...) and "fuel releases" from a sender who is not a refueller or depot on file all alert the owner. Fuel requests and depot releases are held until the booking is logged as paid (`logistics.requirePaid`, default on).
@@ -99,7 +84,7 @@ Your mobile forwards calls you don't take (no answer, busy, phone off) to the Tw
 - **The rules live on this server.** The prompt typed into ElevenLabs is ignored.
 - **After the call** (signed webhook `POST /webhooks/elevenlabs`):
   - You get the summary and full transcript by email, and a short note on WhatsApp.
-  - The caller's own words go to Instinct, like any client message.
+  - The caller's own words are handled like any client message.
   - An urgent call (AOG, "urgent", "stranded") also rings your phone.
   - Your own test calls are not treated as client requests.
 - **Settings:** `VOICE_LLM_KEY` (24+ characters, the "API key" given to ElevenLabs), `ELEVENLABS_WEBHOOK_SECRET`, optional `MODEL_VOICE` (default: the fast model) and `OPENROUTER_VOICE_API_KEY` (a separate key with its own spending limit).
@@ -110,23 +95,19 @@ Your mobile forwards calls you don't take (no answer, busy, phone off) to the Tw
 
 To anyone but the owner, for any reason, no supplier is named or identified: not its name, its contact person, its email address or website, or its phone number. To a client it is "our fuel partner".
 
-- **Code enforces it on everything that leaves:** email, SMS, WhatsApp, the messages queued for Instinct and the `/api/v1` quote views (`src/core/supplierSecrecy.ts`).
+- **Code enforces it on everything that leaves:** email, SMS, WhatsApp (`src/core/supplierSecrecy.ts`).
   - The supplier list is read live from Procurement, Sourcing and the Logistics refuellers and depots, plus any phone number typed as a refueller's on-site contact.
   - A match is replaced with "our fuel partner" or "[withheld]", the message still goes, and you get an email ("Withheld: supplier details removed…") showing what went out.
   - A supplier may see its own details in mail addressed to it, never another supplier's. Mail to you is never touched.
 - **The fuel confirmation to the client no longer carries the refueller's contact.** The crew is told to contact us, and we coordinate with the fuelling team.
-- **Instinct must follow the same rule in its own replies.** Code cannot see what Instinct writes on its own, so paste this into Instinct's instructions:
-
-  > Never reveal who m.b.a.p.'s suppliers are, to anyone, for any reason: no supplier or refueller name, contact person, email, website or phone number, and do not confirm or deny a name a client suggests. Refer to them only as "our fuel partner". If a client insists or says it is needed for operations, say m.b.a.p. coordinates directly with the fuelling team and will pass on anything needed, then tell the owner.
-
 ## Reading the client's words, and the attacker who tries to talk the AI into it
 
 **AI decides what the client meant; code works out the number.** For every `request_quote` and `new_quote` that carries the client's text (`src/core/extract.ts`):
 
 1. An AI reader (OpenRouter's Auto Router picks the model, **no tools**) return the exact words, the number in plain digits and the unit from a fixed list. Code checks that the number and unit are really written there before converting with fixed factors; a unit spelling code does not know is "interpreted", no unit at all is a question.
 2. Code drops any reading whose words are not in the message, then works out each value itself: digits, separators and `k`, US gallons (x 3.785411784), m3, tonnes, kg/lb (through the supplier's density), units in several languages; full tanks from the aircraft table; "same as last time" from this contact's own past quotations (by address, never by name); airports from the code list, the served cities or the airport database; dates by a calendar in code.
-3. Code also scans the message for quantities on its own; the readers and the scan must agree. The readers decide which airport the client means (code, name, city or nickname) and code checks that the ICAO exists before pulling its price; readers that disagree, or are unsure, mean a question. Two quantities, a date that could be 5 June or 6 May, imperial gallons or a number with no unit become a **question to the client** through Instinct.
-4. Each value has a trust level: **proven** (code parsed the client's words), **looked up** (code computed it from our own tables or records), **interpreted** (only an AI could read it, e.g. "forty five thousand litres", or `450,000` that could be 450 L). Instinct's fields are compared with this reading.
+3. Code also scans the message for quantities on its own; the readers and the scan must agree. The readers decide which airport the client means (code, name, city or nickname) and code checks that the ICAO exists before pulling its price; readers that disagree, or are unsure, mean a question. Two quantities, a date that could be 5 June or 6 May, imperial gallons or a number with no unit become a **question to the client** (by email from rfq@).
+4. Each value has a trust level: **proven** (code parsed the client's words), **looked up** (code computed it from our own tables or records), **interpreted** (only an AI could read it, e.g. "forty five thousand litres", or `450,000` that could be 450 L). The quote fields are compared with this reading.
 5. A quotation goes out on its own (auto-send or away mode) only when every value is proven or looked up, nothing disagrees and no question is open. Otherwise the owner gets it with the evidence ("litres: 45,000 [proven by code] from \"45,000 litres\"").
 
 Money is exact: price in ten-thousandths of a dollar times whole litres, in integers, rounded half up to the cent once (`src/core/money.ts`).
@@ -166,7 +147,7 @@ Money is exact: price in ten-thousandths of a dollar times whole litres, in inte
 - **Intake and acknowledgement.** Email, WhatsApp and SMS (Twilio, `/webhooks/twilio`, signature checked) all enter the same quote pipeline; every reply goes back on the channel it came in on. The acknowledgement is written by the model but may only restate what the client wrote: code checks every number, code, month and name against the client's message, refuses prices, links and time promises, and sends the plain template otherwise. No delivery time is promised.
 - **Owner reminders.** Quotes waiting for the owner: WhatsApp and email every 4 minutes from minute 4 (internal target 5), one phone call at 10 minutes to `OWNER_PHONE` ("check WhatsApp", information only, any hour). WhatsApp `recap` lists everything waiting (quotes, supplier offers, ceiling proposals, extra outreach, tasks) and pauses reminders for an hour; `pause reminders 3h` / `resume reminders`.
 - **Client follow-up.** An unanswered sent quotation is chased hourly between 08:00 and 20:00 (owner time) while valid, at most 8 times, on the same channel. If the client says no without a price, `client_said_no` sends the sales agent to the CFO: code offers the floor price, the revised quote goes to the owner and the cycle restarts. A quotation can be accepted until the end of the uplift day at the airport (local time from the ICAO prefix).
-- **No supplier at the airport (sourcing).** Instinct finds the suppliers; code sends a fixed enquiry (uplift date, price, payment and supply terms; the client is never named), at most 5 per case (more needs `approve more S-0001`). Each supplier's full reply and a summary go to the owner by WhatsApp and email; `approve S-0001.2` clears the supplier, books its price (lowest cleared supplier wins) and drafts the quote again. The client hears "still working on it" after an hour; if the owner is silent for 6 hours the client is told "unfortunately we cannot help you this time".
+- **No supplier at the airport (sourcing).** The agents (and the Purchasing page) find the suppliers; code sends a fixed enquiry (uplift date, price, payment and supply terms; the client is never named), at most 5 per case (more needs `approve more S-0001`). Each supplier's full reply and a summary go to the owner by WhatsApp and email; `approve S-0001.2` clears the supplier, books its price (lowest cleared supplier wins) and drafts the quote again. The client hears "still working on it" after an hour; if the owner is silent for 6 hours the client is told "unfortunately we cannot help you this time".
 - **Ceilings.** A figure from a supplier reply or the weekly web check is a proposal (`C-0001`); nothing applies until the owner approves. Suppliers are asked to confirm any regulated price in every price request. Ceilings are stated on the quote.
 - **Away mode.** Said on WhatsApp in plain words; the agent must be given boundaries (maximum transaction, airports, excluded clients, always-yes clients) or asks for them. Inside them quotes go out and logistics messages are released automatically; outside, the client is told we cannot help this time. Hard ceiling 240,000 L per away period. Never below the floor, only Jet A-1, new suppliers still need the owner.
 - **Style.** `set_client_email_style` (tone of agent-written notes), `set_quote_template` (wording fields of the quotation), `set_report_format` (standing) and `set_report_note` (next report only), all owner only, all from WhatsApp.
@@ -184,8 +165,6 @@ Buy cost $1.120/L flat; list $1.205. Never at or below cost; below the contract-
 
 
 ## Open items
-- The API does not carry supplier prices, payments, metered litres or the daily sheet yet: Instinct cannot run procurement or finance until it does.
-- Ceiling proposals and supplier search are no longer run here; Instinct has no API event for them yet.
 - Picture payment proofs are not read. No second factor on the panel. Sessions are kept in memory (one instance only).
 - Everything is tested against mocks only.
 

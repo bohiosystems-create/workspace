@@ -54,7 +54,7 @@ export const manageSupplierTool = betaZodTool({
     if (!i.name) return "REFUSED: name is needed"; const r = P.saveSupplier({ name: i.name, country: i.country ?? "unknown", category: i.category ?? "fuel_supply", airports: (i.airports ?? []).filter((a: string) => /^[A-Za-z]{4}$/.test(a)), email: i.email }, "internal"); if (!r.ok) return `REFUSED: ${r.error}`; if (i.status) P.setSupplierStatus(r.id, i.status, "internal"); return `${i.name} saved (${r.id})${i.status ? " as " + i.status : " as a prospect: say 'approve it' to clear it"}.`; },
 });
 export const instinctAcceptTool = betaZodTool({
-  name: "decide_instinct_acceptance", description: "OWNER ONLY. Confirm or refuse a client's acceptance that Instinct reported (it waits in 'list' until the owner decides). Confirming records the sale and starts the fuel arrangements. Only when the owner says so in this conversation.",
+  name: "decide_acceptance", description: "OWNER ONLY. Confirm or refuse a client's acceptance that waits for the owner (it waits in 'list' until the owner decides). Confirming records the sale and starts the fuel arrangements. Only when the owner says so in this conversation.",
   inputSchema: z.object({ action: z.enum(["list", "confirm", "refuse"]), quoteId: z.string().optional() }),
   run: async (i: any) => { if (kind() !== "internal") return "REFUSED: only the owner decides on an acceptance."; const G = await import("../core/instinctGuard.js"); if (i.action === "list") return JSON.stringify(G.pendingAccepts()); if (!i.quoteId) return "REFUSED: which quote (Q-xxxx)?"; return G.decideAccept(String(i.quoteId).toUpperCase(), i.action === "confirm"); },
 });

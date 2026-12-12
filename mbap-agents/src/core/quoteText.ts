@@ -3,6 +3,7 @@ import { runAgent } from "./agent.js";
 import { audit } from "./audit.js";
 import { buildAck } from "./ackModel.js";
 import { touchClient } from "./lifecycle.js";
+import { takeDaily } from "./dailyCaps.js";
 import { sendSms } from "./twilio.js";
 import { sendWhatsAppText, waConfigured } from "./whatsapp.js";
 import { suppress, isSuppressed } from "./outreach.js";
@@ -22,6 +23,7 @@ async function handleQuoteTextInner(m: { channel: "sms" | "whatsapp"; from: stri
   touchClient({ phone: m.from }, now); const num = m.from.replace(/\D/g, ""), key = (m.channel === "sms" ? "sms:" : "wa:") + num;
   if (!cfg().enabled || markProcessed(`q:${m.channel}:${m.id}`)) return "skipped";
   if (OPT_OUT.test(m.text)) { suppress(key, `stop by ${m.channel}`); return "handled"; } if (isSuppressed(key)) return "skipped";
+  if (!takeDaily("ai_request", now, key)) return "skipped"; // a flood: not read by AI today (the owner was told)
   { const w = { phone: num }, open = openQuotesFor(w), job = L.listJobs().find((j) => j.status === "awaiting_details" && j.contact.phone?.replace(/\D/g, "") === num);
     const t = await replyTarget("", m.text, w); void open; void job; // a reference, the only live request, or the AI's reading of which one it is
     if (t.ask) { await askWhichRequest(t.ask, m.text, w, { channel: m.channel }); return "handled"; }

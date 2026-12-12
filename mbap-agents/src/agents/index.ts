@@ -12,9 +12,8 @@ import { DEFAULT_MODEL } from "../core/models.js";
 import { guard } from "../core/taint.js";
 
 /**
- * Only the owner's desk runs here. The sales conversation and the work of the other agents (prospecting, research, procurement, finance
- * reports, logistics emails, marketing, legal, travel, IT) are done by Instinct through /api/v1. What stays in this code is the gate and client
- * intake, the scheduler, and the owner's side: recognising the owner, approvals, away mode, pricing, floor and cap, the second check and the audit log.
+ * The owner's desk: the AI the owner talks to in tellus and by email. Client intake, quotations, logistics, purchasing and the price sheet are run by
+ * code in this server (with tool-less AI readers and writers); no outside agent is connected.
  */
 export const agents: AgentDef[] = [{
   id: "owner-desk", name: "Owner desk", customerFacing: false, model: process.env.MODEL_OWNER_DESK ?? DEFAULT_MODEL(), effort: "low",

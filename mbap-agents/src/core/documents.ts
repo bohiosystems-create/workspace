@@ -25,7 +25,8 @@ import type { AgentDef, Session } from "./types.js";
  *  - the supplier: added to the supplier list as cleared (a signed contract), or the contract's airports added to it
  *  - prices: only a figure written in the contract, at an airport of that supplier, inside the plausible range. It goes live at once
  *    under the same rule as emailed prices (a small move from the price in use), otherwise it waits in the Prices tab
- *  - people at the airfields (refueller, depot, handler, airport operations): only an email address written in the contract
+ *  - people at the airfields (refueller, depot, handler, airport operations): only an email address written in the contract,
+ *    and only at the supplier's own email domain (anyone else is listed for the owner to add by hand)
  *  - operating notes per airport (notice to give, opening hours, minimum uplift, how to book): shown in Logistics and to the desk
  * Nothing in a document can send a message, change a quote or approve anything.
  */
@@ -160,7 +161,7 @@ export async function applyDocument(id: string, text: string, read: DocRead, now
     const unit = ["USD/L", "USD/gal", "USD/bbl", "USD/MT"].includes(String(p?.unit)) ? (p.unit as "USD/L") : "USD/L", validUntil = day(p?.validUntil) ?? day(read.validUntil);
     const r = await recordQuote({ supplierId: sup.id, item, airport: icao, value: Number(raw.replace(/,/g, "")), unit, receivedDate: utcDay(now), validUntil, source: "contract", needsApproval: true, evidence: `contract ${id}: ${raw}` }, "system", now);
     if (!r.ok) { skipped.push(`${label(icao)} ${item} ${raw}: ${r.error}`); continue; }
-    const why = autoBlock(r, validUntil, now);
+    const why = autoBlock(r, validUntil, now, { supplierId: sup.id });
     if (!why && r.pending) { const dd = await decidePrice(r.id, true, "internal", now, true); if (!dd.startsWith("REFUSED")) { applied.push(`${label(icao)} ${item} ${r.usdPerLitre} USD/L from ${sup.name}: now in use (undo below)`); continue; } }
     applied.push(`${label(icao)} ${item} ${r.usdPerLitre} USD/L from ${sup.name}: ${r.duplicate ? "already on file" : `waiting for your approval in Prices${why ? ` (${why})` : ""}`}`);
   }
@@ -171,6 +172,8 @@ export async function applyDocument(id: string, text: string, read: DocRead, now
     if (!email || !has(email)) { skipped.push(`contact ${name || "?"}: ${email ? `${email} is not written in the document` : "no email"}`); continue; }
     if (!airports.includes(icao)) { skipped.push(`contact ${email}: airport ${icao || "?"} not confirmed in the document`); continue; }
     if (!["refueller", "depot", "handler", "airport_ops"].includes(role)) { skipped.push(`contact ${email}: role "${role}" unknown`); continue; }
+    { const dom = (e?: string) => (e ?? "").split("@")[1]?.toLowerCase() ?? "", want = dom(sup?.email); // hidden text in a file could slip in an outsider's address: only the supplier's own domain is added on its own
+      if (!want || dom(email) !== want) { skipped.push(`contact ${email}: ${want ? `not at ${sup!.name}'s own domain (${want})` : "the supplier has no email address on file to compare with"}, so it was not added. If it is right, add it by hand in Logistics`); continue; } }
     if (parties.some((x) => x.icao === icao && x.email === email)) { applied.push(`${label(icao)}: ${email} already in Logistics`); continue; }
     const r = saveParty({ icao, role: role as "refueller", name: name || email, email, phone: short(c?.phone, 40), notes: `from contract ${id}` }, "internal");
     (r.startsWith("REFUSED") ? skipped : applied).push(r.startsWith("REFUSED") ? `contact ${email}: ${r.replace(/^REFUSED:\s*/, "")}` : `${label(icao)}: ${name || email} (${role.replace("_", " ")}, ${email}) added to Logistics`);

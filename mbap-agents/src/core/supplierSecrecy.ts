@@ -1,7 +1,7 @@
 /**
  * House rule: we never say who our suppliers are, to anyone but the owner, for any reason.
  *
- * Every outbound path (email, SMS, WhatsApp, messages queued for Instinct, the /api/v1 views) runs its text through
+ * Every outbound path (email, SMS, WhatsApp) runs its text through
  * withholdSuppliers() just before it leaves. Anything that identifies a supplier we know (its name, its contact's full name,
  * its email address, its own email domain or its phone number) is replaced. A supplier may see its own details in mail
  * addressed to it, never another supplier's. The owner is told each time something is removed.

@@ -2,7 +2,7 @@ import { audit } from "./audit.js";
 import { loadJson, saveJson } from "./persist.js";
 import { runAgent } from "./agent.js";
 import { llmConfigured, FAST_MODEL } from "./models.js";
-import { listSuppliers, recordQuote, decidePrice, ownPreviousPrice, ITEMS, type Item, type Supplier } from "./procurement.js";
+import { listSuppliers, recordQuote, decidePrice, ownerAnchorPrice, autoAppliedToday, ITEMS, type Item, type Supplier } from "./procurement.js";
 import { getSettings } from "./settings.js";
 import { logReply, outreachFor } from "./sourcing.js";
 import { tellOwner } from "./ownerNotify.js";
@@ -39,17 +39,22 @@ export function numberIn(text: string, raw: string): boolean {
   return new RegExp(`(?<![\\d.,])${v.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\d]|[.,]\\d)`).test(text);
 }
 /**
- * Why a checked price must still wait for the owner (null: it may go live at once). It is compared with THIS supplier's own previous price for the
- * same item and airport: a supplier's first price there, a big move, an expired price, or automatic prices switched off always wait.
+ * Why a checked price must still wait for the owner (null: it may go live at once). It is compared with the last price for the same item
+ * and airport that the OWNER set for this supplier (approved, entered or from a contract), never with an automatic one, so a run of small
+ * changes cannot drift the price. Also waits: a supplier's first price there, a price that came in a forwarded mail, more than
+ * AUTO_PER_DAY automatic changes for this supplier today, an expired price, or automatic prices switched off.
  */
-export function autoBlock(r: { id: string; duplicate?: boolean; usdPerLitre: number }, validUntil: string | undefined, now: Date): string | null {
+export const AUTO_PER_DAY = 2;
+export function autoBlock(r: { id: string; duplicate?: boolean; usdPerLitre: number }, validUntil: string | undefined, now: Date, opts: { forwarded?: boolean; supplierId?: string } = {}): string | null {
   const c = getSettings().procurement; if (c.autoApplyPrices === false) return "automatic prices are off in Settings"; if (r.duplicate) return "already on file";
-  const prev = ownPreviousPrice(r.id); if (prev === null) return "this supplier's first price here, so you check it";
+  if (opts.forwarded) return "it came in a forwarded email, so you check it";
+  const prev = ownerAnchorPrice(r.id); if (prev === null) return "no price you set for this supplier here yet, so you check it";
   const pct = +(((r.usdPerLitre - prev) / prev) * 100).toFixed(2), max = c.autoMaxMovePct ?? 5;
-  if (Math.abs(pct) > max) return `it moves ${Math.abs(pct)}% from this supplier's last price (${prev}), more than the ${max}% allowed automatically`;
+  if (Math.abs(pct) > max) return `it moves ${Math.abs(pct)}% from the last price you set for this supplier (${prev}), more than the ${max}% allowed automatically`;
+  if (opts.supplierId && autoAppliedToday(opts.supplierId, now) >= AUTO_PER_DAY) return `this supplier already had ${AUTO_PER_DAY} automatic price changes today`;
   if (validUntil && validUntil < utcDay(now)) return "it has already expired"; return null;
 }
-export async function handleSupplierMail(sup: Supplier, subject: string, body: string, run: Run | null = llmConfigured() ? runAgent : null, now = new Date()): Promise<string> {
+export async function handleSupplierMail(sup: Supplier, subject: string, body: string, run: Run | null = llmConfigured() ? runAgent : null, now = new Date(), opts: { forwarded?: boolean } = {}): Promise<string> {
   const text = `${subject}\n${body}`.slice(0, 12000), lines: string[] = [];
   if (bankChangeWords(text)) { await tellOwner(`Supplier mail mentions bank details: ${sup.name}`, `${sup.name} (${sup.email}) wrote about bank or payment details. Nothing was changed. Before paying anything to a new account, call ${sup.name} on the number you already have on file (not one in the email) and confirm it.\n\nSubject: ${subject.slice(0, 200)}`, `bank-words:${sup.id}:${dubaiDate(now)}`).catch(() => undefined); audit({ type: "supplier_bank_words", supplier: sup.id }); }
   const sourcing = !(sup.status === "approved" || sup.status === "incumbent") && sup.email ? outreachFor(sup.email) : null;
@@ -78,7 +83,7 @@ export async function handleSupplierMail(sup: Supplier, subject: string, body: s
     const validUntil = /^\d{4}-\d{2}-\d{2}$/.test(String(p?.validUntil ?? "")) ? p.validUntil : undefined;
     const r = await recordQuote({ supplierId: sup.id, item, airport: icao, value, unit, receivedDate: utcDay(now), validUntil, source: "email", needsApproval: true, evidence: lineOf(raw) }, "system", now);
     if (!r.ok) { lines.push(`${icao} ${item} ${raw}: not recorded (${r.error})`); continue; }
-    const vs = r.vsCurrent ? ` (${r.vsCurrent.pct > 0 ? "+" : ""}${r.vsCurrent.pct}% vs the price used now)` : "", why = autoBlock(r, validUntil, now);
+    const vs = r.vsCurrent ? ` (${r.vsCurrent.pct > 0 ? "+" : ""}${r.vsCurrent.pct}% vs the price used now)` : "", why = autoBlock(r, validUntil, now, { forwarded: opts.forwarded, supplierId: sup.id });
     if (!why && r.pending) { const d = await decidePrice(r.id, true, "internal", now, true); if (!d.startsWith("REFUSED")) { lines.push(`${icao} ${item}: ${r.usdPerLitre} USD/L now in use${vs}. To undo: tellus, Documents, Undo ${r.id}`); continue; } lines.push(`${icao} ${item}: ${r.usdPerLitre} USD/L waiting for your approval${vs} (${d.replace(/^REFUSED:\s*/, "")})`); continue; }
     lines.push(`${icao} ${item}: ${r.usdPerLitre} USD/L ${r.duplicate ? "already on file" : `waiting for your approval${vs}${why ? `: ${why}` : ""}`}`);
   }

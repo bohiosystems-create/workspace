@@ -105,7 +105,7 @@ table.an{border-collapse:collapse;font-variant-numeric:tabular-nums;font-size:.9
   <button id="cogBtn" class="cog" aria-label="Settings" title="Settings"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button>
 </header>
 
-<div class="ddm hide" id="anaMenu" role="menu"><button id="mBiz" role="menuitem">Business dashboard</button><button id="mTok" role="menuitem">Token spend</button><button id="mRep" role="menuitem">Reports</button></div>
+<div class="ddm hide" id="anaMenu" role="menu"><button id="mBiz" role="menuitem">Business dashboard</button><button id="mTok" role="menuitem">Token spend</button></div>
 <main>
   <section>
 
@@ -130,7 +130,6 @@ table.an{border-collapse:collapse;font-variant-numeric:tabular-nums;font-size:.9
       <div id="aExtra"></div>
       <div class="charts" id="aCharts"></div>
     </div>
-    <div class="view hide" id="repView"><div class="k">Reports written by Instinct (newest first)</div><div id="repBox"></div></div>
 
     <div class="view hide" id="docsView">
       <div class="row" style="justify-content:flex-end;margin:0"><span id="dcMsg" style="flex:1" role="status"></span><input type="file" id="dcFile" accept=".pdf,.txt,.csv,.xlsx" class="hide"><button id="dcPlus" class="plus" title="Upload a contract" aria-label="Upload a contract">+</button></div>
@@ -250,7 +249,7 @@ async function signOut() { try { await fetch("/api/logout", { method: "POST", cr
 async function load() {
   state = await get("/api/state");
   $("ownerShown").textContent = state.ownerEmail || "(set on the server)";
-  const i = state.integrations, off = [[`LLM key (${i.llm.provider})`, i.llm.configured], ["Microsoft 365", i.microsoft365], ["WhatsApp", i.whatsapp], ["Instinct key", i.instinct]].filter((x) => !x[1]).map((x) => x[0]);
+  const i = state.integrations, off = [[`LLM key (${i.llm.provider})`, i.llm.configured], ["Microsoft 365", i.microsoft365], ["WhatsApp", i.whatsapp]].filter((x) => !x[1]).map((x) => x[0]);
   $("missing").textContent = [off.length ? "Not connected: " + off.join(", ") + "." : "", ...(state.setup || [])].filter(Boolean).join(" "); say("lgSetup", (state.setup || []).join(" "));
   get("/api/prices/pending").then((p) => { const n = p.prices.length + p.offers.length; $("tPrices").textContent = "Prices" + (n ? ` (${n})` : ""); }).catch(() => {});
   $("speak").disabled = !state.voice;
@@ -293,13 +292,13 @@ $("spAdd").onclick = async () => { try { const r = await post("/api/suppliers/sa
 $("lpPlus").onclick = () => { const open = $("lpBox").classList.toggle("hide") === false; $("lpPlus").textContent = open ? "\u2212" : "+"; $("lpPlus").setAttribute("aria-expanded", String(open)); };
 $("picker").onchange = () => { sel = $("picker").value; render(); showLog(); };
 
-const TABS = { Chat: "chatView", Quotes: "quotesView", Prices: "pricesView", Logi: "logiView", Docs: "docsView", Rep: "repView", Ana: "anaView" };
+const TABS = { Chat: "chatView", Quotes: "quotesView", Prices: "pricesView", Logi: "logiView", Docs: "docsView", Ana: "anaView" };
 for (const k of Object.keys(TABS)) if ($("t" + k) && k !== "Ana") $("t" + k).onclick = () => tab(k); // Reports and the dashboards open from the Analytics menu
-const anaMenu = (open) => { const m = $("anaMenu"), b = $("tAna"); m.classList.toggle("hide", !open); b.setAttribute("aria-expanded", String(open)); if (open) { const r = b.getBoundingClientRect(); m.style.top = r.bottom + "px"; m.style.left = Math.min(r.left, innerWidth - 216) + "px"; const onRep = !$("repView").classList.contains("hide"), onAna = !$("anaView").classList.contains("hide"); $("mBiz").classList.toggle("on", onAna && $("aWhat").value === "biz"); $("mTok").classList.toggle("on", onAna && $("aWhat").value === "ai"); $("mRep").classList.toggle("on", onRep); } };
+const anaMenu = (open) => { const m = $("anaMenu"), b = $("tAna"); m.classList.toggle("hide", !open); b.setAttribute("aria-expanded", String(open)); if (open) { const r = b.getBoundingClientRect(); m.style.top = r.bottom + "px"; m.style.left = Math.min(r.left, innerWidth - 216) + "px"; const onAna = !$("anaView").classList.contains("hide"); $("mBiz").classList.toggle("on", onAna && $("aWhat").value === "biz"); $("mTok").classList.toggle("on", onAna && $("aWhat").value === "ai"); } };
 $("tAna").onclick = (e) => { e.stopPropagation(); anaMenu($("anaMenu").classList.contains("hide")); };
 document.addEventListener("click", () => anaMenu(false)); addEventListener("resize", () => anaMenu(false)); document.addEventListener("keydown", (e) => { if (e.key === "Escape") anaMenu(false); });
-$("mBiz").onclick = () => { $("aWhat").value = "biz"; tab("Ana"); }; $("mTok").onclick = () => { $("aWhat").value = "ai"; tab("Ana"); }; $("mRep").onclick = () => tab("Rep");
-function tab(k) { $("setView").classList.add("hide"); $("cogBtn").classList.remove("on"); for (const [n, v] of Object.entries(TABS)) { $(v).classList.toggle("hide", v !== TABS[k]); $("t" + n)?.classList.toggle("on", n === k); } if (k === "Rep") $("tAna").classList.add("on"); ({ Quotes: loadQuotes, Prices: loadPrices, Logi: loadLogi, Docs: loadDocs, Rep: loadReports, Ana: loadAnalytics })[k]?.(); } // the tab always reads "Analytics"; the open menu shows which page is on
+$("mBiz").onclick = () => { $("aWhat").value = "biz"; tab("Ana"); }; $("mTok").onclick = () => { $("aWhat").value = "ai"; tab("Ana"); };
+function tab(k) { $("setView").classList.add("hide"); $("cogBtn").classList.remove("on"); for (const [n, v] of Object.entries(TABS)) { $(v).classList.toggle("hide", v !== TABS[k]); $("t" + n)?.classList.toggle("on", n === k); } ({ Quotes: loadQuotes, Prices: loadPrices, Logi: loadLogi, Docs: loadDocs, Ana: loadAnalytics })[k]?.(); } // the tab always reads "Analytics"; the open menu shows which page is on
 $("cogBtn").onclick = () => { if (!$("setView").classList.contains("hide")) return tab("Chat"); for (const [n, v] of Object.entries(TABS)) { $(v).classList.add("hide"); $("t" + n)?.classList.remove("on"); } $("setView").classList.remove("hide"); $("cogBtn").classList.add("on"); loadQuoteSettings(); loadLogi(); };
 
 const say = (id, t) => { $(id).textContent = t; };
@@ -519,13 +518,6 @@ for (const r of ["feeFixed", "feePlan"]) $(r).onchange = () => { $("feeVal").dis
 $("feeSave").onclick = async () => { try { const fixed = $("feeFixed").checked; if (fixed && !(Number($("feeVal").value) > 0)) throw new Error("Type the fee in USD per litre, for example 0.015");
   const r = await post("/api/prices/fee", fixed ? { mode: "fixed", usdPerL: Number($("feeVal").value) } : { mode: "plan" }); if (r.error) throw new Error(r.error); say("feeMsg", r.result); loadQuoteSettings(); } catch (e) { say("feeMsg", e.message); } };
 $("qSave").onclick = async () => { try { const template = {}; for (const [k] of QT_FIELDS) template[k] = $("qt_" + k).value; const a = await post("/api/quotes/settings", { slaMinutes: Number($("qSla").value), nudgeMinutes: Number($("qNudge").value), ackInstantly: $("qAck").checked, autoSend: $("qAuto").checked, autoSendKnownOnly: $("qKnown").checked, autoConfirmAccept: $("qAutoAcc").checked, maxAutoLitres: +$("qMax").value, validityDays: +$("qDays").value, template }); if (a.error) throw new Error(a.error); const b = await post("/api/prices/settings", { chaseLate: $("pChase").checked, feeUsdPerL: $("pFees").value.split(/[ ,;]+/).filter(Boolean).map(Number), salesStart: $("pYear").value, quoteMaxAgeDays: +$("pAge").value, spikePct: +$("pSpike").value, maxCounters: +$("pCtr").value }); if (b.error) throw new Error(b.error); say("qMsg", "Saved"); loadQuoteSettings(); } catch (e) { say("qMsg", e.message); } };
-async function loadReports() {
-  const box = $("repBox"); box.textContent = ""; let d; try { d = await get("/api/reports"); } catch (e) { box.append(el("div", "", e.message)); return; }
-  if (!d.reports.length) { box.append(el("div", "", "No reports yet. Instinct sends them to POST /api/v1/reports.")); return; }
-  for (const r of d.reports) { const it = el("div", "item"), h = el("button", "", `${r.ts.slice(0, 10)}  ${r.title}${r.period ? "  (" + r.period + ")" : ""}  ${r.kind}`), body = el("pre", "hide"); h.style.textAlign = "left";
-    h.onclick = async () => { if (body.classList.contains("hide") && !body.textContent) { try { body.textContent = (await get("/api/reports?id=" + encodeURIComponent(r.id))).body; } catch (e) { body.textContent = e.message; } } body.classList.toggle("hide"); };
-    it.append(h, body); box.append(it); }
-}
 const lgOpen = {};
 async function loadLogi() {
   const d = await get("/api/logistics"), c = d.settings, root = $("lgBox"); let box = root;

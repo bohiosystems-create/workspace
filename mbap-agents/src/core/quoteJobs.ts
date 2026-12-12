@@ -8,6 +8,7 @@ import { mailboxOf } from "./mailboxes.js";
 import { suppress, isSuppressed } from "./outreach.js";
 import { ackText, cfg, markProcessed, mayWrite, unwrite, recordPromise, registerReviewer, notifyAfter, type Quote } from "./quoting.js";
 import { touchClient } from "./lifecycle.js";
+import { takeDaily } from "./dailyCaps.js";
 import { buildAck } from "./ackModel.js";
 import { quoteFromWords, respondToClient } from "./directIntake.js";
 import { hasTestMarker } from "./quoted.js";
@@ -41,6 +42,7 @@ async function handleQuoteMailInner(m: { id: string; subject: string; from: stri
   if (!cfg().enabled || markProcessed("q:" + mailbox + ":" + m.id)) return "skipped";
   if (OPT_OUT.test(m.body)) { suppress(addr, "unsubscribed by email reply"); return "handled"; }
   if (isSuppressed(addr)) return "skipped";
+  if (!takeDaily("ai_request", now, addr)) return "skipped"; // a flood: not read by AI today (the owner was told)
   const subject = (m.subject || "your fuel request").replace(/[\r\n|]+/g, " ").slice(0, 150);
   const dueBy = new Date(Math.ceil((now.getTime() + cfg().slaMinutes * 60_000) / 60_000) * 60_000); recordPromise(addr, dueBy, m.body, now);
   // read first, then ONE email back: the acknowledgement and, if anything is unclear, our questions in the same email, as a reply in the client's thread

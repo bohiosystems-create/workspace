@@ -7,7 +7,7 @@
     "typecheck": "tsc --noEmit",
     "chat": "tsx src/cli.ts",
     "serve": "tsx src/server.ts",
-    "test": "tsx tests/smoke.ts && tsx tests/openrouter.ts && tsx tests/procurement.ts && tsx tests/quotes.ts && tsx tests/logistics.ts && tsx tests/supplierVolume.ts && tsx tests/wa_lines.ts && tsx tests/extract.ts && tsx tests/mailsort.ts && tsx tests/secrecy.ts && tsx tests/phone.ts && tsx tests/fraud.ts && tsx tests/documents.ts && tsx tests/costRef.ts && tsx tests/gate.ts && tsx tests/analytics.ts && tsx tests/aiCosts.ts && tsx tests/intake.ts && tsx tests/server.ts",
+    "test": "tsx tests/smoke.ts && tsx tests/openrouter.ts && tsx tests/procurement.ts && tsx tests/quotes.ts && tsx tests/logistics.ts && tsx tests/supplierVolume.ts && tsx tests/wa_lines.ts && tsx tests/extract.ts && tsx tests/mailsort.ts && tsx tests/secrecy.ts && tsx tests/phone.ts && tsx tests/fraud.ts && tsx tests/documents.ts && tsx tests/costRef.ts && tsx tests/dailyCaps.ts && tsx tests/gate.ts && tsx tests/analytics.ts && tsx tests/aiCosts.ts && tsx tests/intake.ts && tsx tests/server.ts",
     "airports:refresh": "tsx scripts/fetch-airports.ts",
     "tz:refresh": "tsx scripts/refresh-tz.ts",
     "set-password": "tsx scripts/set-password.ts",

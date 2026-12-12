@@ -67,16 +67,16 @@ assert.ok(F.releaseWords("Attached the fuel release for 5Y-ABC")); assert.ok(!F.
   process.env.PRELAUNCH = "1"; const S2 = P.saveSupplier({ name: "Weekly Jet", category: "fuel_supply", country: "Kenya", airports: ["HKJK"], email: "w@weekly.example" }, "internal", T0) as any; P.setSupplierStatus(S2.id, "approved", "internal"); C.setCadence(S2.id, { every: "daily" }, "owner");
   const n = outbox().length, r = await C.chaseLatePrices(new Date("2026-12-20T06:00:00Z")); assert.ok(r.some((l) => /Weekly Jet.*NOT sent \(before launch\)/.test(l))); assert.ok(!outbox().slice(n).some((m) => m.to === "w@weekly.example"), "no real supplier is written to before launch"); delete process.env.PRELAUNCH;
 }
-{ // sourcing: Instinct's candidates; a test quote records "would have been sent"
+{ // sourcing: the agent's candidates; a test quote records "would have been sent"
   const Q = await import("../src/core/quoting.js"), SO = await import("../src/core/sourcing.js"); getSettings().quotes.enabled = true;
   const t = Q.draftQuote({ airport: "FZAA", litres: 5000, company: "TEST" }, { channel: "email", email: "me@test.example", subject: "t" } as any) as any; await SO.openCase(Q.getQuote(t.quote.id)!, T0, (async () => ({ text: "" })) as any);
-  const cs = SO.sourcingForInstinct(); const c = cs.find((x) => x.airport === "FZAA")!; assert.ok(c && !("quoteId" in c) && !JSON.stringify(cs).includes("me@test"), "Instinct sees the airport, never the client");
-  const n = outbox().length, r = await SO.sendEnquiry(c.caseId, { name: "Kin Fuel", email: "sales@kinfuel.example", sourceUrl: "https://kinfuel.example", foundBy: "instinct" }, T0);
+  const c0 = SO.sourcingView().find((x: any) => x.airport === "FZAA")!; assert.ok(c0); const c = { caseId: c0.id };
+  const n = outbox().length, r = await SO.sendEnquiry(c.caseId, { name: "Kin Fuel", email: "sales@kinfuel.example", sourceUrl: "https://kinfuel.example", foundBy: "agent" }, T0);
   assert.match(r, /^TEST: enquiry .* NOT sent/); assert.match(r, /Jet A-1 enquiry/); assert.equal(outbox().length, n, "nothing leaves"); assert.equal(SO.sourcingView().find((x) => x.id === c.caseId)!.outreaches[0].testOnly, true);
   assert.match(await SO.sendEnquiry(c.caseId, { name: "Fake", email: "a@mbapenergy.co" }, T0), /REFUSED: .*imitates/);
   // a real quote: the enquiry goes, the supplier's reply becomes an offer waiting for the owner
   const rq = Q.draftQuote({ airport: "FZAA", litres: 6000, company: "Real Air" }, { channel: "email", email: "ops@realair.example", subject: "r" } as any) as any; await SO.openCase(Q.getQuote(rq.quote.id)!, T0, (async () => ({ text: "" })) as any);
-  const rc = SO.sourcingForInstinct().find((x) => x.airport === "FZAA" && x.caseId !== c.caseId)!; assert.match(await SO.sendEnquiry(rc.caseId, { name: "Kin Fuel", email: "sales@kinfuel.example", sourceUrl: "https://kinfuel.example" }, T0), /sent to Kin Fuel/);
+  const rc = { caseId: SO.sourcingView().find((x: any) => x.airport === "FZAA" && x.id !== c.caseId)!.id }; assert.match(await SO.sendEnquiry(rc.caseId, { name: "Kin Fuel", email: "sales@kinfuel.example", sourceUrl: "https://kinfuel.example" }, T0), /sent to Kin Fuel/);
   const sup = SI.supplierByEmail("sales@kinfuel.example")!; assert.equal(sup.status, "prospect");
   const rr = await SI.handleSupplierMail(sup, "Re: Jet A-1 enquiry", "Dear sir, our into-plane price at FZAA is 1.02 USD/L, valid until 2026-12-30. Payment in advance.", reader({ prices: [{ airport: "FZAA", item: "all_in", value: "1.02", unit: "USD/L", validUntil: "2026-12-30" }] }), T0);
   assert.match(rr, /sourcing reply/); const off = SO.pendingOffers().find((o) => o.email === "sales@kinfuel.example")!; assert.equal(off.priceUsdPerL, 1.02); assert.equal(off.validUntil, "2026-12-30");

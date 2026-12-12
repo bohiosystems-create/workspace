@@ -1,6 +1,6 @@
 import { withCostRef } from "./core/usage.js";
 import { analytics } from "./core/analytics.js";
-import { requestRefIn, aiCosts, openRouterAccount, instinctUsage, requestCosts } from "./core/aiCosts.js";
+import { requestRefIn, aiCosts, openRouterAccount, requestCosts } from "./core/aiCosts.js";
 import { audit } from "./core/audit.js";
 import { passwordMode, verifyLogin, panelUsername, startSession, readSession, endSession, sessionCookie, clearCookie, csrfOk } from "./core/panelAuth.js";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
@@ -22,14 +22,10 @@ import * as QT from "./core/quoting.js";
 import { isTestQuote } from "./core/supplierGuard.js";
 import { computeDailyPrices, currentSheet, overrideRow, raiseFlags } from "./core/dailyPrice.js";
 import { awaitingPrices, pendingPrices, decidePrice, pendingMessages, resolveMessage as resolveSupplierMessage, getSupplier, saveSupplier, setSupplierStatus } from "./core/procurement.js";
-import { pendingOffers, sourcingView, decideOutreach, sourcingForInstinct, sendEnquiry, keepOrClose } from "./core/sourcing.js";
+import { pendingOffers, sourcingView, decideOutreach, keepOrClose } from "./core/sourcing.js";
 import * as LG from "./core/logistics.js";
-import { apiEnabled, authOk } from "./core/instinctRelay.js";
-import { quotesSince, messagesApi, inboundApi, handleEvent } from "./core/instinctApi.js";
-import { sendQueued } from "./core/instinctSend.js";
 import { supplierStatusList, setCadence } from "./core/supplierCadence.js";
-import { addReport, listReports, getReport } from "./core/reports.js";
-import { apiLockedOut, noteApiFail, noteApiUse, clearApiFails, decideAccept, pendingAccepts, noteApiEvent } from "./core/instinctGuard.js";
+import { decideAccept, pendingAccepts } from "./core/instinctGuard.js";
 import { getAirport } from "./data/airports.js";
 import { llmConfigured, provider } from "./core/models.js";
 import { route, runAgent } from "./core/agent.js";
@@ -45,7 +41,6 @@ import { phoneAgentEnabled, voiceAuthOk, voiceTurn, verifyElevenLabs, handlePost
  *   GET  /api/state                 settings + integrations
  *   POST /api/cron/tick             run the scheduler once (for an external cron; bearer MBAP_API_TOKEN)
  *   POST /api/chat                  {session, message}   talk to the owner desk
- *   /api/v1/*                       Instinct's API (own key)
  * Sessions are in memory: use Redis/DB before running more than one instance.
  */
 const here = dirname(fileURLToPath(import.meta.url));
@@ -61,16 +56,22 @@ async function readBody(req: IncomingMessage, limit = 10_000_000): Promise<Buffe
 const fails = new Map<string, number[]>(Object.entries(loadJson<Record<string, number[]>>("login-fails", {})));
 const saveFails = () => { const t = Date.now(); for (const [k, v] of fails) if (!v.some((x) => t - x < 900_000)) fails.delete(k); saveJson("login-fails", Object.fromEntries(fails)); };
 /** What the server has seen of Cloudflare in front of it: shown in Settings when tellus is reachable without Cloudflare Access, or the real visitor address is not used. */
-const edge = { cf: false, access: false, direct: false };
+const edge = { cf: false, access: false, direct: false, directFrom: "" };
 export const edgeWarnings = (): string[] => [
-  ...(edge.cf && process.env.TRUST_PROXY !== "1" ? ["Security: tellus is behind Cloudflare but TRUST_PROXY=1 is not set on the server, so wrong-password lockouts count Cloudflare's address instead of the visitor's. Add TRUST_PROXY=1 to /etc/mbap/mbap.env and restart."] : []),
-  ...(edge.cf && !edge.access ? ["Security: tellus is not behind Cloudflare Access (no Access sign-in was seen). In Cloudflare Zero Trust add an Access application for mbapenergy.com/tellus1 and mbapenergy.com/api/login (only those two: the rest of /api is the website form, Instinct and webhooks), so only you can reach the login."] : []),
+  ...(edge.direct ? ["Security: tellus answered a connection that did not come through the Cloudflare tunnel (from " + edge.directFrom + "). The server should only listen on 127.0.0.1 (HOST unset or 127.0.0.1) and the AWS security group should not open its port."] : []),
+  ...(edge.cf && !edge.access ? ["Security: tellus is not behind Cloudflare Access (no Access sign-in was seen). In Cloudflare Zero Trust add an Access application for mbapenergy.com/tellus1 and mbapenergy.com/api/login (only those two: the rest of /api is the website form and webhooks), so only you can reach the login."] : []),
   ...(process.env.PRELAUNCH !== "1" && !process.env.TURNSTILE_SECRET ? ["Security: the website quote form has no robot check (Cloudflare Turnstile). Set TURNSTILE_SITEKEY and TURNSTILE_SECRET before launch."] : []),
 ];
-/** The visitor's address. Behind Cloudflare (TRUST_PROXY=1) it is CF-Connecting-IP, which Cloudflare sets itself. Never the first X-Forwarded-For entry: a visitor can write that one. */
-const ipOf = (req: IncomingMessage) => String((process.env.TRUST_PROXY === "1" ? req.headers["cf-connecting-ip"] || String(req.headers["x-forwarded-for"] ?? "").split(",").at(-1) : "") || req.socket.remoteAddress || "").trim();
+/**
+ * Proxy trust is locked in code, not an env setting: the Cloudflare tunnel (cloudflared) runs on this machine, so it reaches us from
+ * 127.0.0.1 / ::1. Only a connection from there may tell us the visitor's address (CF-Connecting-IP, which Cloudflare sets itself) or
+ * that the visitor used https. A connection from anywhere else is the visitor itself, and its headers are ignored.
+ * Never the first X-Forwarded-For entry: a visitor can write that one.
+ */
+export const fromTunnel = (req: IncomingMessage) => /^(127\.\d+\.\d+\.\d+|::1|::ffff:127\.\d+\.\d+\.\d+)$/.test(req.socket.remoteAddress ?? "");
+const ipOf = (req: IncomingMessage) => String((fromTunnel(req) ? req.headers["cf-connecting-ip"] || String(req.headers["x-forwarded-for"] ?? "").split(",").at(-1) : "") || req.socket.remoteAddress || "").trim();
 export const lockedOut = (ip: string, now = Date.now()) => (fails.get(ip) ?? []).filter((t) => now - t < 900_000).length >= 10;
-export const clearFails = () => { fails.clear(); saveFails(); clearApiFails(); };
+export const clearFails = () => { fails.clear(); saveFails(); };
 export const noteFail = (ip: string, now = Date.now()) => { const l = (fails.get(ip) ?? []).filter((t) => now - t < 900_000); l.push(now); fails.set(ip, l); saveFails(); };
 const SEC_HEADERS: Record<string, string> = { "x-content-type-options": "nosniff", "x-frame-options": "DENY", "referrer-policy": "no-referrer", "permissions-policy": "camera=(), geolocation=(), payment=()", "strict-transport-security": "max-age=31536000; includeSubDomains", "content-security-policy": "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'", "cache-control": "no-store" };
 const bearerOk = (req: IncomingMessage): boolean => {
@@ -78,7 +79,7 @@ const bearerOk = (req: IncomingMessage): boolean => {
   const got = Buffer.from(String(req.headers.authorization ?? "")), want = Buffer.from(`Bearer ${token}`);
   return got.length === want.length && timingSafeEqual(got, want);
 };
-const isHttps = (req: IncomingMessage) => !!(req.socket as { encrypted?: boolean }).encrypted || (process.env.TRUST_PROXY === "1" && String(req.headers["x-forwarded-proto"] ?? "").split(",")[0].trim() === "https");
+const isHttps = (req: IncomingMessage) => !!(req.socket as { encrypted?: boolean }).encrypted || (fromTunnel(req) && String(req.headers["x-forwarded-proto"] ?? "").split(",")[0].trim() === "https");
 /** With MBAP_PASSWORD_HASH set, the panel needs a signed-in session (and the CSRF header for changes); the bearer token then opens only the external cron route. Without it, the old token login applies. */
 function authed(req: IncomingMessage, path = ""): boolean {
   if (!passwordMode()) return bearerOk(req);
@@ -107,7 +108,8 @@ function sitePage(path: string): { headers: Record<string, string>; body: Buffer
 
 createServer(async (req, res) => {
   for (const [k, v] of Object.entries(SEC_HEADERS)) res.setHeader(k, v);
-  if (req.headers["cf-connecting-ip"]) { edge.cf = true; if (req.headers["cf-access-jwt-assertion"]) edge.access = true; }
+  if (!fromTunnel(req)) { if (!edge.direct) { edge.direct = true; edge.directFrom = String(req.socket.remoteAddress ?? "?"); } }
+  else if (req.headers["cf-connecting-ip"]) { edge.cf = true; if (req.headers["cf-access-jwt-assertion"]) edge.access = true; }
   try {
     const url = new URL(req.url ?? "/", "http://x");
     const path = url.pathname;
@@ -150,25 +152,7 @@ createServer(async (req, res) => {
       if (!verifyElevenLabs(raw, String(req.headers["elevenlabs-signature"] ?? ""))) { audit({ type: "webhook_bad_signature", hook: "elevenlabs", ip: ipOf(req) }); return json(res, 401, { error: "bad signature" }); }
       json(res, 200, { ok: true }); let p: unknown; try { p = JSON.parse(raw); } catch { return; } void handlePostCall(p).catch((e) => console.error("post-call:", e)); return;
     }
-    if (path.startsWith("/api/v1/")) { // Instinct: its own key, never the panel token
-      if (!apiEnabled()) return json(res, 404, { error: "not enabled" }); const ip = ipOf(req);
-      if (apiLockedOut(ip)) return json(res, 429, { error: "too many failed attempts: try again in 15 minutes" });
-      if (!authOk(String(req.headers.authorization ?? ""))) { await noteApiFail(ip, path); return json(res, 401, { error: "unauthorized" }); }
-      noteApiUse(ip, req.method ?? "GET", path);
-      const since = url.searchParams.get("since") || undefined; if (since && Number.isNaN(Date.parse(since))) return json(res, 400, { error: "since must be an ISO timestamp" });
-      if (req.method === "GET" && path === "/api/v1/quotes") return json(res, 200, quotesSince(since)); if (req.method === "GET" && path === "/api/v1/messages") return json(res, 200, messagesApi(since)); if (req.method === "GET" && path === "/api/v1/inbound") return json(res, 200, inboundApi(since));
-      if (req.method === "GET" && path === "/api/v1/sourcing") return json(res, 200, { cases: sourcingForInstinct() });
-      { const sc = /^\/api\/v1\/sourcing\/(S-\d{4})\/candidates$/.exec(path); if (req.method === "POST" && sc) { let b: any; try { b = JSON.parse((await readBody(req, 20_000)).toString() || "{}"); } catch { return json(res, 400, { error: "invalid JSON" }); }
-        const name = typeof b?.name === "string" ? b.name.trim().slice(0, 100) : "", email = typeof b?.email === "string" ? b.email.trim().toLowerCase().slice(0, 120) : "", src = typeof b?.sourceUrl === "string" ? b.sourceUrl.trim().slice(0, 300) : "";
-        if (!name || !email) return json(res, 400, { error: "name and email are required" }); if (!/^https:\/\/\S+$/.test(src)) return json(res, 400, { error: "sourceUrl (https) is required: the page where you found this supplier" });
-        const r = await sendEnquiry(sc[1], { name, email, sourceUrl: src, foundBy: "instinct" }); noteApiEvent(`sourcing ${sc[1]}: candidate ${email.split("@")[1]} -> ${r.split("\n")[0].slice(0, 80)}`);
-        return json(res, r.startsWith("REFUSED") ? 400 : 200, r.startsWith("REFUSED") ? { error: r } : { result: r.startsWith("TEST") ? "test_only" : r.startsWith("already") ? "duplicate" : "sent", detail: r.split("\n")[0] }); } }
-      { const sm = /^\/api\/v1\/messages\/(M-\d{5})\/send$/.exec(path); if (req.method === "POST" && sm) { const r = await sendQueued(sm[1]); return json(res, r.status, r.body); } }
-      if (req.method === "POST" && path === "/api/v1/reports") { let b: unknown; try { b = JSON.parse((await readBody(req, 1_000_000)).toString() || "{}"); } catch { return json(res, 400, { error: "invalid JSON" }); } const r = addReport(b); if (r.status === 200) noteApiEvent(`report ${(r.body as any).id}: ${String((b as any).title ?? "").slice(0, 100)}`); return json(res, r.status, r.body); }
-      if (req.method === "POST" && path === "/api/v1/usage") { let b: unknown; try { b = JSON.parse((await readBody(req, 200_000)).toString() || "{}"); } catch { return json(res, 400, { error: "invalid JSON" }); } const r = instinctUsage(b); return json(res, r.status, r.body); }
-      if (req.method === "POST" && path === "/api/v1/events") { let b: unknown; try { b = JSON.parse((await readBody(req, 100_000)).toString() || "{}"); } catch { return json(res, 400, { error: "invalid JSON" }); } const r = await handleEvent(b); return json(res, r.status, r.body); }
-      return json(res, 404, { error: "unknown endpoint" });
-    }
+    if (path.startsWith("/api/v1/")) return json(res, 410, { error: "this API was removed" }); // Instinct (the outside sales agent) was removed: no outside system reads or sends anything
     if (path === "/api/login" && req.method === "POST") {
       const ip = ipOf(req); if (!passwordMode()) return json(res, 404, { error: "password login is not set up: run npm run set-password" });
       if (lockedOut(ip)) { audit({ type: "panel_locked_out", ip }); return json(res, 429, { error: "too many failed attempts: try again in 15 minutes" }); }
@@ -186,7 +170,7 @@ createServer(async (req, res) => {
     const s = getSettings();
     if (req.method === "GET" && path === "/api/state") {
       return json(res, 200, { ownerEmail: s.ownerEmail, timezone: s.timezone, voice: voiceEnabled(),
-        whatsappLines: Object.values(lines()).length, integrations: { llm: { provider: provider(), configured: llmConfigured() }, microsoft365: graphConfigured(), whatsapp: waConfigured(), elevenlabs: voiceEnabled(), instinct: apiEnabled() },
+        whatsappLines: Object.values(lines()).length, integrations: { llm: { provider: provider(), configured: llmConfigured() }, microsoft365: graphConfigured(), whatsapp: waConfigured(), elevenlabs: voiceEnabled() },
         setup: ((m) => [...edgeWarnings(), ...(m.length ? [`No refueller on file for ${m.join(", ")}: add one in Logistics (+) before launch, or nobody can be asked to fuel there.`] : [])])(LG.airportsWithoutRefueller()),
         agents: agents.map((a) => ({ id: a.id, name: a.name, audience: "internal", model: a.model, tools: a.tools.length, mailbox: mailboxOf(a.id) ?? null, ...s.agents[a.id] })) });
     }
@@ -221,7 +205,6 @@ createServer(async (req, res) => {
       saveSettings(); return json(res, 200, { settings: c, templateMissing: QT.templateMissing() });
     }
     if (req.method === "POST" && path === "/api/quotes/client-price") { const b = JSON.parse((await readBody(req, 5_000)).toString() || "{}") as Record<string, any>, r = await QT.setClientPrice(String(b.id ?? ""), Number(b.usdPerL)); return r.startsWith("REFUSED") || r === "unknown quote" ? json(res, 400, { error: r }) : json(res, 200, { result: r }); }
-    if (req.method === "GET" && path === "/api/reports") { const id = url.searchParams.get("id"); if (id) { const r = getReport(id); return r ? json(res, 200, r) : json(res, 404, { error: "unknown report" }); } return json(res, 200, { reports: listReports() }); }
     if (req.method === "GET" && path === "/api/instinct/accepts") return json(res, 200, { accepts: pendingAccepts().map((p) => { const q = QT.getQuote(p.quoteId); return { ...p, code: undefined, client: q ? q.contact.company ?? q.contact.name ?? q.contact.email ?? q.contact.phone : undefined, airport: q?.airport, litres: q?.litres, priceUsdPerL: q?.priceUsdPerL, validUntil: q?.validUntil, test: q ? isTestQuote(q) : false }; }) });
     if (req.method === "POST" && path === "/api/instinct/accept") { const b = JSON.parse((await readBody(req, 5_000)).toString() || "{}") as Record<string, any>; if (b.decision !== "confirm" && b.decision !== "refuse") return json(res, 400, { error: "decision must be confirm or refuse" }); const r = await decideAccept(String(b.quoteId ?? "").toUpperCase(), b.decision === "confirm"); return /no acceptance is waiting|not recorded/.test(r) ? json(res, 400, { error: r }) : json(res, 200, { result: r }); }
     if (req.method === "POST" && path === "/api/quotes/decision") {

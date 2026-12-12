@@ -40,16 +40,6 @@ const down = (async () => new Response("x", { status: 401 })) as typeof fetch;
 const c = await openRouterAccount(down, Date.now()); assert.equal(c.ok, false); assert.match(c.error!, /OpenRouter 401/);
 console.log("ai costs ok");
 
-// Instinct reports its own calls; bad figures are refused whole
-{ const { instinctUsage } = await import("../src/core/aiCosts.js"); const { readUsage } = await import("../src/core/usage.js");
-  const t = new Date("2026-12-09T12:00:00Z");
-  assert.deepEqual(instinctUsage({ model: "anthropic/claude-sonnet-5.5", inputTokens: 1200, outputTokens: 300, costUsd: 0.011, ts: "2026-12-09T11:00:00Z" }, t), { status: 200, body: { recorded: 1, estimated: 0 } });
-  assert.equal(instinctUsage({ calls: [{ model: "m", costUsd: 0.01 }, { model: "m", costUsd: 99 }] }, t).status, 400, "one bad call refuses the batch");
-  assert.equal(instinctUsage({ model: "m", costUsd: 0.01, ts: "2026-11-01T00:00:00Z" }, t).status, 400, "old times refused");
-  assert.equal(instinctUsage({ model: "m", costUsd: 0.01, inputTokens: 1.5 }, t).status, 400);
-  assert.equal(instinctUsage({ costUsd: 0.01 }, t).status, 400);
-  const mine = readUsage().filter((u) => u.agent === "instinct"); assert.equal(mine.length, 1); assert.deepEqual([mine[0].ts, mine[0].inTok, mine[0].outTok, mine[0].costUsd], ["2026-12-09T11:00:00.000Z", 1200, 300, 0.011]);
-  console.log("instinct usage ok"); }
 
 // cost per request: every cost goes to the request it served; quote stage until the client accepted, fulfil after
 { const { requestCosts } = await import("../src/core/aiCosts.js"); const { withCostRef, recordUsage, readUsage, contactRef } = await import("../src/core/usage.js"); const { saveJson } = await import("../src/core/persist.js");
@@ -84,26 +74,17 @@ console.log("ai costs ok");
   assert.deepEqual([b.stage, b.quoteUsd, b.fulfilUsd], ["sent", 0.07, 0]);
   assert.deepEqual([r.summary.requests, r.summary.fulfilled, r.summary.avgAnswerQuoteUsd, r.summary.avgFulfilUsd, r.summary.avgFullUsd, r.summary.sharedUsd, r.summary.sharedAiCalls], [2, 1, 0.115, 0.33, 0.49, 0.42, 2]);
   delete process.env.MSG_PRICE_USD;
-  // Instinct can tag its calls with the quote, the job or the client
-  const { instinctUsage } = await import("../src/core/aiCosts.js"), t = new Date("2026-12-09T12:00:00Z");
-  assert.equal(instinctUsage({ calls: [{ model: "m", costUsd: 0.01, jobId: "U-0001" }, { model: "m", costUsd: 0.01, contactEmail: "Ops@Air.example" }, { model: "m", costUsd: 0.01, quoteId: "Q-0003" }] }, t).status, 200);
-  assert.deepEqual(readUsage().slice(-3).map((u) => u.ref), ["Q-0002", "contact:ops@air.example", "Q-0003"]);
-  assert.equal(instinctUsage({ model: "m", costUsd: 0.01, jobId: "U-9999" }, t).status, 400);
   console.log("cost per request ok"); }
 
-// Instinct cannot see its dollars: tokens are priced from the model's list price, marked as estimated
-{ const { instinctUsage } = await import("../src/core/aiCosts.js"); const { readUsage } = await import("../src/core/usage.js"); const { saveJson } = await import("../src/core/persist.js"); const { modelPricesIfDue, loadCatalog, priceFor } = await import("../src/core/modelCatalog.js");
+// model list prices
+{ const { saveJson } = await import("../src/core/persist.js"); const { modelPricesIfDue, loadCatalog, priceFor } = await import("../src/core/modelCatalog.js");
   saveJson("model-catalog", { fetched: "2026-12-09T00:00:00Z", models: [{ id: "anthropic/claude-sonnet-5.5", name: "S", ctx: 1, inPerM: 3, outPerM: 15, tools: true, reasoning: true }] });
   assert.equal(priceFor("Claude Sonnet 5.5")?.id, "anthropic/claude-sonnet-5.5"); assert.equal(priceFor("anthropic/claude-opus-5.5")?.id, "claude-opus-5-5", "falls back to the direct list"); assert.equal(priceFor("gpt-x"), null);
-  const t = new Date("2026-12-09T12:00:00Z");
-  const r = instinctUsage({ calls: [{ model: "anthropic/claude-sonnet-5.5", inputTokens: 10000, outputTokens: 2000, costUsd: 0, quoteId: "Q-0001" }, { model: "Claude Sonnet 5.5", inputTokens: 1000, outputTokens: 0 }, { model: "gpt-x", inputTokens: 5, outputTokens: 5 }, { model: "anthropic/claude-sonnet-5.5", costUsd: 0.2 }] }, t);
-  assert.deepEqual(r, { status: 200, body: { recorded: 4, estimated: 2, unpriced: ["gpt-x"], note: (r.body as any).note } });
-  const last = readUsage().slice(-4); assert.deepEqual(last.map((u) => [u.costUsd, u.est]), [[0.06, true], [0.003, true], [undefined, undefined], [0.2, undefined]], "0 + tokens = estimate; a reported cost is kept");
   // the catalogue refreshes once a day, retries at most hourly
   let calls = 0; const f = (async () => { calls++; return new Response(JSON.stringify({ data: [{ id: "a/b", pricing: { prompt: "0.000001", completion: "0.000002" } }] })); }) as typeof fetch;
   await modelPricesIfDue(Date.parse("2026-12-09T12:00:00Z"), f); assert.equal(calls, 0, "fresh: no fetch");
   await modelPricesIfDue(Date.parse("2026-12-10T12:00:00Z"), f); assert.equal(calls, 1); assert.deepEqual(loadCatalog().models.map((m) => [m.id, m.inPerM, m.outPerM]), [["a/b", 1, 2]]);
-  console.log("instinct pricing ok"); }
+  console.log("model prices ok"); }
 { const { aiCosts } = await import("../src/core/aiCosts.js"), t = new Date("2026-12-09T12:00:00Z");
   const u = [{ ts: "2026-12-09T10:00:00Z", type: "llm", agent: "sdr-ae", model: "m", qty: 1, costUsd: 0.01, inTok: 100, outTok: 10 }, { ts: "2026-12-09T10:00:00Z", type: "llm", agent: "instinct", model: "m", qty: 1, costUsd: 5, inTok: 9000, outTok: 900 }] as any;
   const r = aiCosts({ from: "2026-12-09", to: "2026-12-09" }, {}, t, u); assert.deepEqual([r.totals.costUsd, r.totals.calls, r.byAgent.some((a: any) => /instinct/i.test(JSON.stringify(a)))], [0.01, 1, false], "Instinct (a fixed subscription) is never in the AI cost figures");

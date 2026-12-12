@@ -59,7 +59,6 @@ assert.deepEqual(configWarnings(base as any), [], "the two-address set-up is cle
 assert.match(configWarnings({ ...base, REPORT_TO: "rfq@mbapenergy.com" } as any)[0], /also a mailbox the server reads/);
 assert.match(configWarnings({ ...base, TURNSTILE_SECRET: "x" } as any)[0], /every website request is refused/);
 assert.match(configWarnings({ ...base, TURNSTILE_SITEKEY: "x" } as any)[0], /never verified/);
-assert.match(configWarnings({ ...base, INSTINCT_MAILBOX: "rfq@mbapenergy.com" } as any)[0], /Leave it unset/);
 console.log("mailsort ok");
 
 // ---------------------------------------------------------------- before operations start: one fixed thank-you, nothing else

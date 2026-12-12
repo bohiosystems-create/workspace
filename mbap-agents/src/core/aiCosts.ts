@@ -16,7 +16,7 @@ export interface AiBucket { key: string; costUsd: number; calls: number; inTok: 
 interface Row { name: string; calls: number; costUsd: number; inTok: number; outTok: number }
 const r4 = (n: number) => Math.round(n * 1e4) / 1e4;
 
-/** Instinct is a fixed subscription, booked as a separate expense: its calls never count in the AI cost figures. */
+/** Old entries reported by Instinct (removed) never count in the AI cost figures. */
 const metered = (u: Usage) => u.agent !== "instinct";
 /** The one request an owner-desk message is about ("payment received for Q-0006", "U-0001 fuelled"), so its cost lands on that request. None when it names no request or several. */
 export function requestRefIn(text: string): string | undefined {
@@ -67,39 +67,6 @@ export async function openRouterAccount(f: typeof fetch = fetch, now = Date.now(
   cache = { at: now, v }; return v;
 }
 export const _resetOrCache = () => { cache = null; };
-
-/**
- * Instinct reports its own AI calls (POST /api/v1/usage) so tellus shows them beside ours, under "Instinct".
- * Body: one call { model, inputTokens, outputTokens, costUsd, ts?, quoteId? | jobId? | contactEmail? | contactPhone? } or { calls: [up to 200 of those] }.
- * The quote (or job, or the client before the quote exists) puts the call into that request's cost. Figures are checked, never trusted blindly:
- * a cost must be 0..50 USD per call, tokens 0..5M, a time (if given) within the last 7 days and not in the future.
- * Without a cost (or with 0), the tokens are priced from the model's list price (the OpenRouter catalogue) and marked as estimated.
- */
-export function instinctUsage(b: unknown, now = new Date()): { status: number; body: unknown } {
-  const list = Array.isArray((b as any)?.calls) ? (b as any).calls : [b];
-  if (!list.length || list.length > 200) return { status: 400, body: { error: "send 1 to 200 calls" } };
-  let estimated = 0; const unpriced = new Set<string>();
-  const ok: Omit<Usage, "ts">[] & { ts?: string }[] = [], tok = (v: unknown) => (v === undefined ? 0 : Number.isInteger(v) && (v as number) >= 0 && (v as number) <= 5e6 ? (v as number) : NaN);
-  for (const [i, c] of list.entries()) {
-    const model = typeof c?.model === "string" ? c.model.trim().slice(0, 100) : "", cost = c?.costUsd, inT = tok(c?.inputTokens), outT = tok(c?.outputTokens);
-    if (!model) return { status: 400, body: { error: `call ${i}: model is required` } };
-    if (cost !== undefined && cost !== null && !(typeof cost === "number" && cost >= 0 && cost <= 50)) return { status: 400, body: { error: `call ${i}: costUsd, if given, must be a number from 0 to 50` } };
-    if (Number.isNaN(inT) || Number.isNaN(outT)) return { status: 400, body: { error: `call ${i}: inputTokens and outputTokens must be whole numbers from 0 to 5,000,000` } };
-    let ts: string | undefined; if (c?.ts !== undefined) { const t = Date.parse(String(c.ts)); if (Number.isNaN(t) || t > now.getTime() + 5 * 60e3 || t < now.getTime() - 7 * 864e5) return { status: 400, body: { error: `call ${i}: ts must be an ISO time within the last 7 days` } }; ts = new Date(t).toISOString(); }
-    let ref: string | undefined; const qid = typeof c?.quoteId === "string" ? c.quoteId.trim() : "", jid = typeof c?.jobId === "string" ? c.jobId.trim() : "";
-    if (qid) { if (!/^Q-\d{4,}$/.test(qid)) return { status: 400, body: { error: `call ${i}: quoteId looks like Q-0001` } }; ref = qid; }
-    else if (jid) { const j = loadJson<{ jobs: Job[] }>("logistics", { jobs: [] } as any).jobs?.find((x) => x.id === jid); if (!j) return { status: 400, body: { error: `call ${i}: unknown jobId` } }; ref = j.quoteId; }
-    else { const e = typeof c?.contactEmail === "string" ? c.contactEmail.trim().toLowerCase().slice(0, 120) : "", ph = typeof c?.contactPhone === "string" ? c.contactPhone.replace(/\D/g, "").slice(0, 20) : ""; if (e || ph) ref = e ? `contact:${e}` : `contact:${ph}`; }
-    // no cost (or 0) with tokens: price the tokens from the model's list price, marked as an estimate; an unknown model is kept unpriced and reported back
-    let usd: number | undefined = typeof cost === "number" && cost > 0 ? cost : undefined, est = false;
-    if (usd === undefined && inT + outT > 0) { const p = priceFor(model); if (p) { usd = +((inT * p.inPerM + outT * p.outPerM) / 1e6).toFixed(6); est = true; } else unpriced.add(model); }
-    else if (usd === undefined && cost === 0) usd = 0;
-    if (est) estimated++;
-    ok.push({ type: "llm", agent: "instinct", model, qty: 1, ...(usd !== undefined ? { costUsd: usd } : {}), ...(est ? { est: true } : {}), inTok: inT, outTok: outT, ...(ts ? { ts } : {}), ...(ref ? { ref } : {}) } as any);
-  }
-  for (const u of ok) recordUsage(u as any);
-  return { status: 200, body: { recorded: ok.length, estimated, ...(unpriced.size ? { unpriced: [...unpriced], note: "No list price for these models: send costUsd, or the model id as OpenRouter writes it (for example anthropic/claude-sonnet-5.5)." } : {}) } };
-}
 
 /**
  * The cost of each client request, from first contact to delivery. Every recorded cost carries the request it served (usage.ref):

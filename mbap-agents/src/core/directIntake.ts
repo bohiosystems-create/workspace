@@ -8,7 +8,7 @@ import { getSettings } from "./settings.js";
 import * as Q from "./quoting.js";
 import * as L from "./logistics.js";
 import { getAirport } from "../data/airports.js";
-import { fillFromText } from "./instinctApi.js";
+import { fillFromText } from "./textFill.js";
 import { holdAccept, pendingAccept, decideAccept, askOwnerToConfirm } from "./instinctGuard.js";
 import { scanAircraft, scanRegistration, scanQuantities, resolveDate } from "./extract.js";
 import { looksInternal } from "./instinctRelay.js";

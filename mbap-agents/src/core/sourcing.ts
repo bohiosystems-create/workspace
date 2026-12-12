@@ -121,7 +121,6 @@ export async function sweepSourcing(now = new Date()): Promise<string[]> {
 }
 async function clientNote(q: Quote, text: string) { const { sendClientNote } = await import("./lifecycle.js"); return sendClientNote(q, `Re: your fuel request (${q.id})`, text); }
 /** For Instinct: what to search for. No client, no price, no supplier names it did not find itself. */
-export const sourcingForInstinct = () => cases(true).filter((c) => c.status !== "priced").map((c) => ({ caseId: c.id, airport: c.airport, airportName: getAirport(c.airport)?.name ?? null, city: (getAirport(c.airport) as any)?.city ?? null, country: (getAirport(c.airport) as any)?.country ?? null, upliftDate: c.upliftDate ?? null, enquiries: c.outreaches.length, limit: c.extraApproved ? null : MAX_OUTREACH, sentForReal: realSent(c), alreadyAsked: c.outreaches.map((o) => o.email.split("@")[1]) }));
 /** For tellus: every case with its enquiries (sent or test-only) and replies. */
 export const sourcingView = () => cases().slice(-30).reverse().map((c) => ({ id: c.id, airport: c.airport, quoteId: c.quoteId, status: c.status, started: c.started, quietAsked: !!c.quietAskedAt, closedNote: c.closedNote, outreaches: c.outreaches.map((o) => ({ id: o.id, name: o.name, email: o.email, testOnly: !!o.testOnly, foundBy: o.foundBy, sourceUrl: o.sourceUrl, sentAt: o.sentAt, replied: !!o.reply, priceUsdPerL: o.reply?.priceUsdPerL, approved: !!o.approved, rejected: !!o.rejected })) }));
 /** Offers from sourcing replies that wait for the owner (approve = the supplier is cleared at that price). */

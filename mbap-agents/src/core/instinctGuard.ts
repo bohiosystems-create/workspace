@@ -1,67 +1,18 @@
 import { waConfigured } from "./whatsapp.js";
-import { dubaiDay } from "./clock.js";
 import { randomBytes } from "node:crypto";
 import { audit } from "./audit.js";
 import { loadJson, saveJson } from "./persist.js";
 import { tellOwner } from "./ownerNotify.js";
 import { isOwnerNumber } from "./lines.js";
-import { messagesSince } from "./instinctRelay.js";
 import * as Q from "./quoting.js";
 import { judgeOwnerDecision } from "./replyJudge.js";
 import { withCostRef } from "./usage.js";
 import * as L from "./logistics.js";
 
 /**
- * Guards around Instinct's API key (/api/v1):
- *  (a) wrong keys: 10 in 15 minutes from one address block that address for 15 minutes, and the owner is told at once;
- *  (b) a daily email to the owner listing everything Instinct did through the API the day before (Dubai time);
- *  (c) a client's acceptance sent by Instinct is held until the owner confirms it: no sale, booking or logistics job before that.
+ * A client's acceptance is held until the owner confirms it: no sale, booking or logistics job before that.
+ * (Instinct, the external sales agent, was removed on the owner's request on 12 Dec 2026: no outside system reads or sends anything any more.)
  */
-
-// ---- (a) wrong keys -------------------------------------------------------------------------------------------
-const WINDOW = 15 * 60_000, LIMIT = 10;
-// kept on disk, so a restart does not wipe the count of wrong keys
-let failsMem: Map<string, number[]> | null = null; const alerted = new Map<string, number>();
-const failMap = () => (failsMem ??= new Map(Object.entries(loadJson<Record<string, number[]>>("api-fails", {}))));
-const saveApiFails = () => { const t = Date.now(), f = failMap(); for (const [k, v] of f) if (!v.some((x) => t - x < WINDOW)) f.delete(k); saveJson("api-fails", Object.fromEntries(f)); };
-export const apiLockedOut = (ip: string, now = Date.now()) => (failMap().get(ip) ?? []).filter((t) => now - t < WINDOW).length >= LIMIT;
-export const clearApiFails = () => { failMap().clear(); saveApiFails(); alerted.clear(); };
-export async function noteApiFail(ip: string, path: string, now = new Date()): Promise<void> {
-  const fails = failMap(), t = now.getTime(), l = (fails.get(ip) ?? []).filter((x) => t - x < WINDOW); l.push(t); fails.set(ip, l); saveApiFails();
-  audit({ type: "instinct_bad_key", ip, path }); bump(now, (d) => { d.badKeys++; });
-  if (l.length >= LIMIT && t - (alerted.get(ip) ?? 0) > 3_600_000) {
-    alerted.set(ip, t); audit({ type: "instinct_locked_out", ip }); bump(now, (d) => { if (!d.blocked.includes(ip)) d.blocked.push(ip); });
-    await tellOwner("ALERT: repeated wrong keys on the Instinct API", `Someone tried the Instinct API with a wrong key ${l.length} times in 15 minutes from address ${ip}. That address is blocked for 15 minutes and nothing was opened.\n\nIf Instinct itself stopped working at the same time, its key may be wrong. If not, someone is guessing: no action is needed, but if it keeps happening, change the key (INSTINCT_API_KEY) and give Instinct the new one.`, `instinct-lock:${ip}`).catch(() => undefined);
-  }
-}
-
-// ---- (b) daily activity report ----------------------------------------------------------------------------------
-interface Day { reads: Record<string, number>; ips: Record<string, number>; events: string[]; badKeys: number; blocked: string[] }
-type Store = { days: Record<string, Day>; sentFor?: string };
-// daily report bookkeeping runs on the Dubai day (a schedule): clock.ts
-const load = (): Store => loadJson<Store>("instinct-activity", { days: {} });
-function bump(now: Date, f: (d: Day) => void) {
-  const s = load(), k = dubaiDay(now); const d = (s.days[k] ??= { reads: {}, ips: {}, events: [], badKeys: 0, blocked: [] }); f(d); d.events = d.events.slice(-300);
-  for (const old of Object.keys(s.days).sort().slice(0, -8)) delete s.days[old]; saveJson("instinct-activity", s);
-}
-/** A request that came in with the right key. */
-export function noteApiUse(ip: string, method: string, path: string, now = new Date()) { bump(now, (d) => { d.ips[ip] = (d.ips[ip] ?? 0) + 1; if (method === "GET") d.reads[path] = (d.reads[path] ?? 0) + 1; }); }
-/** One line per event Instinct sent (request, reply, acceptance, new quotation) and what came of it. */
-export function noteApiEvent(line: string, now = new Date()) { const hm = new Date(now.getTime() + 4 * 3_600_000).toISOString().slice(11, 16); bump(now, (d) => { d.events.push(`${hm} ${line.slice(0, 300)}`); }); }
-
-export function dailyReport(day: string): string | null {
-  const d = load().days[day], out = messagesSince(new Date(Date.parse(`${day}T00:00:00+04:00`)).toISOString(), 100_000).filter((m) => dubaiDay(new Date(m.ts)) === day);
-  if (!d && !out.length) return null;
-  const x = d ?? { reads: {}, ips: {}, events: [], badKeys: 0, blocked: [] }, reads = Object.entries(x.reads).map(([p, n]) => `${p.replace("/api/v1/", "")} ${n}`).join(", ") || "none";
-  const ips = Object.entries(x.ips).sort((a, b) => b[1] - a[1]).map(([ip, n]) => `${ip} (${n})`).join(", ") || "none";
-  return [`What Instinct did through the API on ${day} (Dubai time).`, "",
-    `Reads: ${reads}.`, `Addresses that used the right key: ${ips}. If an address appears that is not Instinct's, the key may have leaked: change it.`,
-    `Wrong-key attempts: ${x.badKeys}${x.blocked.length ? `; blocked: ${x.blocked.join(", ")}` : ""}.`, "",
-    `Requests and answers Instinct sent (${x.events.length}):`, ...(x.events.length ? x.events.map((e) => `- ${e}`) : ["- none"]), "",
-    `Messages m.b.a.p. gave Instinct to send to clients (${out.length}). Compare them with what clients actually received:`, ...(out.length ? out.map((m) => `- ${m.id} ${m.ts.slice(11, 16)} UTC to ${m.to.email ?? m.to.phone ?? "?"}: ${m.subject}`) : ["- none"]),
-  ].join("\n");
-}
-/* The daily "Instinct daily report" email was removed at the owner's request (11 Dec 2026). The figures are still collected (dailyReport). */
 
 // ---- (c) acceptances wait for the owner ------------------------------------------------------------------------
 interface Pending { quoteId: string; details: Omit<L.SaleInput, "quoteId">; at: string; code: string }
@@ -89,10 +40,10 @@ export async function askOwnerToConfirm(quoteId: string): Promise<void> {
 export async function decideAccept(quoteId: string, confirm: boolean, now = new Date()): Promise<string> {
   const s = pend(), p = s[quoteId]; if (!p) return `${quoteId}: no acceptance is waiting.`;
   delete s[quoteId]; saveJson("instinct-accepts", s);
-  if (!confirm) { audit({ type: "instinct_accept_refused", quote: quoteId }); noteApiEvent(`owner refused the acceptance of ${quoteId}`, now); return `${quoteId}: acceptance refused. Nothing was recorded. Instinct still sees the quote as sent; tell the client yourself if needed.`; }
+  if (!confirm) { audit({ type: "instinct_accept_refused", quote: quoteId }); return `${quoteId}: acceptance refused. Nothing was recorded. Instinct still sees the quote as sent; tell the client yourself if needed.`; }
   const r = await L.confirmSale({ quoteId, ...p.details }, "panel", now);
   if (!r.ok) { audit({ type: "instinct_accept_failed", quote: quoteId, error: r.error.slice(0, 120) }); return `${quoteId}: not recorded: ${r.error}. Ask Instinct to send the acceptance again with corrected details.`; }
-  audit({ type: "instinct_accept_confirmed", quote: quoteId, job: r.job.id }); noteApiEvent(`owner confirmed the acceptance of ${quoteId} -> ${r.job.id}`, now);
+  audit({ type: "instinct_accept_confirmed", quote: quoteId, job: r.job.id });
   return `${quoteId}: sale confirmed as ${r.job.id} (${r.job.status}).${r.missing.length ? ` Still needed from the client: ${r.missing.map((k) => L.REQUIRED_LABELS[k]).join("; ")}.` : ""}`;
 }
 /** The owner replies to the "Confirm acceptance" email: "confirm 3FA9C1" or "refuse 3FA9C1". Called only for verified owner mail. */
