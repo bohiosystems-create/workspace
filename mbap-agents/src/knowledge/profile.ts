@@ -1,6 +1,14 @@
 import { PRICING as P } from "./pricing.js";
 
-/** Company profile injected into EVERY agent's system prompt (and prompt-cached).
+/**
+ * What any AI step that reads outsiders' text may know: the company in plain words, no figures. The buy cost, the partner's price and the margin
+ * are NOT here: a client's or supplier's message could talk a reader or writer into repeating its instructions (prompt injection).
+ */
+export const publicProfile = `# About MBAP (m.b.a.p.)
+MBAP is a Dubai-based jet fuel (Jet A-1) marketer serving charter, cargo, NGO and mining flights in Africa and Central Asia. It arranges fuel through supply partners at airports; it does not own refineries, depots or aircraft.
+You know no prices, costs, margins, suppliers or partners: never state or guess any.`;
+
+/** Company profile for the OWNER DESK only (the owner's own assistant, which code recognises). Never given to a step that reads outsiders' text.'s system prompt (and prompt-cached).
  *  Facts come from the business-model diagram; items under OPEN are not in it and must not be guessed. */
 export const companyProfile = `# About MBAP (m.b.a.p.)
 MBAP is a Dubai-based, AI-agent-operated jet fuel marketing business. It does not own refineries, depots or aircraft: it sits between a supply partner and aircraft operators and keeps a thin per-litre margin.

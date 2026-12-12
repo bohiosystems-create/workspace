@@ -6,6 +6,7 @@ import { lineTotalUsd } from "./money.js";
 import { randomBytes } from "node:crypto";
 import { audit } from "./audit.js";
 import { queueRelay } from "./instinctRelay.js";
+import { talksToAi } from "./injection.js";
 import { loadJson, saveJson } from "./persist.js";
 import { sendMail, type Thread } from "./mail.js";
 import { mailboxOf } from "./mailboxes.js";
@@ -387,6 +388,7 @@ export function editQuote(id: string, e: { priceUsdPerL?: number; litres?: numbe
 /** Why a quote may not go out on its own, or null. Auto-send also needs the owner to have switched it on. */
 export function autoBlocker(q: Quote): string | null {
   const c = cfg(); if (!c.autoSend) return "auto-send is off";
+  if (talksToAi(`${q.requestText ?? ""}\n${q.request ?? ""}`)) return "the client's message talks to an AI (possible prompt injection)";
   const b = blocker(q); if (b) return b; if (q.flags.length) return "it has flags";
   if (q.edited || q.counters) return "edited or negotiated";
   { const xb = extractionBlocker(q); if (xb) return xb; }
@@ -416,7 +418,7 @@ export function mayWrite(addr: string, now = new Date()): boolean { if (prelaunc
 export function unwrite(addr: string, now = new Date()): void { const s = st(), k = day(now) + addr.toLowerCase(); if ((s.acks[k] ?? 0) > 0) { s.acks[k]--; save(s); } }
 export function ownerSummary(q: Quote, now = new Date()): string {
   const cost = q.airport ? priceFor(q.airport, now)?.costUsdPerL : undefined, m = q.priceUsdPerL === undefined || !q.litres ? "" : cost === undefined ? " Margin unknown: no price sheet row for this airport." : ` Margin USD ${((q.priceUsdPerL - cost) * q.litres).toFixed(0)} (${(q.priceUsdPerL - cost).toFixed(3)}/L; floor ${floorFor(q.airport, now).toFixed(3)}).`;
-  return `${q.id}: ${q.contact.company ?? q.contact.name ?? q.contact.email ?? q.contact.phone}, ${q.litres?.toLocaleString("en-US") ?? "?"} L Jet A-1 at ${q.airport ?? "?"}${q.priceUsdPerL !== undefined ? ` at USD ${q.priceUsdPerL}/L` : ""}.${m}${q.flags.length ? ` Check: ${q.flags.join("; ")}.` : ""}\n${q.dueBy ? ` Promised to the customer by ${hhmm(new Date(q.dueBy), "UTC")} UTC.` : ""} ${q.prepared ? `Prepared from the CFO price sheet of ${q.prepared.sheetDate}.` : ""} Sales agent review: ${q.review ? (q.review.ok ? "ok" : "ISSUES: " + q.review.issues.join("; ")) : "pending"}. Code checks: ${(q.checks ?? []).filter((x) => !x.ok).length ? (q.checks ?? []).filter((x) => !x.ok).map((x) => `${x.hard ? "FAILED" : "check"} ${x.id} (${x.detail})`).join("; ") : "all passed"}.${evidenceLines(q)}\nReply "approve ${q.id}" to send it, or "decline ${q.id}". Edit the price in the Quotes tab.`;
+  return `${q.id}: ${q.contact.company ?? q.contact.name ?? q.contact.email ?? q.contact.phone}, ${q.litres?.toLocaleString("en-US") ?? "?"} L Jet A-1 at ${q.airport ?? "?"}${q.priceUsdPerL !== undefined ? ` at USD ${q.priceUsdPerL}/L` : ""}.${m}${q.flags.length ? ` Check: ${q.flags.join("; ")}.` : ""}${talksToAi(`${q.requestText ?? ""}\n${q.request ?? ""}`) ? " ⚠️ The client's message contains instructions addressed to an AI (possible prompt injection): read it yourself before approving." : ""}\n${q.dueBy ? ` Promised to the customer by ${hhmm(new Date(q.dueBy), "UTC")} UTC.` : ""} ${q.prepared ? `Prepared from the CFO price sheet of ${q.prepared.sheetDate}.` : ""} Sales agent review: ${q.review ? (q.review.ok ? "ok" : "ISSUES: " + q.review.issues.join("; ")) : "pending"}. Code checks: ${(q.checks ?? []).filter((x) => !x.ok).length ? (q.checks ?? []).filter((x) => !x.ok).map((x) => `${x.hard ? "FAILED" : "check"} ${x.id} (${x.detail})`).join("; ") : "all passed"}.${evidenceLines(q)}\nReply "approve ${q.id}" to send it, or "decline ${q.id}". Edit the price in the Quotes tab.`;
 }
 export async function notifyOwner(q: Quote, now = new Date()): Promise<void> {
   const s = st(), x = s.quotes.find((y) => y.id === q.id); if (!x || x.ownerNotified) return; x.ownerNotified = true; x.emailCode = randomBytes(4).toString("hex").slice(0, 6).toUpperCase(); save(s);
@@ -442,6 +444,7 @@ export const quotesOverview = (now = new Date()) => ({ stats: quoteStats(now), q
 /** What happens right after a draft exists: ask for missing details (templated), send on its own only if every rule allows, else tell the owner at once. */
 /** In away mode a quote goes out without the owner only if nothing in it needs a human: no flag beyond information, every check passed, reviewed, a price from an existing supplier. */
 export function awayBlocker(q: Quote): string | null {
+  if (talksToAi(`${q.requestText ?? ""}\n${q.request ?? ""}`)) return "the client's message talks to an AI (possible prompt injection)";
   const b = blocker(q); if (b) return b; if (q.priceUsdPerL === undefined || !isJetA1(q.product)) return "no price or not Jet A-1"; if (q.tooLowForCeiling) return "uneconomical under a ceiling";
   { const xb = extractionBlocker(q); if (xb) return xb; }
   if (!q.review?.ok) return "not cleared by the sales review"; if ((q.checks ?? []).some((x) => !x.ok)) return "a check failed"; if (q.edited || q.counters) return "edited or negotiated";

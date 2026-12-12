@@ -18,6 +18,8 @@ export const PRIVILEGED = new Set(["decide_quote", "edit_quote", "set_client_pri
 export const CLEAN = new Set(["supplier_recommendation", "lookup_airport", "todays_price", "daily_prices", "aircraft_tank", "sales_ytd", "away_status", "price_ceilings", "airport_density", "escalate_to_human", "request_approval"]);
 export const TAINT_REFUSAL = "REFUSED: this turn has read text written by someone outside m.b.a.p., so nothing can be changed in it. Ask me again in a new message (for example \"approve Q-0042\").";
 
+/** Actions that only look (they never change anything), whatever the tool. */
+export const READ_ACTIONS = /^(list|show|see|view|get|status|pending)$/i;
 export const isTainted = () => !!ctx()?.tainted;
 export function taint(why: string) { const c = ctx(); if (c && !c.tainted) { c.tainted = why; } }
 
@@ -25,8 +27,11 @@ export function taint(why: string) { const c = ctx(); if (c && !c.tainted) { c.t
 export function guard<T extends { name: string; run: (...a: any[]) => any }>(t: T): T {
   const reads = UNTRUSTED.has(t.name) || !CLEAN.has(t.name) && !PRIVILEGED.has(t.name), writes = PRIVILEGED.has(t.name) || !CLEAN.has(t.name) && !UNTRUSTED.has(t.name);
   const run = async (...a: any[]) => {
-    if (writes && isTainted()) { audit({ type: "tainted_turn_refused", tool: t.name, why: ctx()?.tainted }); return TAINT_REFUSAL; }
-    const out = await t.run(...a); if (reads) taint(t.name); return out;
+    // a tool that changes things can also LIST (pending prices, acceptances, suppliers...): those lists carry names and details that outsiders
+    // wrote (a supplier's name found on the web, a client's flight details), so listing taints the turn like any other outsider text
+    const looking = writes && READ_ACTIONS.test(String(a[0]?.action ?? ""));
+    if (writes && !looking && isTainted()) { audit({ type: "tainted_turn_refused", tool: t.name, why: ctx()?.tainted }); return TAINT_REFUSAL; }
+    const out = await t.run(...a); if (reads || looking) taint(t.name); return out;
   };
   const w = Object.assign(Object.create(Object.getPrototypeOf(t)), t, { run }); Object.defineProperty(w, "raw", { value: t, enumerable: false }); return w;
 }
